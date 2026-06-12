@@ -15,6 +15,7 @@
 #include "aom_dsp_rtcd.h"
 #include "mem_neon.h"
 #include "temporal_filtering_neon.h"
+#include "temporal_filtering_neon_dotprod.h"
 
 #if OPT_TUNE_VMAF
 
@@ -35,51 +36,6 @@ static inline uint64x2_t avg8x8x2_neon_dotprod(const uint8x16_t s[8]) {
     sum0 = vaddq_u32(sum0, sum1);
 
     return vpaddlq_u32(sum0);
-}
-
-static inline void mad8x8x2_neon_dotprod(const uint8x16_t s[8], const uint8x16_t mean, uint32x4_t* activity_vec0,
-                                         uint32x4_t* activity_vec1) {
-    const uint8x16_t ones = vdupq_n_u8(1);
-
-    uint8x16_t abs0 = vabdq_u8(s[0], mean);
-    uint8x16_t abs1 = vabdq_u8(s[1], mean);
-    *activity_vec0  = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1  = vdotq_u32(*activity_vec1, abs1, ones);
-
-    abs0           = vabdq_u8(s[2], mean);
-    abs1           = vabdq_u8(s[3], mean);
-    *activity_vec0 = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1 = vdotq_u32(*activity_vec1, abs1, ones);
-
-    abs0           = vabdq_u8(s[4], mean);
-    abs1           = vabdq_u8(s[5], mean);
-    *activity_vec0 = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1 = vdotq_u32(*activity_vec1, abs1, ones);
-
-    abs0           = vabdq_u8(s[6], mean);
-    abs1           = vabdq_u8(s[7], mean);
-    *activity_vec0 = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1 = vdotq_u32(*activity_vec1, abs1, ones);
-}
-
-static inline void mad8x8_neon_dotprod(const uint8x8_t s[8], const uint8x16_t mean, uint32x4_t* activity_vec0,
-                                       uint32x4_t* activity_vec1) {
-    const uint8x16_t ones = vdupq_n_u8(1);
-
-    const uint8x16_t s0 = vcombine_u8(s[0], s[1]);
-    const uint8x16_t s1 = vcombine_u8(s[2], s[3]);
-    const uint8x16_t s2 = vcombine_u8(s[4], s[5]);
-    const uint8x16_t s3 = vcombine_u8(s[6], s[7]);
-
-    uint8x16_t abs0 = vabdq_u8(s0, mean);
-    uint8x16_t abs1 = vabdq_u8(s1, mean);
-    *activity_vec0  = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1  = vdotq_u32(*activity_vec1, abs1, ones);
-
-    abs0           = vabdq_u8(s2, mean);
-    abs1           = vabdq_u8(s3, mean);
-    *activity_vec0 = vdotq_u32(*activity_vec0, abs0, ones);
-    *activity_vec1 = vdotq_u32(*activity_vec1, abs1, ones);
 }
 
 uint32_t svt_vmaf_compute_avg_mad_neon_dotprod(const uint8_t* src, int width, int height, int stride) {
