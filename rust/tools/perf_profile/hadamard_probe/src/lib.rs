@@ -38,13 +38,13 @@ fn vertical(_token: X64V3Token, s: [V; 8]) -> [V; 8] {
 #[rite]
 fn transpose(token: X64V3Token, v: [V; 8]) -> [V; 8] {
     let rows = v.map(|r| r.to_array());
-    core::array::from_fn(|c| V::from_array(token, core::array::from_fn(|r| rows[r][c])))
+    core::array::from_fn(|c| V::from_array_t(token, core::array::from_fn(|r| rows[r][c])))
 }
 
 #[arcane]
 pub fn candidate(token: X64V3Token, input: &[i16], stride: usize, output: &mut [i32]) {
     let rows = core::array::from_fn(|r| {
-        V::load(token, input[r * stride..r * stride + 8].try_into().unwrap())
+        V::load_t(token, input[r * stride..r * stride + 8].try_into().unwrap())
     });
     let first = transpose(token, vertical(token, rows));
     let result = transpose(token, vertical(token, first));

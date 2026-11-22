@@ -95,20 +95,20 @@ pub(super) fn wiener_convolve_simd(
     }
     hc[3] += 1 << FILTER_BITS;
 
-    let zero = i32x16::splat(token, 0);
-    let hi_h = i32x16::splat(
+    let zero = i32x16::splat_t(token, 0);
+    let hi_h = i32x16::splat_t(
         token,
         (1i32 << (8 + 1 + FILTER_BITS - WIENER_ROUND0_BITS)) - 1,
     );
-    let hi_v = i32x16::splat(token, 255);
+    let hi_v = i32x16::splat_t(token, 255);
     // `(1 << (bd + FILTER_BITS - 1))` seed plus the round-0 rounding term.
-    let bias_h = i32x16::splat(
+    let bias_h = i32x16::splat_t(
         token,
         (1 << (8 + FILTER_BITS - 1)) + (1 << (WIENER_ROUND0_BITS - 1)),
     );
     // `-(1 << (bd + round_1 - 1))` seed plus the round-1 rounding term — the
     // same constant C builds as `round_v` at wiener_convolve_avx512.c:283.
-    let bias_v = i32x16::splat(
+    let bias_v = i32x16::splat_t(
         token,
         (1 << (WIENER_ROUND1_BITS - 1)) - (1 << (8 + WIENER_ROUND1_BITS - 1)),
     );
@@ -130,48 +130,48 @@ pub(super) fn wiener_convolve_simd(
 
     // One horizontal-pass row into `out`. `j >= ih` is the row C memsets: its
     // vertical weight is zero, but the sample is read.
-    let fill = |j: usize,
-                s32: &mut [i32; WIENER_SIMD_SRC_W],
-                out: &mut [i32; WIENER_SIMD_RING_W]| {
-        if j >= ih {
-            out.fill(0);
-            return;
-        }
-        let base = h_row_base(j);
-        // Widen the row's `w + 7` source bytes once (LLVM: `vpmovzxbd`).
-        // Zero-filling the tail is load-bearing — the last vector block reads
-        // past `n_src`, and a zero there keeps stale data from the previous
-        // row out of lanes that a narrower `w` would otherwise carry forward.
-        for (o, &p) in s32[..n_src].iter_mut().zip(src[base..base + n_src].iter()) {
-            *o = i32::from(p);
-        }
-        s32[n_src..].fill(0);
+    let fill =
+        |j: usize, s32: &mut [i32; WIENER_SIMD_SRC_W], out: &mut [i32; WIENER_SIMD_RING_W]| {
+            if j >= ih {
+                out.fill(0);
+                return;
+            }
+            let base = h_row_base(j);
+            // Widen the row's `w + 7` source bytes once (LLVM: `vpmovzxbd`).
+            // Zero-filling the tail is load-bearing — the last vector block reads
+            // past `n_src`, and a zero there keeps stale data from the previous
+            // row out of lanes that a narrower `w` would otherwise carry forward.
+            for (o, &p) in s32[..n_src].iter_mut().zip(src[base..base + n_src].iter()) {
+                *o = i32::from(p);
+            }
+            s32[n_src..].fill(0);
 
-        let mut x = 0;
-        while x < w {
-            // Symmetric taps (certified by `wiener_simd_applicable`):
-            // fold `s[k]*h[k] + s[7-k]*h[7-k]` into `h[k]*(s[k]+s[7-k])`
-            // — C's `wiener_convolve_h_tap7_kernel_avx512` pair-sum, four
-            // multiplies instead of eight.
-            let acc = bias_h
-                + (i32x16::from_slice(token, &s32[x..]) + i32x16::from_slice(token, &s32[x + 6..]))
-                    * hc[0]
-                + (i32x16::from_slice(token, &s32[x + 1..])
-                    + i32x16::from_slice(token, &s32[x + 5..]))
-                    * hc[1]
-                + (i32x16::from_slice(token, &s32[x + 2..])
-                    + i32x16::from_slice(token, &s32[x + 4..]))
-                    * hc[2]
-                + i32x16::from_slice(token, &s32[x + 3..]) * hc[3];
-            let v = acc
-                .shr_arithmetic_const::<WIENER_ROUND0_BITS>()
-                .max(zero)
-                .min(hi_h);
-            let slot: &mut [i32; LANES] = (&mut out[x..x + LANES]).try_into().unwrap();
-            v.store(slot);
-            x += LANES;
-        }
-    };
+            let mut x = 0;
+            while x < w {
+                // Symmetric taps (certified by `wiener_simd_applicable`):
+                // fold `s[k]*h[k] + s[7-k]*h[7-k]` into `h[k]*(s[k]+s[7-k])`
+                // — C's `wiener_convolve_h_tap7_kernel_avx512` pair-sum, four
+                // multiplies instead of eight.
+                let acc = bias_h
+                    + (i32x16::from_slice_t(token, &s32[x..])
+                        + i32x16::from_slice_t(token, &s32[x + 6..]))
+                        * hc[0]
+                    + (i32x16::from_slice_t(token, &s32[x + 1..])
+                        + i32x16::from_slice_t(token, &s32[x + 5..]))
+                        * hc[1]
+                    + (i32x16::from_slice_t(token, &s32[x + 2..])
+                        + i32x16::from_slice_t(token, &s32[x + 4..]))
+                        * hc[2]
+                    + i32x16::from_slice_t(token, &s32[x + 3..]) * hc[3];
+                let v = acc
+                    .shr_arithmetic_const::<WIENER_ROUND0_BITS>()
+                    .max(zero)
+                    .min(hi_h);
+                let slot: &mut [i32; LANES] = (&mut out[x..x + LANES]).try_into().unwrap();
+                v.store(slot);
+                x += LANES;
+            }
+        };
 
     for j in 0..8 {
         fill(j, &mut s32, &mut ring[j % 8]);
@@ -180,13 +180,13 @@ pub(super) fn wiener_convolve_simd(
     for y in 0..h {
         let mut x = 0;
         while x < w {
-            let r0 = i32x16::from_slice(token, &ring[y % 8][x..]);
-            let r1 = i32x16::from_slice(token, &ring[(y + 1) % 8][x..]);
-            let r2 = i32x16::from_slice(token, &ring[(y + 2) % 8][x..]);
-            let r3 = i32x16::from_slice(token, &ring[(y + 3) % 8][x..]);
-            let r4 = i32x16::from_slice(token, &ring[(y + 4) % 8][x..]);
-            let r5 = i32x16::from_slice(token, &ring[(y + 5) % 8][x..]);
-            let r6 = i32x16::from_slice(token, &ring[(y + 6) % 8][x..]);
+            let r0 = i32x16::from_slice_t(token, &ring[y % 8][x..]);
+            let r1 = i32x16::from_slice_t(token, &ring[(y + 1) % 8][x..]);
+            let r2 = i32x16::from_slice_t(token, &ring[(y + 2) % 8][x..]);
+            let r3 = i32x16::from_slice_t(token, &ring[(y + 3) % 8][x..]);
+            let r4 = i32x16::from_slice_t(token, &ring[(y + 4) % 8][x..]);
+            let r5 = i32x16::from_slice_t(token, &ring[(y + 5) % 8][x..]);
+            let r6 = i32x16::from_slice_t(token, &ring[(y + 6) % 8][x..]);
             // Row 7's weight is zero (checked by `wiener_simd_applicable`), so
             // it is not loaded at all.
             let acc = bias_v + (r0 + r6) * vc0 + (r1 + r5) * vc1 + (r2 + r4) * vc2 + r3 * vc3;

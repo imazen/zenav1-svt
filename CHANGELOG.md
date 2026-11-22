@@ -11,6 +11,7 @@ Crates are not published to crates.io yet — depend by git.
 
 ## [Unreleased]
 
+- Upgraded `archmage` and `magetypes` dependencies to `0.9.33`.
 - Fresh zero-only encoder buffers request allocator-zeroed storage with the existing fallible feature and structured error payload. Generic fills, nonzero reconstruction values and vector-pool reuse remain intact. No new public API. On r7900x, 1,772 encoder unit tests and the 147/147 regression spot-check pass; focused pool tests pass with both allocation policies. Strict clippy reproduces the unchanged baseline findings.
 
 ### QUEUED BREAKING CHANGES

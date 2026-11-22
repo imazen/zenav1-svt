@@ -113,17 +113,17 @@ pub(super) fn b64_stats_impl_v3(
     msq8: &mut [u64; 64],
 ) {
     use magetypes::simd::generic::{i16x8, i32x4, u8x16};
-    let ones = i16x8::splat(token, 1);
+    let ones = i16x8::splat_t(token, 1);
     for by in 0..8 {
         for bxp in 0..4 {
             let bx = bxp * 2;
-            let mut sum_lo = i32x4::splat(token, 0);
-            let mut sum_hi = i32x4::splat(token, 0);
-            let mut sq_lo = i32x4::splat(token, 0);
-            let mut sq_hi = i32x4::splat(token, 0);
+            let mut sum_lo = i32x4::splat_t(token, 0);
+            let mut sum_hi = i32x4::splat_t(token, 0);
+            let mut sq_lo = i32x4::splat_t(token, 0);
+            let mut sq_hi = i32x4::splat_t(token, 0);
             for r in [0usize, 2, 4, 6] {
                 let row = (org_y + by * 8 + r) * stride + org_x + bx * 8;
-                let v = u8x16::load(token, src[row..row + 16].try_into().unwrap());
+                let v = u8x16::load_t(token, src[row..row + 16].try_into().unwrap());
                 let lo = v.widen_low().bitcast_i16x8();
                 let hi = v.widen_high().bitcast_i16x8();
                 sum_lo += lo.madd_adjacent(ones);

@@ -242,7 +242,7 @@ fn rowpack_neon(
                 vld1_u8(rf[ro..ro + 8].try_into().unwrap()),
                 vld1_u8(rf[ro + rs..ro + rs + 8].try_into().unwrap()),
             );
-            let d = u8x16::from_repr(token, a).abs_diff(u8x16::from_repr(token, b));
+            let d = u8x16::from_repr_t(token, a).abs_diff(u8x16::from_repr_t(token, b));
             let lo = d.widen_low();
             let hi = d.widen_high();
             total += u64::from(

@@ -23,8 +23,8 @@ zenav1-svt-types = { path = "crates/svtav1-types" }
 zenav1-svt-dsp = { path = "crates/svtav1-dsp" }
 zenav1-svt-encoder = { path = "crates/svtav1-encoder" }
 
-archmage = "0.9.29"
-magetypes = "0.9.29"
+archmage = "0.9.33"
+magetypes = "0.9.33"
 
 # Production-hardening deps (additive; success/default path is byte-inert):
 # cooperative cancellation (`enough`/`almost-enough`) + error-location
@@ -83,4 +83,4 @@ needless_range_loop = "allow"
 # OBU header tests use binary literals for readability
 unusual_byte_groupings = "allow"
 
-# SIMD primitives used by the port are published in archmage/magetypes 0.9.29.
+# SIMD primitives used by the port are published in archmage/magetypes 0.9.33.

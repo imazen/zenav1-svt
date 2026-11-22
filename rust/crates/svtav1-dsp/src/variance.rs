@@ -182,11 +182,11 @@ fn variance_diff_parts_impl_v3(
         );
     }
     use magetypes::simd::generic::{i16x8, i32x4, u8x16};
-    let ones = i16x8::splat(token, 1);
-    let zero = (i32x4::splat(token, 0), i32x4::splat(token, 0));
+    let ones = i16x8::splat_t(token, 1);
+    let zero = (i32x4::splat_t(token, 0), i32x4::splat_t(token, 0));
     let fold = |acc: (i32x4<Desktop64>, i32x4<Desktop64>), av: &[u8; 16], bv: &[u8; 16]| {
-        let a = u8x16::load(token, av);
-        let b = u8x16::load(token, bv);
+        let a = u8x16::load_t(token, av);
+        let b = u8x16::load_t(token, bv);
         let d_lo = a.widen_low().bitcast_i16x8() - b.widen_low().bitcast_i16x8();
         let d_hi = a.widen_high().bitcast_i16x8() - b.widen_high().bitcast_i16x8();
         (
@@ -280,8 +280,8 @@ fn vdiff_packed_rows_v3<const W: usize>(
     height: usize,
 ) -> (u64, i64) {
     use magetypes::simd::generic::{i16x8, i32x4, u8x16};
-    let ones = i16x8::splat(token, 1);
-    let mut acc = (i32x4::splat(token, 0), i32x4::splat(token, 0));
+    let ones = i16x8::splat_t(token, 1);
+    let mut acc = (i32x4::splat_t(token, 0), i32x4::splat_t(token, 0));
     let g = 16 / W;
     let mut row = 0usize;
     while row + g <= height {
@@ -293,8 +293,8 @@ fn vdiff_packed_rows_v3<const W: usize>(
             sa[k * W..(k + 1) * W].copy_from_slice(&a[a_off..a_off + W]);
             rb[k * W..(k + 1) * W].copy_from_slice(&b[b_off..b_off + W]);
         }
-        let av = u8x16::load(token, &sa);
-        let bv = u8x16::load(token, &rb);
+        let av = u8x16::load_t(token, &sa);
+        let bv = u8x16::load_t(token, &rb);
         let d_lo = av.widen_low().bitcast_i16x8() - bv.widen_low().bitcast_i16x8();
         let d_hi = av.widen_high().bitcast_i16x8() - bv.widen_high().bitcast_i16x8();
         acc.0 += d_lo.madd_adjacent(d_lo) + d_hi.madd_adjacent(d_hi);
@@ -353,11 +353,11 @@ fn variance_diff_parts_impl_v4(
         );
     }
     use magetypes::simd::generic::{i16x32, i32x16, u8x64};
-    let ones = i16x32::splat(token, 1);
-    let mut acc = (i32x16::splat(token, 0), i32x16::splat(token, 0));
+    let ones = i16x32::splat_t(token, 1);
+    let mut acc = (i32x16::splat_t(token, 0), i32x16::splat_t(token, 0));
     let fold = |acc: (i32x16<X64V4Token>, i32x16<X64V4Token>), av: &[u8; 64], bv: &[u8; 64]| {
-        let a = u8x64::load(token, av);
-        let b = u8x64::load(token, bv);
+        let a = u8x64::load_t(token, av);
+        let b = u8x64::load_t(token, bv);
         let d_lo = a.widen_low().bitcast_i16x32() - b.widen_low().bitcast_i16x32();
         let d_hi = a.widen_high().bitcast_i16x32() - b.widen_high().bitcast_i16x32();
         (
@@ -783,7 +783,7 @@ fn sse_impl(
     // token, so it is a plain value-in / value-out closure and the borrow
     // checker never sees `acc` inside it.
     let fold = |acc: i32x4, a: &[u8; 16], b: &[u8; 16]| -> i32x4 {
-        let d = u8x16::load(token, a).abs_diff(u8x16::load(token, b));
+        let d = u8x16::load_t(token, a).abs_diff(u8x16::load_t(token, b));
         let lo = d.widen_low().bitcast_i16x8();
         let hi = d.widen_high().bitcast_i16x8();
         acc + lo.madd_adjacent(lo) + hi.madd_adjacent(hi)
@@ -795,7 +795,7 @@ fn sse_impl(
         ref_stride,
         width,
         height,
-        i32x4::splat(token, 0),
+        i32x4::splat_t(token, 0),
         fold,
         |acc| acc.reduce_add(),
     )
@@ -824,10 +824,10 @@ fn sse_impl_v3(
             .chunks(src_stride)
             .zip(ref_[..(height - 1) * ref_stride + width].chunks(ref_stride));
         if width == 16 {
-            let mut acc = magetypes::simd::generic::i32x4::splat(token, 0);
+            let mut acc = magetypes::simd::generic::i32x4::splat_t(token, 0);
             for (s, r) in rows {
-                let a = magetypes::simd::generic::u8x16::load(token, s[..16].try_into().unwrap());
-                let b = magetypes::simd::generic::u8x16::load(token, r[..16].try_into().unwrap());
+                let a = magetypes::simd::generic::u8x16::load_t(token, s[..16].try_into().unwrap());
+                let b = magetypes::simd::generic::u8x16::load_t(token, r[..16].try_into().unwrap());
                 let d_lo = a.widen_low().bitcast_i16x8() - b.widen_low().bitcast_i16x8();
                 let d_hi = a.widen_high().bitcast_i16x8() - b.widen_high().bitcast_i16x8();
                 acc = acc + d_lo.madd_adjacent(d_lo) + d_hi.madd_adjacent(d_hi);
@@ -835,13 +835,13 @@ fn sse_impl_v3(
             return u64::from(acc.reduce_add() as u32);
         }
         if width.is_multiple_of(32) {
-            let mut acc = i32x8::splat(token, 0);
+            let mut acc = i32x8::splat_t(token, 0);
             for (s, r) in rows {
                 let (sc, _) = s[..width].as_chunks::<32>();
                 let (rc, _) = r[..width].as_chunks::<32>();
                 for (a, b) in sc.iter().zip(rc) {
-                    let av = u8x32::load(token, a);
-                    let bv = u8x32::load(token, b);
+                    let av = u8x32::load_t(token, a);
+                    let bv = u8x32::load_t(token, b);
                     let d_lo = av.widen_low().bitcast_i16x16() - bv.widen_low().bitcast_i16x16();
                     let d_hi = av.widen_high().bitcast_i16x16() - bv.widen_high().bitcast_i16x16();
                     acc = acc + d_lo.madd_adjacent(d_lo) + d_hi.madd_adjacent(d_hi);
@@ -857,7 +857,7 @@ fn sse_impl_v3(
         // (2 * 255^2 = 130050, twice that per 32px fold) matches the
         // `drain_every` bound the narrow path below was tuned to.
         let mut total: u64 = 0;
-        let mut acc = i32x8::splat(token, 0);
+        let mut acc = i32x8::splat_t(token, 0);
         let drain_every = (32_000 / width).max(1);
         let mut since_drain = 0usize;
         for row in 0..height {
@@ -867,8 +867,8 @@ fn sse_impl_v3(
             while col + 32 <= width {
                 let a: &[u8; 32] = src[s_off + col..s_off + col + 32].try_into().unwrap();
                 let b: &[u8; 32] = ref_[r_off + col..r_off + col + 32].try_into().unwrap();
-                let av = u8x32::load(token, a);
-                let bv = u8x32::load(token, b);
+                let av = u8x32::load_t(token, a);
+                let bv = u8x32::load_t(token, b);
                 let d_lo = av.widen_low().bitcast_i16x16() - bv.widen_low().bitcast_i16x16();
                 let d_hi = av.widen_high().bitcast_i16x16() - bv.widen_high().bitcast_i16x16();
                 acc = acc + d_lo.madd_adjacent(d_lo) + d_hi.madd_adjacent(d_hi);
@@ -881,7 +881,7 @@ fn sse_impl_v3(
             since_drain += 1;
             if since_drain >= drain_every {
                 total += u64::from(acc.reduce_add() as u32);
-                acc = i32x8::splat(token, 0);
+                acc = i32x8::splat_t(token, 0);
                 since_drain = 0;
             }
         }
@@ -889,8 +889,8 @@ fn sse_impl_v3(
     }
     use magetypes::simd::generic::i32x4;
     let fold = |acc: i32x4<X64V3Token>, a: &[u8; 16], b: &[u8; 16]| {
-        let a = magetypes::simd::generic::u8x16::load(token, a);
-        let b = magetypes::simd::generic::u8x16::load(token, b);
+        let a = magetypes::simd::generic::u8x16::load_t(token, a);
+        let b = magetypes::simd::generic::u8x16::load_t(token, b);
         let d_lo = a.widen_low().bitcast_i16x8() - b.widen_low().bitcast_i16x8();
         let d_hi = a.widen_high().bitcast_i16x8() - b.widen_high().bitcast_i16x8();
         acc + d_lo.madd_adjacent(d_lo) + d_hi.madd_adjacent(d_hi)
@@ -905,7 +905,7 @@ fn sse_impl_v3(
             ref_stride,
             w,
             height,
-            i32x4::splat(token, 0),
+            i32x4::splat_t(token, 0),
             fold,
             |acc| acc.reduce_add(),
         )
@@ -1073,12 +1073,12 @@ fn sse_impl(
         let s_off = row * src_stride;
         let r_off = row * ref_stride;
         let mut col = 0;
-        let mut acc = u32x4::splat(token, 0);
+        let mut acc = u32x4::splat_t(token, 0);
 
         while col + 16 <= width {
             let a: &[u8; 16] = src[s_off + col..s_off + col + 16].try_into().unwrap();
             let b: &[u8; 16] = ref_[r_off + col..r_off + col + 16].try_into().unwrap();
-            let d = u8x16::load(token, a).abs_diff(u8x16::load(token, b));
+            let d = u8x16::load_t(token, a).abs_diff(u8x16::load_t(token, b));
             let lo = d.widen_low();
             let hi = d.widen_high();
             acc += (lo * lo).pairwise_widen_add();

@@ -393,8 +393,8 @@ fn predict_smooth_impl_v3(
     let right = i32::from(above[width - 1]);
     let sm_h = smooth_weights(height);
     let sm_w = smooth_weights(width);
-    let mut tops = [i32x8::splat(token, 0); 16];
-    let mut wws = [i32x8::splat(token, 0); 16];
+    let mut tops = [i32x8::splat_t(token, 0); 16];
+    let mut wws = [i32x8::splat_t(token, 0); 16];
     let mut j = 0usize;
     while j * 8 < width {
         let take = (width - j * 8).min(16);
@@ -402,8 +402,8 @@ fn predict_smooth_impl_v3(
         let mut wa = [0u8; 32];
         ta[..take].copy_from_slice(&above[j * 8..j * 8 + take]);
         wa[..take].copy_from_slice(&sm_w[j * 8..j * 8 + take]);
-        let t16 = u8x32::load(token, &ta).widen_low().bitcast_i16x16();
-        let w16 = u8x32::load(token, &wa).widen_low().bitcast_i16x16();
+        let t16 = u8x32::load_t(token, &ta).widen_low().bitcast_i16x16();
+        let w16 = u8x32::load_t(token, &wa).widen_low().bitcast_i16x16();
         tops[j] = t16.widen_low();
         tops[j + 1] = t16.widen_high();
         wws[j] = w16.widen_low();
@@ -416,7 +416,7 @@ fn predict_smooth_impl_v3(
         // duplicate of the first) — only bytes 0..8 and 16..24 are copied.
         let mut row = 0usize;
         while row + 1 < height {
-            let mut halves = [i32x8::splat(token, 0); 4];
+            let mut halves = [i32x8::splat_t(token, 0); 4];
             for (i, r) in [row, row + 1].into_iter().enumerate() {
                 let wh = i32::from(sm_h[r]);
                 let d = i32::from(left[r]) - right;
@@ -453,7 +453,7 @@ fn predict_smooth_impl_v3(
         // odd `height`.
         let mut row = 0usize;
         while row + 1 < height {
-            let mut halves = [i32x8::splat(token, 0); 4];
+            let mut halves = [i32x8::splat_t(token, 0); 4];
             for (i, r) in [row, row + 1].into_iter().enumerate() {
                 let wh = i32::from(sm_h[r]);
                 let d = i32::from(left[r]) - right;
@@ -656,13 +656,13 @@ fn predict_smooth_v_impl_v3(
     let below = i32::from(left[height - 1]);
     let sm_weights = smooth_weights(height);
     // Hoist `above` widened to i32 lanes: one i32x8 per 8 columns.
-    let mut tops = [i32x8::splat(token, 0); 8];
+    let mut tops = [i32x8::splat_t(token, 0); 8];
     let mut j = 0usize;
     while j * 8 < width {
         let take = (width - j * 8).min(16);
         let mut ta = [0u8; 32];
         ta[..take].copy_from_slice(&above[j * 8..j * 8 + take]);
-        let t16 = u8x32::load(token, &ta).widen_low().bitcast_i16x16();
+        let t16 = u8x32::load_t(token, &ta).widen_low().bitcast_i16x16();
         tops[j] = t16.widen_low();
         tops[j + 1] = t16.widen_high();
         j += 2;
@@ -804,13 +804,13 @@ fn predict_smooth_h_impl_v3(
     let right = i32::from(above[width - 1]);
     let sm_w = smooth_weights(width);
     // Hoist the per-column weights widened to i32 lanes.
-    let mut wws = [i32x8::splat(token, 0); 8];
+    let mut wws = [i32x8::splat_t(token, 0); 8];
     let mut j = 0usize;
     while j * 8 < width {
         let take = (width - j * 8).min(16);
         let mut wa = [0u8; 32];
         wa[..take].copy_from_slice(&sm_w[j * 8..j * 8 + take]);
-        let w16 = u8x32::load(token, &wa).widen_low().bitcast_i16x16();
+        let w16 = u8x32::load_t(token, &wa).widen_low().bitcast_i16x16();
         wws[j] = w16.widen_low();
         wws[j + 1] = w16.widen_high();
         j += 2;

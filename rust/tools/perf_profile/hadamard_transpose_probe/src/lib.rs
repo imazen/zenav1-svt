@@ -64,13 +64,13 @@ fn transpose(token: X64V3Token, v: [V; 8]) -> [V; 8] {
         _mm_unpacklo_epi64(b3, b7),
         _mm_unpackhi_epi64(b3, b7),
     ]
-    .map(|r| V::from_m128i(token, r))
+    .map(|r| V::from_raw_t(token, r))
 }
 
 #[arcane]
 pub fn candidate(token: X64V3Token, input: &[i16], stride: usize, output: &mut [i32]) {
     let rows = core::array::from_fn(|r| {
-        V::load(token, input[r * stride..r * stride + 8].try_into().unwrap())
+        V::load_t(token, input[r * stride..r * stride + 8].try_into().unwrap())
     });
     let first = transpose(token, vertical(token, rows));
     let result = transpose(token, vertical(token, first));

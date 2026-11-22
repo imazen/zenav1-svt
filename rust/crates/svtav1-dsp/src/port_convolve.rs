@@ -425,10 +425,11 @@ fn convolve_2d_sr_v3(
     let offset_bits = 8 + 2 * FILTER_BITS - round_0;
 
     let mut im_block = alloc::vec![0i16; im_h * w];
-    let cfs_x: [i16x8<_>; SUBPEL_TAPS] = core::array::from_fn(|i| i16x8::splat(token, x_filter[i]));
+    let cfs_x: [i16x8<_>; SUBPEL_TAPS] =
+        core::array::from_fn(|i| i16x8::splat_t(token, x_filter[i]));
     // C adds `1 << (bd + FILTER_BITS - 1)` into the dot-product sum and THEN
     // `round_power_of_two(.., round_0)` contributes its own `1 << (r0 - 1)`.
-    let off0 = i32x4::splat(
+    let off0 = i32x4::splat_t(
         token,
         (1 << (8 + FILTER_BITS - 1)) + if round_0 > 0 { 1 << (round_0 - 1) } else { 0 },
     );
@@ -450,11 +451,11 @@ fn convolve_2d_sr_v3(
         }
         let mut x = x0;
         while x + 8 <= x1 {
-            let mut lo = i32x4::splat(token, 0);
-            let mut hi = i32x4::splat(token, 0);
+            let mut lo = i32x4::splat_t(token, 0);
+            let mut hi = i32x4::splat_t(token, 0);
             for (k, cf) in cfs_x.iter().enumerate() {
                 let i = (row + x as isize - fo_horiz + k as isize) as usize;
-                let v = u8x16::load(token, src.data[i..i + 16].try_into().unwrap())
+                let v = u8x16::load_t(token, src.data[i..i + 16].try_into().unwrap())
                     .widen_low()
                     .bitcast_i16x8();
                 let p = v * *cf;
@@ -489,8 +490,8 @@ fn convolve_2d_sr_v3(
     // Vertical pass — the i16 intermediate means tap loads need no widening
     // from u8, but products widen to i32 (|im| is ~14-bit).
     let cfs_y: [i32x4<_>; SUBPEL_TAPS] =
-        core::array::from_fn(|i| i32x4::splat(token, y_filter[i] as i32));
-    let offv = i32x4::splat(
+        core::array::from_fn(|i| i32x4::splat_t(token, y_filter[i] as i32));
+    let offv = i32x4::splat_t(
         token,
         (1 << offset_bits) + if round_1 > 0 { 1 << (round_1 - 1) } else { 0 },
     );
@@ -499,10 +500,10 @@ fn convolve_2d_sr_v3(
         let drow = &mut dst[y * dst_stride..y * dst_stride + w];
         let mut x = 0usize;
         while x + 8 <= w {
-            let mut lo = i32x4::splat(token, 0);
-            let mut hi = i32x4::splat(token, 0);
+            let mut lo = i32x4::splat_t(token, 0);
+            let mut hi = i32x4::splat_t(token, 0);
             for (k, cf) in cfs_y.iter().enumerate() {
-                let v = i16x8::load(
+                let v = i16x8::load_t(
                     token,
                     im_block[(y + k) * w + x..(y + k) * w + x + 8]
                         .try_into()
@@ -594,7 +595,7 @@ fn convolve_y_sr_v3(
     let len = src.data.len() as isize;
     let origin = src.origin as isize;
     let stride = src.stride as isize;
-    let cfs: [i16x8<_>; SUBPEL_TAPS] = core::array::from_fn(|i| i16x8::splat(token, y_filter[i]));
+    let cfs: [i16x8<_>; SUBPEL_TAPS] = core::array::from_fn(|i| i16x8::splat_t(token, y_filter[i]));
     for y in 0..h {
         // First tap row y - fo, last y - fo + 7.
         let row0 = origin + (y as isize - fo) * stride;
@@ -613,22 +614,22 @@ fn convolve_y_sr_v3(
         }
         let mut x = x0;
         while x + 8 <= x1 {
-            let mut lo = i32x4::splat(token, 0);
-            let mut hi = i32x4::splat(token, 0);
+            let mut lo = i32x4::splat_t(token, 0);
+            let mut hi = i32x4::splat_t(token, 0);
             for (k, cf) in cfs.iter().enumerate() {
                 let i = (row0 + k as isize * stride + x as isize) as usize;
-                let v = u8x16::load(token, src.data[i..i + 16].try_into().unwrap())
+                let v = u8x16::load_t(token, src.data[i..i + 16].try_into().unwrap())
                     .widen_low()
                     .bitcast_i16x8();
                 let p = v * *cf;
                 lo += p.widen_low();
                 hi += p.widen_high();
             }
-            let res_lo = (lo + i32x4::splat(token, 64)).shr_arithmetic_uniform(7);
-            let res_hi = (hi + i32x4::splat(token, 64)).shr_arithmetic_uniform(7);
+            let res_lo = (lo + i32x4::splat_t(token, 64)).shr_arithmetic_uniform(7);
+            let res_hi = (hi + i32x4::splat_t(token, 64)).shr_arithmetic_uniform(7);
             let packed = res_lo
                 .narrow_saturating_i16(res_hi)
-                .narrow_saturating_u8(i16x8::splat(token, 0));
+                .narrow_saturating_u8(i16x8::splat_t(token, 0));
             let mut tmp = [0u8; 16];
             packed.store(&mut tmp);
             drow[x..x + 8].copy_from_slice(&tmp[..8]);
@@ -773,13 +774,13 @@ fn convolve_x_sr_v3(
     bits: i32,
 ) {
     use magetypes::simd::generic::{i16x8, i32x4, u8x16};
-    let cfs: [i16x8<_>; SUBPEL_TAPS] = core::array::from_fn(|i| i16x8::splat(token, x_filter[i]));
+    let cfs: [i16x8<_>; SUBPEL_TAPS] = core::array::from_fn(|i| i16x8::splat_t(token, x_filter[i]));
     let fo = (SUBPEL_TAPS / 2 - 1) as isize;
     let len = src.data.len() as isize;
     let origin = src.origin as isize;
     let stride = src.stride as isize;
-    let r0_off = i32x4::splat(token, 1 << (round_0 - 1));
-    let b_off = i32x4::splat(token, 1 << (bits - 1));
+    let r0_off = i32x4::splat_t(token, 1 << (round_0 - 1));
+    let b_off = i32x4::splat_t(token, 1 << (bits - 1));
     for y in 0..h {
         let row = origin + y as isize * stride;
         // Vector range: every tap load `row + x - fo + k .. + 16`, k <= 7,
@@ -792,11 +793,11 @@ fn convolve_x_sr_v3(
         }
         let mut x = x0;
         while x + 8 <= x1 {
-            let mut lo = i32x4::splat(token, 0);
-            let mut hi = i32x4::splat(token, 0);
+            let mut lo = i32x4::splat_t(token, 0);
+            let mut hi = i32x4::splat_t(token, 0);
             for (k, cf) in cfs.iter().enumerate() {
                 let i = (row + x as isize - fo + k as isize) as usize;
-                let v = u8x16::load(token, src.data[i..i + 16].try_into().unwrap())
+                let v = u8x16::load_t(token, src.data[i..i + 16].try_into().unwrap())
                     .widen_low()
                     .bitcast_i16x8();
                 let p = v * *cf;
@@ -809,7 +810,7 @@ fn convolve_x_sr_v3(
                 .shr_arithmetic_uniform(bits as u32);
             let packed = res_lo
                 .narrow_saturating_i16(res_hi)
-                .narrow_saturating_u8(i16x8::splat(token, 0));
+                .narrow_saturating_u8(i16x8::splat_t(token, 0));
             let mut tmp = [0u8; 16];
             packed.store(&mut tmp);
             drow[x..x + 8].copy_from_slice(&tmp[..8]);
