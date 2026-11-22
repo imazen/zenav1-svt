@@ -623,7 +623,7 @@ fn hadamard_transpose8_v3(token: X64V3Token, v: [HadamardV3; 8]) -> [HadamardV3;
         _mm_unpacklo_epi64(b3, b7),
         _mm_unpackhi_epi64(b3, b7),
     ]
-    .map(|r| HadamardV3::from_m128i(token, r))
+    .map(|r| HadamardV3::from_raw_t(token, r))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -631,7 +631,7 @@ fn hadamard_transpose8_v3(token: X64V3Token, v: [HadamardV3; 8]) -> [HadamardV3;
 fn aom_hadamard_8x8_impl_v3(token: X64V3Token, input: &[i16], stride: usize, output: &mut [i32]) {
     // audit:allow(arcane-could-be-rite) — the trampoline IS the `incant!` target from `aom_hadamard_8x8`'s vanilla wrapper.
     let rows = core::array::from_fn(|r| {
-        HadamardV3::load(token, input[r * stride..r * stride + 8].try_into().unwrap())
+        HadamardV3::load_t(token, input[r * stride..r * stride + 8].try_into().unwrap())
     });
     let first = hadamard_transpose8_v3(token, hadamard_col8_vertical_v3(token, rows));
     let result = hadamard_transpose8_v3(token, hadamard_col8_vertical_v3(token, first));

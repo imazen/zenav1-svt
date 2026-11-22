@@ -980,11 +980,11 @@ fn warp_affine_subblock_simd<T>(
         for l in 0..8usize {
             let offs =
                 (round_power_of_two(sx, WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS) as usize;
-            let cf = i16x8::load(token, &WARPED_FILTER[offs]);
+            let cf = i16x8::load_t(token, &WARPED_FILTER[offs]);
             let base = (ix4 + l as i32 - 7) as usize;
             let mut b = [0u8; 16];
             b[..8].copy_from_slice(&row[base..base + 8]);
-            let v = u8x16::load(token, &b).widen_low().bitcast_i16x8();
+            let v = u8x16::load_t(token, &b).widen_low().bitcast_i16x8();
             tmp[l][kk] = round_power_of_two(
                 v.madd_adjacent(cf).reduce_add() + (1 << offset_bits_horiz),
                 reduce_bits_horiz,
@@ -1000,10 +1000,10 @@ fn warp_affine_subblock_simd<T>(
         for l in 0..8usize {
             let offs =
                 (round_power_of_two(sy, WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS) as usize;
-            let cf = i16x8::load(token, &WARPED_FILTER[offs]);
-            let lo = i32x4::load(token, tmp[l][kk..kk + 4].try_into().unwrap()) * cf.widen_low();
+            let cf = i16x8::load_t(token, &WARPED_FILTER[offs]);
+            let lo = i32x4::load_t(token, tmp[l][kk..kk + 4].try_into().unwrap()) * cf.widen_low();
             let hi =
-                i32x4::load(token, tmp[l][kk + 4..kk + 8].try_into().unwrap()) * cf.widen_high();
+                i32x4::load_t(token, tmp[l][kk + 4..kk + 8].try_into().unwrap()) * cf.widen_high();
             let sum = round_power_of_two(
                 (lo + hi).reduce_add() + (1 << offset_bits_vert),
                 reduce_bits_vert,

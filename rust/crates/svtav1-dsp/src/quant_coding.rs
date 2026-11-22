@@ -62,13 +62,13 @@ fn eob_iscan_impl(token: Token, qcoeff: &[i32], iscan: &[u16]) -> u16 {
     let n = qcoeff.len().min(iscan.len());
     let (qc, qt) = qcoeff[..n].as_chunks::<8>();
     let (ic, it) = iscan[..n].as_chunks::<8>();
-    let zero = i32x8::zero(token);
-    let none = i32x8::splat(token, -1);
+    let zero = i32x8::zero_t(token);
+    let none = i32x8::splat_t(token, -1);
     // Lanes hold the largest nonzero scan index seen, -1 when none.
     let mut best = none;
     for (q, i) in qc.iter().zip(ic) {
-        let nz = i32x8::load(token, q).simd_ne(zero);
-        let idx = i32x8::from_array(token, i.map(i32::from));
+        let nz = i32x8::load_t(token, q).simd_ne(zero);
+        let idx = i32x8::from_array_t(token, i.map(i32::from));
         best = best.max(i32x8::blend(nz, idx, none));
     }
     let mut m = best.to_array().into_iter().max().unwrap_or(-1);

@@ -365,13 +365,13 @@ pub(super) fn filter_intra_edge_v3(
     edge2[..2].fill(edge[0]);
     edge2[2..2 + sz].copy_from_slice(&edge[..sz]);
     edge2[2 + sz..2 + sz + 22].fill(edge[sz - 1]);
-    let cv: [i16x8<_>; 5] = core::array::from_fn(|j| i16x8::splat(token, kernel[j] as i16));
-    let rnd = i16x8::splat(token, 8);
+    let cv: [i16x8<_>; 5] = core::array::from_fn(|j| i16x8::splat_t(token, kernel[j] as i16));
+    let rnd = i16x8::splat_t(token, 8);
     let mut i = 1usize;
     while i + 8 <= sz {
-        let mut acc = i16x8::splat(token, 0);
+        let mut acc = i16x8::splat_t(token, 0);
         for (j, cf) in cv.iter().enumerate() {
-            let v = u8x16::load(token, edge2[i + j..i + j + 16].try_into().unwrap())
+            let v = u8x16::load_t(token, edge2[i + j..i + j + 16].try_into().unwrap())
                 .widen_low()
                 .bitcast_i16x8();
             acc += v * *cf;

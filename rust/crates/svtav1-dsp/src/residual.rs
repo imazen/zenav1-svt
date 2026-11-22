@@ -340,8 +340,8 @@ fn residual_i16_impl_v3(
     // first 16 bytes of `a`/`b` as pixels. Byte-exact with the scalar core:
     // `u8 -> i16` widening then wrapping i16 subtract is `s as i16 - p as i16`.
     let sub16 = |a: &[u8; 16], b: &[u8; 16], dst: &mut [i16]| {
-        let av = u8x16::load(token, a);
-        let bv = u8x16::load(token, b);
+        let av = u8x16::load_t(token, a);
+        let bv = u8x16::load_t(token, b);
         let d_lo = av.widen_low().bitcast_i16x8() - bv.widen_low().bitcast_i16x8();
         let d_hi = av.widen_high().bitcast_i16x8() - bv.widen_high().bitcast_i16x8();
         d_lo.store((&mut dst[..8]).try_into().unwrap());
@@ -406,8 +406,8 @@ fn residual_i16_impl_v3(
         }
         32 if src_stride != 0 && pred_stride != 0 => {
             rows_fixed::<32>(src, src_stride, pred, pred_stride, h, out, |a, b, o| {
-                let av = u8x32::load(token, a);
-                let bv = u8x32::load(token, b);
+                let av = u8x32::load_t(token, a);
+                let bv = u8x32::load_t(token, b);
                 let d_lo = av.widen_low().bitcast_i16x16() - bv.widen_low().bitcast_i16x16();
                 let d_hi = av.widen_high().bitcast_i16x16() - bv.widen_high().bitcast_i16x16();
                 let (lo, hi) = o.split_at_mut(16);
@@ -426,8 +426,8 @@ fn residual_i16_impl_v3(
                 let (pc, p_tail) = p.as_chunks::<32>();
                 let (oc, o_tail) = o.as_chunks_mut::<32>();
                 for ((a, b), d) in sc.iter().zip(pc).zip(oc) {
-                    let av = u8x32::load(token, a);
-                    let bv = u8x32::load(token, b);
+                    let av = u8x32::load_t(token, a);
+                    let bv = u8x32::load_t(token, b);
                     let d_lo = av.widen_low().bitcast_i16x16() - bv.widen_low().bitcast_i16x16();
                     let d_hi = av.widen_high().bitcast_i16x16() - bv.widen_high().bitcast_i16x16();
                     let (lo, hi) = d.split_at_mut(16);

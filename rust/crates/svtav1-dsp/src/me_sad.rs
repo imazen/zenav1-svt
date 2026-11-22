@@ -99,18 +99,18 @@ pub fn block_sad(
     w: usize,
     h: usize,
 ) -> u32 {
-    let mut acc = u32x4::splat(token, 0);
+    let mut acc = u32x4::splat_t(token, 0);
     let mut tail = 0u32;
     for y in 0..h {
         let so = y * src_stride;
         let ro = y * ref_stride;
         let mut c = 0usize;
-        let mut racc = u16x8::splat(token, 0);
+        let mut racc = u16x8::splat_t(token, 0);
         while c + 16 <= w {
             let a: &[u8; 16] = src[so + c..so + c + 16].try_into().unwrap();
             let b: &[u8; 16] = rf[ro + c..ro + c + 16].try_into().unwrap();
-            racc += u8x16::load(token, a)
-                .abs_diff(u8x16::load(token, b))
+            racc += u8x16::load_t(token, a)
+                .abs_diff(u8x16::load_t(token, b))
                 .pairwise_widen_add();
             c += 16;
         }
@@ -118,7 +118,7 @@ pub fn block_sad(
             let a: &[u8; 8] = src[so + c..so + c + 8].try_into().unwrap();
             let b: &[u8; 8] = rf[ro + c..ro + c + 8].try_into().unwrap();
             let d = vabd_u8(vld1_u8(a), vld1_u8(b));
-            racc += u16x8::from_repr(token, vmovl_u8(d));
+            racc += u16x8::from_repr_t(token, vmovl_u8(d));
             c += 8;
         }
         acc += racc.pairwise_widen_add();
@@ -460,22 +460,22 @@ pub fn block_sum_sse(
     w: usize,
     h: usize,
 ) -> (i32, u32) {
-    let mut acc_a = u32x4::splat(token, 0);
-    let mut acc_b = u32x4::splat(token, 0);
-    let mut acc_sse = u32x4::splat(token, 0);
+    let mut acc_a = u32x4::splat_t(token, 0);
+    let mut acc_b = u32x4::splat_t(token, 0);
+    let mut acc_sse = u32x4::splat_t(token, 0);
     let mut tail_sum: i32 = 0;
     let mut tail_sse: u32 = 0;
     for y in 0..h {
         let ao = y * a_stride;
         let bo = y * b_stride;
         let mut c = 0usize;
-        let mut ra = u16x8::splat(token, 0);
-        let mut rb = u16x8::splat(token, 0);
+        let mut ra = u16x8::splat_t(token, 0);
+        let mut rb = u16x8::splat_t(token, 0);
         while c + 16 <= w {
             let av: &[u8; 16] = a[ao + c..ao + c + 16].try_into().unwrap();
             let bv: &[u8; 16] = b[bo + c..bo + c + 16].try_into().unwrap();
-            let va = u8x16::load(token, av);
-            let vb = u8x16::load(token, bv);
+            let va = u8x16::load_t(token, av);
+            let vb = u8x16::load_t(token, bv);
             ra += va.pairwise_widen_add();
             rb += vb.pairwise_widen_add();
             let d = va.abs_diff(vb);
@@ -492,10 +492,10 @@ pub fn block_sum_sse(
             let bv: &[u8; 8] = b[bo + c..bo + c + 8].try_into().unwrap();
             let va = vld1_u8(av);
             let vb = vld1_u8(bv);
-            ra += u16x8::from_repr(token, vmovl_u8(va));
-            rb += u16x8::from_repr(token, vmovl_u8(vb));
+            ra += u16x8::from_repr_t(token, vmovl_u8(va));
+            rb += u16x8::from_repr_t(token, vmovl_u8(vb));
             let d = vabd_u8(va, vb);
-            acc_sse += u16x8::from_repr(token, vmull_u8(d, d)).pairwise_widen_add();
+            acc_sse += u16x8::from_repr_t(token, vmull_u8(d, d)).pairwise_widen_add();
             c += 8;
         }
         acc_a += ra.pairwise_widen_add();

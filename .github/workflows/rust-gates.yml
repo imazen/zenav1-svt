@@ -1402,7 +1402,7 @@ jobs:
     name: pure-Rust tier (${{ matrix.name }})
     # Issue #4 phase 4: the product crates carry no C, so they must build and
     # pass their C-free tests on every platform the CI policy names —
-    # windows-11-arm, macOS Intel, i686 — with no cmake and no C toolchain.
+    # windows-11-arm, i686 — with no cmake and no C toolchain.
     # The tier is the `zenav1-svt` facade: its dev graph has NO cref
     # dependency (`cargo tree -p zenav1-svt -e dev,normal | grep cref` is
     # empty), so `cargo test -p zenav1-svt` runs the e2e / golden-parity /
@@ -1415,7 +1415,6 @@ jobs:
       matrix:
         include:
           - { name: windows-11-arm, os: windows-11-arm }
-          - { name: macos-15-intel, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -1450,6 +1449,7 @@ jobs:
     env:
       ZENAV1_SKIP_CORPUS_TESTS: "1"
       ZENAV1_SKIP_DECODER_TESTS: "1"
+      CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

@@ -4,7 +4,7 @@ name="dct64-const-probe"
 version="0.0.0"
 edition="2024"
 [dependencies]
-archmage="0.9.29"
+archmage="0.9.33"
 zenbench="0.1.9"
 svtav1-dsp={package="zenav1-svt-dsp",path="../../../crates/svtav1-dsp"}
 svtav1-cref={package="zenav1-svt-cref",path="../../../crates/svtav1-cref"}
