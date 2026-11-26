@@ -1406,7 +1406,7 @@ pub(super) fn tx_unit_inner(
         // the spatial SSE BEFORE the <<4 (get_svt_psy_full_dist call sites
         // in full_loop.c). tx_bias=0 (fork default) keeps the facade a
         // plain SSE, so this is the whole fork-default delta here.
-        // Chroma TOO under GhostRobot — `svt_aom_full_loop_uv` adds
+        // Chroma TOO under Ratchet — `svt_aom_full_loop_uv` adds
         // get_svt_psy_full_dist(input_pic->u_buffer/v_buffer, pred/recon)
         // to both DIST_CALC_PREDICTION and DIST_CALC_RESIDUAL under
         // `effective_ac_bias` (full_loop.c:2564/:2594 for Cb, the :2791
@@ -1465,8 +1465,7 @@ pub(super) fn tx_unit_inner(
         // also before <<4. Chroma included under the fork
         // (full_loop.c:2564 — the uv arm adds the psy term to its
         // PREDICTION dist exactly like the residual one).
-        if frame.ac_bias_eff > 0.0 && frame.reference == crate::reference::SvtReference::GhostRobot
-        {
+        if frame.ac_bias_eff > 0.0 && frame.reference == crate::reference::SvtReference::Ratchet {
             pd += svtav1_dsp::ac_bias::psy_full_dist(
                 src,
                 src_off,
@@ -1633,7 +1632,7 @@ pub(super) fn tx_unit_inner(
     let bits = if matches!(rate_mode, RateMode::LightPd1(_))
         && plane_type == 0
         && frame.ac_bias_eff > 0.0
-        && frame.reference == crate::reference::SvtReference::GhostRobot
+        && frame.reference == crate::reference::SvtReference::Ratchet
     {
         svtav1_dsp::ac_bias::psy_adjust_rate_light(
             &dqcoeff[..pw * ph],

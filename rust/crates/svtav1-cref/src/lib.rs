@@ -34,10 +34,34 @@ pub mod temporal_filtering;
 pub mod txfm_pf;
 
 /// The `oracles.tsv` name of the C library this build links against —
-/// `SVT_ORACLE` at build time (`hybrid-3115` for the live default). Tests
+/// `SVT_ORACLE` at build time (`mainline-4.3.1` for the default build). Tests
 /// map it to the matching `SvtReference` arm so port and oracle can never
 /// silently disagree about the target.
 pub const ORACLE_NAME: &str = env!("ZEN_CREF_ORACLE");
+
+/// Whether the linked C oracle carries the `svt-av1-hdr` fork API
+/// (`SVT_ORACLE=ratchet`, `cfg(cref_fork_api)`). False under `mainline-4.3.1`,
+/// where the 8 fork-only shims stub via `zen_oracle_missing()`.
+pub const FORK_API_AVAILABLE: bool = cfg!(cref_fork_api);
+
+/// Fail loudly when the caller demanded fork-API parity
+/// (`SVT_CREF_REQUIRE_FORK_API=1`) and the linked oracle is mainline.
+///
+/// # Panics
+/// When `SVT_CREF_REQUIRE_FORK_API` is set to a non-empty, non-`0` value and
+/// `FORK_API_AVAILABLE` is false.
+pub fn fork_api_oracle_is_available() -> bool {
+    if !FORK_API_AVAILABLE {
+        let required = std::env::var("SVT_CREF_REQUIRE_FORK_API")
+            .map(|v| !v.is_empty() && v != "0")
+            .unwrap_or(false);
+        assert!(
+            !required,
+            "SVT_CREF_REQUIRE_FORK_API=1 is set, but this svtav1-cref build linked `{ORACLE_NAME}` (not a fork oracle). Set SVT_ORACLE=ratchet."
+        );
+    }
+    FORK_API_AVAILABLE
+}
 
 use std::ffi::c_void;
 

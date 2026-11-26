@@ -22,7 +22,6 @@
 //! | [`scan_row_col_light`] | `:469-648` (BOTH arms) |
 //! | [`setup_ref_mv_list`] | `:651-971` (INCLUDING the `:756-860` MFMV block) |
 //! | [`gm_get_motion_vector_enc`] | `:983-1036` |
-//! | [`compute_inter_mode_ctx_light`] | `:1138-1327` |
 //! | [`generate_av1_mvp_table`] | `:1329-1405` (inter path) |
 //! | [`get_av1_mv_pred_drl`] | `:1407-1457` |
 //! | [`get_ref_mv_from_stack`] / [`find_best_ref_mvs_from_stack`] | `:2002-2040` |
@@ -42,8 +41,7 @@
 //!
 //! Evidence: tier 1 — `tests/c_parity_inter_mvp.rs` drives the EXPORTED
 //! `setup_ref_mv_list`, `svt_aom_gm_get_motion_vector_enc`,
-//! `svt_aom_compute_inter_mode_ctx_light`, `svt_aom_get_av1_mv_pred_drl`
-//! and `svt_av1_find_best_ref_mvs_from_stack` through new shims. The
+//! `svt_aom_get_av1_mv_pred_drl` and `svt_av1_find_best_ref_mvs_from_stack` through new shims. The
 //! motion-field projection ([`motion_field_projection`],
 //! [`setup_motion_field`], [`get_block_position`]) is `static` in
 //! `md_config_process.c` with no exported symbol: it is covered by
@@ -1915,21 +1913,18 @@ pub fn get_ref_mv_from_stack(
     }
 }
 
-/// C `svt_av1_find_best_ref_mvs_from_stack` (adaptive_mv_pred.c:2030-2040,
-/// EXPORTED). Note C builds `ref_frames = {ref_frame, NONE_FRAME}` so the
-/// single-ref arm of `get_ref_mv_from_stack` is always taken, even for a
-/// compound `ref_frame` type.
-pub fn find_best_ref_mvs_from_stack(
-    stack: &InterMvpStack,
-    ref_frame: i8,
-    allow_hp: bool,
-    is_integer: bool,
-) -> (Mv, Mv) {
+/// C `svt_av1_find_best_ref_mvs_from_stack` (`adaptive_mv_pred.c`, EXPORTED).
+///
+/// Upstream `bd7f52b28a` removed `allow_hp` and `is_integer` from this helper
+/// and hardcoded `lower_mv_precision(mv, 0)` (quarter-pel precision). Note C
+/// builds `ref_frames = {ref_frame, NONE_FRAME}` so the single-ref arm of
+/// `get_ref_mv_from_stack` is always taken, even for a compound `ref_frame` type.
+pub fn find_best_ref_mvs_from_stack(stack: &InterMvpStack, ref_frame: i8) -> (Mv, Mv) {
     let ref_frames = [ref_frame, NONE_FRAME];
     let mut nearest = get_ref_mv_from_stack(0, ref_frames, 0, stack);
-    lower_mv_precision(&mut nearest, allow_hp, is_integer);
+    lower_mv_precision(&mut nearest, false, false);
     let mut near = get_ref_mv_from_stack(0, ref_frames, 1, stack);
-    lower_mv_precision(&mut near, allow_hp, is_integer);
+    lower_mv_precision(&mut near, false, false);
     (nearest, near)
 }
 
@@ -2009,218 +2004,6 @@ pub fn get_av1_mv_pred_drl(
         nearmv,
         ref_mv,
     }
-}
-
-// ---------------------------------------------------------------------------
-// Light mode-context derivation (adaptive_mv_pred.c:1138-1327)
-// ---------------------------------------------------------------------------
-
-/// C `count_ref_match` (adaptive_mv_pred.c:1128-1136).
-#[inline]
-fn count_ref_match(bmi: &MvpMiEntry, target_rf: i8, match_count: &mut u8, newmv_count: &mut u8) {
-    if bmi.ref_frame[0] == target_rf || bmi.ref_frame[1] == target_rf {
-        *match_count += 1;
-        if have_newmv_in_inter_mode(bmi.mode) {
-            *newmv_count += 1;
-        }
-    }
-}
-
-/// C `svt_aom_compute_inter_mode_ctx_light` (adaptive_mv_pred.c:1138-1327,
-/// EXPORTED): the LPD1 fast path — the same neighbour walk as
-/// [`setup_ref_mv_list`] but tracking only the three counters, and
-/// assuming block size >= 8x8 (so `row_adj == col_adj == 0`). Returns
-/// C's `ctx->inter_mode_ctx[ref_frame]`.
-pub fn compute_inter_mode_ctx_light(grid: &MvpGrid, ctx: &MvpBlockCtx, ref_frame: i8) -> i16 {
-    let tile = ctx.tile;
-    let mi_row = ctx.mi_row;
-    let mi_col = ctx.mi_col;
-    let rf = av1_set_ref_frame(ref_frame);
-    let target_rf = rf[0];
-
-    let mut max_row_offset = 0i32;
-    let mut max_col_offset = 0i32;
-    let mut processed_rows = 0i32;
-    let mut processed_cols = 0i32;
-
-    if ctx.up_available {
-        max_row_offset = find_valid_row_offset(tile, mi_row, -(MVREF_ROWS << 1));
-    }
-    if ctx.left_available {
-        max_col_offset = find_valid_col_offset(tile, mi_col, -(MVREF_ROWS << 1));
-    }
-
-    let mut row_match = 0u8;
-    let mut col_match = 0u8;
-    let mut newmv_count = 0u8;
-    let n8_w = ctx.n8_w;
-    let n8_h = ctx.n8_h;
-
-    // ROW -1 (:1167-1187).
-    if max_row_offset.abs() >= 1 {
-        let mut end_mi = n8_w.min(ctx.mi_cols - mi_col);
-        end_mi = end_mi.min(16);
-        let use_step_16 = n8_w >= 16;
-        let mut i = 0i32;
-        while i < end_mi {
-            let cand = cell_at(grid, -grid.stride + i);
-            let cb = usize::from(cand.bsize);
-            let mut len = n8_w.min(i32::from(NUM_4X4_BLOCKS_WIDE[cb]));
-            if use_step_16 {
-                len = len.max(4);
-            }
-            if n8_w <= i32::from(NUM_4X4_BLOCKS_WIDE[cb]) {
-                processed_rows = (-max_row_offset).min(i32::from(NUM_4X4_BLOCKS_HIGH[cb]));
-            }
-            if is_inter_block(cand) {
-                count_ref_match(cand, target_rf, &mut row_match, &mut newmv_count);
-            }
-            i += len;
-        }
-    }
-
-    // COL -1 (:1189-1209).
-    if max_col_offset.abs() >= 1 {
-        let mut end_mi = n8_h.min(ctx.mi_rows - mi_row);
-        end_mi = end_mi.min(16);
-        let use_step_16 = n8_h >= 16;
-        let mut i = 0i32;
-        while i < end_mi {
-            let cand = cell_at(grid, i * grid.stride - 1);
-            let cb = usize::from(cand.bsize);
-            let mut len = n8_h.min(i32::from(NUM_4X4_BLOCKS_HIGH[cb]));
-            if use_step_16 {
-                len = len.max(4);
-            }
-            if n8_h <= i32::from(NUM_4X4_BLOCKS_HIGH[cb]) {
-                processed_cols = (-max_col_offset).min(i32::from(NUM_4X4_BLOCKS_WIDE[cb]));
-            }
-            if is_inter_block(cand) {
-                count_ref_match(cand, target_rf, &mut col_match, &mut newmv_count);
-            }
-            i += len;
-        }
-    }
-
-    // TOP-RIGHT (:1211-1219).
-    if has_top_right(grid, ctx, n8_w.max(n8_h))
-        && mi_col + n8_w < tile.mi_col_end
-        && mi_row > tile.mi_row_start
-    {
-        let cand = cell_at(grid, -grid.stride + n8_w);
-        if is_inter_block(cand) {
-            count_ref_match(cand, target_rf, &mut row_match, &mut newmv_count);
-        }
-    }
-
-    let nearest_match = u8::from(row_match > 0) + u8::from(col_match > 0);
-
-    // TOP-LEFT (:1224-1230).
-    if mi_col > tile.mi_col_start && mi_row > tile.mi_row_start {
-        let cand = cell_at(grid, -grid.stride - 1);
-        if is_inter_block(cand)
-            && (cand.ref_frame[0] == target_rf || cand.ref_frame[1] == target_rf)
-        {
-            row_match += 1;
-        }
-    }
-
-    // Outer rows/cols 3, 5 (:1234-1290), with C's early exit.
-    if !(row_match > 0 && col_match > 0) {
-        for idx in 2..=MVREF_ROWS {
-            let row_offset = -(idx << 1) + 1;
-            let col_offset = -(idx << 1) + 1;
-
-            if row_offset.abs() <= max_row_offset.abs() && row_offset.abs() > processed_rows {
-                let mut end_mi = n8_w.min(ctx.mi_cols - mi_col);
-                end_mi = end_mi.min(16);
-                let use_step_16 = n8_w >= 16;
-                let mut i = 0i32;
-                while i < end_mi {
-                    let cand = cell_at(grid, row_offset * grid.stride + 1 + i);
-                    let cb = usize::from(cand.bsize);
-                    let mut len = n8_w.min(i32::from(NUM_4X4_BLOCKS_WIDE[cb]));
-                    if use_step_16 {
-                        len = len.max(4);
-                    } else {
-                        len = len.max(2);
-                    }
-                    if n8_w <= i32::from(NUM_4X4_BLOCKS_WIDE[cb]) {
-                        processed_rows = (-max_row_offset + row_offset + 1)
-                            .min(i32::from(NUM_4X4_BLOCKS_HIGH[cb]))
-                            - row_offset
-                            - 1;
-                    }
-                    if is_inter_block(cand)
-                        && (cand.ref_frame[0] == target_rf || cand.ref_frame[1] == target_rf)
-                    {
-                        row_match += 1;
-                    }
-                    i += len;
-                }
-            }
-            if col_offset.abs() <= max_col_offset.abs() && col_offset.abs() > processed_cols {
-                let mut end_mi = n8_h.min(ctx.mi_rows - mi_row);
-                end_mi = end_mi.min(16);
-                let use_step_16 = n8_h >= 16;
-                let mut i = 0i32;
-                while i < end_mi {
-                    let cand = cell_at(grid, (1 + i) * grid.stride + col_offset);
-                    let cb = usize::from(cand.bsize);
-                    let mut len = n8_h.min(i32::from(NUM_4X4_BLOCKS_HIGH[cb]));
-                    if use_step_16 {
-                        len = len.max(4);
-                    } else {
-                        len = len.max(2);
-                    }
-                    if n8_h <= i32::from(NUM_4X4_BLOCKS_HIGH[cb]) {
-                        processed_cols = (-max_col_offset + col_offset + 1)
-                            .min(i32::from(NUM_4X4_BLOCKS_WIDE[cb]))
-                            - col_offset
-                            - 1;
-                    }
-                    if is_inter_block(cand)
-                        && (cand.ref_frame[0] == target_rf || cand.ref_frame[1] == target_rf)
-                    {
-                        col_match += 1;
-                    }
-                    i += len;
-                }
-            }
-            if row_match > 0 && col_match > 0 {
-                break;
-            }
-        }
-    }
-
-    // Mode-context derivation (:1292-1325).
-    let mut mode_ctx = 0i16;
-    let ref_match_count = u8::from(row_match > 0) + u8::from(col_match > 0);
-    match nearest_match {
-        0 => {
-            if ref_match_count >= 1 {
-                mode_ctx |= 1;
-            }
-            if ref_match_count == 1 {
-                mode_ctx |= 1 << REFMV_OFFSET;
-            } else if ref_match_count >= 2 {
-                mode_ctx |= 2 << REFMV_OFFSET;
-            }
-        }
-        1 => {
-            mode_ctx |= if newmv_count > 0 { 2 } else { 3 };
-            if ref_match_count == 1 {
-                mode_ctx |= 3 << REFMV_OFFSET;
-            } else if ref_match_count >= 2 {
-                mode_ctx |= 4 << REFMV_OFFSET;
-            }
-        }
-        _ => {
-            mode_ctx |= if newmv_count >= 1 { 4 } else { 5 };
-            mode_ctx |= 5 << REFMV_OFFSET;
-        }
-    }
-    mode_ctx
 }
 
 // ---------------------------------------------------------------------------

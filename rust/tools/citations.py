@@ -16,12 +16,12 @@ oracle:
   unresolved  the cited file is not in the base oracle (a typo, or a file the
            base does not carry)
 
-    tools/citations.py check --to ghost-robot            # summary + changed list
-    tools/citations.py check --to ghost-robot --tsv out.tsv
-    tools/citations.py remap --to ghost-robot            # rewrite `moved` line numbers
+    tools/citations.py check --to ratchet                # summary + changed list
+    tools/citations.py check --to ratchet --tsv out.tsv
+    tools/citations.py remap --to ratchet                # rewrite `moved` line numbers
 
 Oracles are names from rust/oracles/oracles.tsv (`--base` defaults to
-hybrid-3115, the source every existing citation was written against). A single
+mainline-4.3.1). A single
 line citation is fingerprinted as that line plus the next two, so a lone `}`
 cannot match everywhere; whitespace is normalised. `remap` edits files in
 place and only touches `moved` citations, so run it in a clean tree and review
@@ -124,7 +124,7 @@ def classify(base: Oracle, target: Oracle, fname: str, n: int, m):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["check", "remap"])
-    ap.add_argument("--base", default="hybrid-3115")
+    ap.add_argument("--base", default="mainline-4.3.1")
     ap.add_argument("--to", required=True)
     ap.add_argument("--tsv", help="write every citation's status here")
     args = ap.parse_args()

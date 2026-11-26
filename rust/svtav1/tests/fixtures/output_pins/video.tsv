@@ -1,14 +1,14 @@
 # output pins, group video: cell<TAB>bytes:fnv1a128, or REFUSED:<reason>.
 # Regenerate only with UPDATE_OUTPUT_PINS=1 and say why in the commit.
-grad-128x128-b8-p5-q40-f4-ld-Hybrid3115-HdrFork-altssim	REFUSED:unsupported config: alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) [C: accepts]
-grad-128x128-b8-p8-q35-f4-ld-Hybrid3115-HdrFork-altssim	REFUSED:unsupported config: alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) [C: accepts]
-grad-64x64-b10-p8-q35-f4-ld-Hybrid3115-Mainline	1593:fa64a3310f9297a31b5bc674bbb44367
-grad-64x64-b8-p10-q45-f4-ld-Hybrid3115-Mainline	915:751d7830839a28a264c5b9bc3334a534
-grad-64x64-b8-p4-q25-f4-ld-Hybrid3115-Mainline	2324:ebf5832dadf01a5f41e717c3ef52284c
-grad-64x64-b8-p8-q35-f5-ra-Hybrid3115-Mainline	1909:9a8676f9b390adfb25e37a86063c0aa8
-photo-64x64-b10-p8-q35-f4-ld-Hybrid3115-Mainline	3533:7fe307dd0b645bb59b5d211f5ecfe3ca
-photo-64x64-b8-mono-p8-q35-f3-ld-Hybrid3115-Mainline	3088:56ab74de4d93c3ade8f98f2040912721
-photo-64x64-b8-p10-q45-f4-ld-Hybrid3115-Mainline	2378:506cc7a89314348bb5dae195a21a953a
-photo-64x64-b8-p4-q25-f4-ld-Hybrid3115-Mainline	5577:f111604c908502db1b6c44913e3fee55
-photo-64x64-b8-p8-q35-f3-ld-Hybrid3115-HdrFork	2752:87d9b28385acae0038ce8f3de6a11ff5
-photo-64x64-b8-p8-q35-f5-ra-Hybrid3115-Mainline	3520:c38770a6da67daaa8ee9c2d70b37bbfb
+grad-128x128-b8-p5-q40-f4-ld-Ratchet-HdrFork-altssim	REFUSED:unsupported config: alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) [C: accepts]
+grad-128x128-b8-p8-q35-f4-ld-Ratchet-HdrFork-altssim	REFUSED:unsupported config: alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) [C: accepts]
+grad-64x64-b10-p8-q35-f4-ld-Mainline431-Mainline	1628:9a38b4286cc7ab67283fb2d0e2b0de61
+grad-64x64-b8-p10-q45-f4-ld-Mainline431-Mainline	926:1f634ed3b71722f429c653c16ecaf6d0
+grad-64x64-b8-p4-q25-f4-ld-Mainline431-Mainline	2351:23ba98950a61732dca131f1572a49cd2
+grad-64x64-b8-p8-q35-f5-ra-Mainline431-Mainline	1933:ce34c29f1687223a426dd19d4a59598c
+photo-64x64-b10-p8-q35-f4-ld-Mainline431-Mainline	3571:de9362a5139d2c073b5a1487563ddf32
+photo-64x64-b8-mono-p8-q35-f3-ld-Mainline431-Mainline	3088:3c71d7beae5bd8f4a4d946d1d3641439
+photo-64x64-b8-p10-q45-f4-ld-Mainline431-Mainline	2413:1ef80f1204a759dfa286f0b4bb1f12be
+photo-64x64-b8-p4-q25-f4-ld-Mainline431-Mainline	5705:9e1b097518673c9265145cb13ebfe5b7
+photo-64x64-b8-p8-q35-f3-ld-Ratchet-HdrFork	2903:7a63285db7d52733ac0cb5204be3cb9c
+photo-64x64-b8-p8-q35-f5-ra-Mainline431-Mainline	3544:0630a41faa9cb26afbb0087636231f6a

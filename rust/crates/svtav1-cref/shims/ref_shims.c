@@ -1987,18 +1987,15 @@ void ref_qp_based_th_scaling_factors(int32_t enable, uint32_t qp, uint32_t* q_we
  * the c_parity_mv.rs field-order serialization IS the C layout. */
 size_t ref_nmv_context_flat_len(void) { return sizeof(NmvContext) / sizeof(uint16_t); }
 
-/* svt_aom_estimate_mv_rate (md_rate_estimation.c:458, EXPORTED): builds the
- * nmv tables (via the static svt_av1_build_nmv_cost_table +
- * build_nmv_component_cost_table chain) and, when allow_intrabc, the dv
- * tables from fc->ndvc at MV_SUBPEL_NONE. Replicates the approx_inter_rate
- * early-return ordering hazard by construction (it IS the real fn).
- * Outputs: nmv_joint[MV_JOINTS], nmv_costs[2*MV_VALS] (the SELECTED
- * hp/non-hp stack), dv_joint[MV_JOINTS], dv_costs[2*MV_VALS]. dv outputs are
- * pre-filled with a sentinel by the caller to observe "left unfilled". */
+/* svt_aom_estimate_mv_rate (md_rate_estimation.c, EXPORTED): builds EITHER
+ * the dv tables (into dv_joint_cost + mv_costs at MV_SUBPEL_NONE) when
+ * allow_intrabc, OR the nmv tables (into nmv_vec_cost + mv_costs at
+ * allow_high_precision_mv) otherwise. All three arrays are caller-seeded
+ * with a sentinel so untouched outputs remain observable. */
 void ref_estimate_mv_rate(int32_t approx_inter_rate, int32_t allow_intrabc,
                           int32_t allow_high_precision_mv, const uint16_t* nmvc_flat,
-                          const uint16_t* ndvc_flat, int32_t* nmv_joint, int32_t* nmv_costs,
-                          int32_t* dv_joint, int32_t* dv_costs) {
+                          const uint16_t* ndvc_flat, int32_t* nmv_joint, int32_t* dv_joint,
+                          int32_t* mv_costs) {
     PictureParentControlSet* ppcs = (PictureParentControlSet*)calloc(1, sizeof(*ppcs));
     PictureControlSet*       pcs  = (PictureControlSet*)calloc(1, sizeof(*pcs));
     MdRateEstimationContext* md   = (MdRateEstimationContext*)calloc(1, sizeof(*md));
@@ -2016,18 +2013,15 @@ void ref_estimate_mv_rate(int32_t approx_inter_rate, int32_t allow_intrabc,
     pcs->approx_inter_rate                = (uint8_t)approx_inter_rate;
     ppcs->frm_hdr.allow_intrabc           = allow_intrabc;
     ppcs->frm_hdr.allow_high_precision_mv = (uint8_t)allow_high_precision_mv;
-    /* seed the dv outputs' backing fields with the caller's sentinel so the
-     * "!allow_intrabc leaves them untouched" arm is observable */
+    memcpy(md->nmv_vec_cost, nmv_joint, sizeof(int32_t) * MV_JOINTS);
     memcpy(md->dv_joint_cost, dv_joint, sizeof(int32_t) * MV_JOINTS);
-    memcpy(md->dv_cost[0], dv_costs, sizeof(int32_t) * MV_VALS);
-    memcpy(md->dv_cost[1], dv_costs + MV_VALS, sizeof(int32_t) * MV_VALS);
+    memcpy(md->mv_costs[0], mv_costs, sizeof(int32_t) * MV_VALS);
+    memcpy(md->mv_costs[1], mv_costs + MV_VALS, sizeof(int32_t) * MV_VALS);
     svt_aom_estimate_mv_rate(pcs, md, fc);
     memcpy(nmv_joint, md->nmv_vec_cost, sizeof(int32_t) * MV_JOINTS);
-    memcpy(nmv_costs, md->nmvcoststack[0] - MV_MAX, sizeof(int32_t) * MV_VALS);
-    memcpy(nmv_costs + MV_VALS, md->nmvcoststack[1] - MV_MAX, sizeof(int32_t) * MV_VALS);
     memcpy(dv_joint, md->dv_joint_cost, sizeof(int32_t) * MV_JOINTS);
-    memcpy(dv_costs, md->dv_cost[0], sizeof(int32_t) * MV_VALS);
-    memcpy(dv_costs + MV_VALS, md->dv_cost[1], sizeof(int32_t) * MV_VALS);
+    memcpy(mv_costs, md->nmvcoststack[0] - MV_MAX, sizeof(int32_t) * MV_VALS);
+    memcpy(mv_costs + MV_VALS, md->nmvcoststack[1] - MV_MAX, sizeof(int32_t) * MV_VALS);
     free(fc);
     free(md);
     free(pcs);
@@ -2198,12 +2192,12 @@ int32_t ref_hash_table_read_bucket(void* table, uint32_t hash_value1, int16_t* x
     if (count <= 0) {
         return 0;
     }
-    Iterator it = svt_av1_hash_get_first_iterator(t, hash_value1);
-    for (int32_t i = 0; i < count && i < cap; i++, svt_aom_iterator_increment(&it)) {
-        BlockHash* e = (BlockHash*)svt_aom_iterator_get(&it);
-        xs[i]        = e->x;
-        ys[i]        = e->y;
-        hv2s[i]      = e->hash_value2;
+    const BlockHash* cands = svt_av1_hash_get_first(t, hash_value1);
+    for (int32_t i = 0; i < count && i < cap; i++) {
+        const BlockHash* e = &cands[i];
+        xs[i]              = e->x;
+        ys[i]              = e->y;
+        hv2s[i]            = e->hash_value2;
     }
     return count;
 }
@@ -2639,10 +2633,17 @@ int32_t ref_intra_bc_search_driver(
 #include "md_process.h" /* ModeDecisionContext */
 
 #ifdef ZEN_ORACLE_REFS_IN_CTX
+#ifdef ZEN_ORACLE_NO_MV_REF0
+void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, MacroBlockD* xd,
+                       MvReferenceFrame* ref_frames, uint32_t tot_refs, BlockSize bsize,
+                       const WarpedMotionParams* gm_params, int32_t mi_row, int32_t mi_col,
+                       ModeDecisionContext* ctx, uint8_t symteric_refs);
+#else
 void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, MacroBlockD* xd,
                        MvReferenceFrame* ref_frames, uint32_t tot_refs, BlockSize bsize,
                        const WarpedMotionParams* gm_params, int32_t mi_row, int32_t mi_col,
                        ModeDecisionContext* ctx, uint8_t symteric_refs, Mv* mv_ref0_base);
+#endif
 #else
 void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, const MacroBlockD* xd,
                        MvReferenceFrame ref_frame, uint8_t* refmv_count,
@@ -2746,8 +2747,13 @@ int32_t ref_setup_ref_mv_list_intra(const int32_t* cells, int32_t grid_rows, int
        xd->ref_mv_count / ctx->inter_mode_ctx and takes bsize explicitly;
        gm_mv is folded into the per-ref build. */
     MvReferenceFrame rf_list[1] = {INTRA_FRAME};
+#ifdef ZEN_ORACLE_NO_MV_REF0
+    setup_ref_mv_list(
+        pcs, cm, &xd, rf_list, 1, (BlockSize)bsize_cur, gm_params, mi_row, mi_col, ctx, 0);
+#else
     setup_ref_mv_list(
         pcs, cm, &xd, rf_list, 1, (BlockSize)bsize_cur, gm_params, mi_row, mi_col, ctx, 0, mv_ref0);
+#endif
     count    = xd.ref_mv_count[INTRA_FRAME];
     memcpy(stack2d, ctx->ref_mv_stack, sizeof(stack2d));
     mode_ctx = ctx->inter_mode_ctx[INTRA_FRAME];

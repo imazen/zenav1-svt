@@ -3,26 +3,24 @@
 # bd10_nonflat_gate.sh.
 #
 # Both encoders run under the SAME env vector: SVT_HDR_MODE=1 selects the
-# SVT_HDR_MODE=ON C oracle (lib Bin/ReleaseHdr, driver capture_c_trace.hdr.bin,
-# built by tools/capture_c_trace/build.sh) on the C side and
-# HdrForkConfig::hdr_fork_c_mode1() on the Rust side (identity_run calls
-# HdrForkConfig::from_env). Any SVT_FORK_* knob set here reaches BOTH encoders.
+# ratchet C oracle (Bin/ReleaseHdr, driver capture_c_trace.hdr.bin, built by
+# tools/capture_c_trace/build.sh) on the C side and Ratchet + HdrFork defaults
+# on the Rust side (identity_run calls HdrForkConfig::from_env). Any SVT_FORK_*
+# knob set here reaches BOTH encoders.
 #
-# WHAT FORK MODE IS. Compiling the C library with -DSVT_HDR_MODE=ON does NOT
-# turn on every fork feature. enc_settings.c neutralizes the fork's feature
-# knobs UNCONDITIONALLY at :1181-1203 (ac_bias 0.0, sharp_tx 0,
-# noise_norm_strength 0, alt_lambda_factors 0, kf_tf_strength 3,
-# qp_scale_compress_strength 0.0) — they sit outside every `#if SVT_HDR_MODE`
-# block. What MODE1 actually changes is:
-#   * the fork's UNCONDITIONAL code-path deltas — unconditional loop filter
-#     (deblocking_filter.c:695), the double variance pipeline
-#     (definitions.h:235, enc_dec_process.c:2351-2378), fork chroma-qindex
-#     derivation (rc_crf_cqp.c:553-590), light-RDOQ low-DC chroma
-#     (full_loop.c:1852), mds0 dist-type branching (product_coding_loop.c:975),
-#     diff_uv_delta / separate_uv_delta_q forced true (entropy_coding.c:2375,
-#     :2749);
-#   * SIX flipped defaults — QM on with luma levels 6..10 (:1123/:1128/:1133),
-#     variance boost on (:1149), tf_strength 1 (:1156), sharpness 1 (:1163).
+# WHAT THIS GATE TESTS. In the retired hybrid-3115-hdr oracle, C neutralized
+# five fork feature knobs (ac_bias 0.0, sharp_tx 0, noise_norm_strength 0,
+# kf_tf_strength 3, qp_scale_compress_strength 0.0). Ratchet enables them by
+# default, so this gate explicitly neutralizes those five knobs via SVT_FORK_*
+# (unless overridden by the caller) to isolate the fork's unconditional
+# code-path deltas plus the six core flips:
+#   * the fork's unconditional code-path deltas — unconditional loop filter
+#     (deblocking_filter.c), the double variance pipeline (enc_dec_process.c),
+#     fork chroma-qindex derivation (rc_crf_cqp.c:540-591), light-RDOQ low-DC
+#     chroma (full_loop.c), mds0 dist-type branching (product_coding_loop.c),
+#     diff_uv_delta / separate_uv_delta_q forced true (entropy_coding.c);
+#   * SIX core defaults — QM on with luma levels 6..10, variance boost on,
+#     tf_strength 1, sharpness 1.
 # (Bit depth and preset also flip, but this harness sets both explicitly.)
 #
 # A cell listed here BYTE-MATCHES the fork oracle via `cmp`. Do NOT add a cell
@@ -198,6 +196,14 @@ CELLS=(
   "diag 128 128 63 10"
   "diag 128 128 63 13"
 )
+: "${SVT_FORK_AC_BIAS:=0}"
+: "${SVT_FORK_SHARP_TX:=0}"
+: "${SVT_FORK_NOISE_NORM_STRENGTH:=0}"
+: "${SVT_FORK_KF_TF_STRENGTH:=3}"
+: "${SVT_FORK_QP_SCALE_COMPRESS_STRENGTH:=0}"
+export SVT_FORK_AC_BIAS SVT_FORK_SHARP_TX SVT_FORK_NOISE_NORM_STRENGTH \
+       SVT_FORK_KF_TF_STRENGTH SVT_FORK_QP_SCALE_COMPRESS_STRENGTH
+
 for cell in "${CELLS[@]}"; do
   read -r content w h qp p <<<"$cell"
   tag="${content}_${w}x${h}_q${qp}_p${p}"

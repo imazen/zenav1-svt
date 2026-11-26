@@ -585,3 +585,20 @@ fn derive_lossless_matches_md_config_process() {
         "a fully-lossless frame keeps segmentation enabled"
     );
 }
+
+#[test]
+fn roi_map_setup_clamps_seg_qp_to_lossy_qindex_range() {
+    let map = [0u8; 4];
+    let roi = RoiMapEvt {
+        b64_seg_map: &map,
+        seg_qp: [-220, 200, -80, 175, 0, 0, 0, 0],
+        max_seg_id: 3,
+    };
+    let mut seg = SegmentationParams::default();
+    roi_map_setup_segmentation(&mut seg, &roi, 80, 8);
+    // 80 + (-79) = 1 (floor above lossless 0); 80 + 175 = 255 (MAXQ).
+    assert_eq!(seg.feature_data[0][SEG_LVL_ALT_Q], -79);
+    assert_eq!(seg.feature_data[1][SEG_LVL_ALT_Q], 175);
+    assert_eq!(seg.feature_data[2][SEG_LVL_ALT_Q], -79);
+    assert_eq!(seg.feature_data[3][SEG_LVL_ALT_Q], 175);
+}

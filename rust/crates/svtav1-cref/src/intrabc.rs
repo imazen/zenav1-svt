@@ -40,9 +40,8 @@ unsafe extern "C" {
         nmvc_flat: *const u16,
         ndvc_flat: *const u16,
         nmv_joint: *mut i32,
-        nmv_costs: *mut i32,
         dv_joint: *mut i32,
-        dv_costs: *mut i32,
+        mv_costs: *mut i32,
     );
     pub(super) fn ref_mv_bit_cost(
         mv_x: i16,
@@ -115,40 +114,36 @@ pub fn qp_based_th_scaling_factors(enable: bool, qp: u32) -> (u32, u32) {
     (w, d)
 }
 
-/// The C `svt_aom_estimate_mv_rate` outputs (md_rate_estimation.c:458).
+/// The C `svt_aom_estimate_mv_rate` outputs (md_rate_estimation.c, post `01304cfc0`).
 pub struct MvRateTables {
-    /// `nmv_vec_cost[MV_JOINTS]`.
+    /// `nmv_vec_cost[MV_JOINTS]` (populated when `!allow_intrabc`, zeroed under `approx_inter_rate`).
     pub nmv_joint: [i32; MV_JOINTS],
-    /// The SELECTED (hp or non-hp) component stacks, full `[2][MV_VALS]`.
-    pub nmv_costs: Vec<i32>,
-    /// `dv_joint_cost[MV_JOINTS]`.
+    /// `dv_joint_cost[MV_JOINTS]` (populated when `allow_intrabc && !approx_inter_rate`).
     pub dv_joint: [i32; MV_JOINTS],
-    /// `dv_cost`, full `[2][MV_VALS]`.
-    pub dv_costs: Vec<i32>,
+    /// Unified `mv_costs[2][MV_VALS]` (`nmv` when `!allow_intrabc`, `dv` when `allow_intrabc`, zeroed under `approx_inter_rate`).
+    pub mv_costs: Vec<i32>,
 }
 
 /// Reference `svt_aom_estimate_mv_rate`. `nmvc_flat`/`ndvc_flat` are the
-/// 143-u16 `NmvContext` serializations (c_parity_mv.rs field order == C
-/// struct layout); `None` keeps the C default context. The dv outputs are
-/// seeded with `dv_sentinel` so the `!allow_intrabc` / `approx_inter_rate`
-/// "left unfilled" arms are observable.
+/// 143-u16 `NmvContext` serializations (`c_parity_mv.rs` field order == C
+/// struct layout); `None` keeps the C default context. All three outputs are
+/// seeded with `sentinel` so whichever arm C leaves untouched is observable.
 pub fn estimate_mv_rate(
     approx_inter_rate: bool,
     allow_intrabc: bool,
     allow_high_precision_mv: bool,
     nmvc_flat: Option<&[u16]>,
     ndvc_flat: Option<&[u16]>,
-    dv_sentinel: i32,
+    sentinel: i32,
 ) -> MvRateTables {
     assert_eq!(unsafe { ref_nmv_context_flat_len() }, NMV_FLAT_LEN);
     for f in [nmvc_flat, ndvc_flat].into_iter().flatten() {
         assert_eq!(f.len(), NMV_FLAT_LEN);
     }
     let mut out = MvRateTables {
-        nmv_joint: [0; MV_JOINTS],
-        nmv_costs: vec![0i32; 2 * MV_VALS],
-        dv_joint: [dv_sentinel; MV_JOINTS],
-        dv_costs: vec![dv_sentinel; 2 * MV_VALS],
+        nmv_joint: [sentinel; MV_JOINTS],
+        dv_joint: [sentinel; MV_JOINTS],
+        mv_costs: vec![sentinel; 2 * MV_VALS],
     };
     unsafe {
         ref_estimate_mv_rate(
@@ -158,9 +153,8 @@ pub fn estimate_mv_rate(
             nmvc_flat.map_or(core::ptr::null(), |f| f.as_ptr()),
             ndvc_flat.map_or(core::ptr::null(), |f| f.as_ptr()),
             out.nmv_joint.as_mut_ptr(),
-            out.nmv_costs.as_mut_ptr(),
             out.dv_joint.as_mut_ptr(),
-            out.dv_costs.as_mut_ptr(),
+            out.mv_costs.as_mut_ptr(),
         );
     }
     out

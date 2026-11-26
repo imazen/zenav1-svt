@@ -41,11 +41,15 @@ cd "$RS_ROOT"
 # when bipred 3x3 compound injection was wired (da18c6b8): the port had coded
 # 0% compound at p0 where C codes 12-22%, and the OBMC blocks it now loses go
 # to compound. Shares vs C in benchmarks/obmc_gate_counts_2026-09-26.meta.
+# RE-PINNED 2026-11-27 (94/44/10/20), owner-approved: SVT-AV1 v4.3.1 port
+# (0c1c4deca inter chroma plane_rd_mult 20 -> 10, 47ef60f22 MV cost
+# approximation); measured 94/44/12/20 (35.1%/27.2%/12.5%/25.6% OBMC) vs
+# C mainline-4.3.1 317/228/81/90 (29.5%/27.5%/16.2%/28.0%), recon == aomdec == dav1d.
 CELLS=(
-    "vidyo3 256x256 0 100"
-    "vidyo1 256x256 0 50"
+    "vidyo3 256x256 0 94"
+    "vidyo1 256x256 0 44"
     "johnny 256x256 0 10"
-    "vidyo3 128x128 0 22"
+    "vidyo3 128x128 0 20"
     "vidyo3 256x256 2 0"
     "vidyo1 256x256 2 0"
 )

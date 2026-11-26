@@ -5,70 +5,66 @@
  * build defines none of them, so the default oracle's code paths below are
  * byte-for-byte unchanged.
  *
- * ZEN_ORACLE_MAINLINE_API (mainline-4.2.0): pristine upstream — no svt-av1-hdr
+ * ZEN_ORACLE_MAINLINE_API (mainline-4.3.1): pristine upstream — no svt-av1-hdr
  *   fork API. Missing: the noise_* / color_range_provided
  *   EbSvtAv1EncConfiguration fields, svt_av1_generate_noise_table,
  *   svt_av1_perform_noise_normalization and
  *   svt_spatial_full_distortion_kernel_facade. Their ref_* wrappers compile to
  *   loud stubs via zen_oracle_missing() — the oracle cannot answer them, and
  *   the per-oracle nextest exclude list keeps the tests out of the suite.
- * ZEN_ORACLE_NO_MDS0_DIST_TYPE (mainline-4.2.0): Mds0Ctrls.mds0_dist_type is a
+ * ZEN_ORACLE_NO_MDS0_DIST_TYPE (mainline-4.3.1): Mds0Ctrls.mds0_dist_type is a
  *   fork field. Wrap_recon.c tests it; no shim reads it today.
- * ZEN_ORACLE_MV_BY_VALUE (ghost-robot): the mcomp API passes Mv BY VALUE —
+ * ZEN_ORACLE_MV_BY_VALUE (mainline-4.3.1, ratchet): the mcomp API passes Mv BY VALUE —
  *   svt_av1_mv_bit_cost[_light], svt_aom_mv_err_cost[_light],
  *   svt_av1_full_pixel_search's ref_mv, svt_av1_intrabc_hash_search's ref_mv,
  *   svt_av1_set_mv_search_range's mv. ZEN_MV_ARG adapts the call sites.
- * ZEN_ORACLE_DV_CHROMA_SS (ghost-robot): svt_aom_is_dv_valid takes a trailing
+ * ZEN_ORACLE_DV_CHROMA_SS (ratchet): svt_aom_is_dv_valid takes a trailing
  *   `int chroma_ss` (the sub-8x8-chroma tile-edge guard; upstream passes
- *   scs->subsampling_x). The shims pass 1 — the 4:2:0 the port supports and
- *   the value hybrid hardcodes internally.
- * ZEN_ORACLE_REFMVS_NO_HP (ghost-robot): svt_av1_find_best_ref_mvs_from_stack
+ *   scs->subsampling_x). The shims pass 1 — the 4:2:0 the port supports.
+ * ZEN_ORACLE_REFMVS_NO_HP (mainline-4.3.1, ratchet): svt_av1_find_best_ref_mvs_from_stack
  *   dropped its leading allow_hp and trailing is_integer args; its body calls
- *   lower_mv_precision(mv, 0) — always high precision, never integer.
- * ZEN_ORACLE_PSY_DIST_RTCD (ghost-robot): svt_psy_distortion[_hbd] is an RTCD
+ *   lower_mv_precision(mv, 0) — always quarter-pel precision, never high-precision
+ *   or integer.
+ * ZEN_ORACLE_PSY_DIST_RTCD (mainline-4.3.1, ratchet): svt_psy_distortion[_hbd] is an RTCD
  *   function pointer declared in common_dsp_rtcd.h, not a plain function —
  *   redeclaring it is an error; call the pointer after RTCD init.
- * ZEN_ORACLE_SUBPEL_NO_DIST_SSE (ghost-robot): fractional_mv_step_fp
+ * ZEN_ORACLE_SUBPEL_NO_DIST_SSE (mainline-4.3.1, ratchet): fractional_mv_step_fp
  *   (svt_av1_find_best_sub_pixel_tree[_pruned]) dropped its distortion/sse1
  *   out-params — the oracle cannot answer them, so the shim emits sentinels
  *   and the caller's per-oracle exclude list keeps those comparisons out.
- * ZEN_ORACLE_FACADE_QM_SCAN (ghost-robot):
- *   svt_aom_picture_full_distortion32_bits_single_facade gained trailing
- *   `const QmVal* qm, const int16_t* scan` args for the qmpsnr path; NULL
- *   selects the plain 32-bit kernel, identical to the hybrid facade.
- * ZEN_ORACLE_CDEF_QP_LEVEL (ghost-robot):
+ * ZEN_ORACLE_FACADE_QM_SCAN (ratchet):
+ *   svt_aom_picture_full_distortion32_bits_single_facade gained a trailing
+ *   `const QmVal* qm` arg for the qmpsnr path; NULL selects the plain 32-bit kernel.
+ * ZEN_ORACLE_CDEF_QP_LEVEL (mainline-4.3.1, ratchet):
  *   CdefSearchControls.use_qp_strength (bool) became qp_strength_level
  *   (CdefQpStrengthLevel: OFF/UV/YUV).
- * ZEN_ORACLE_REFS_IN_CTX (ghost-robot): setup_ref_mv_list was rewritten
+ * ZEN_ORACLE_REFS_IN_CTX (mainline-4.3.1, ratchet): setup_ref_mv_list was rewritten
  *   upstream into an all-refs form — (ref_frames, tot_refs, bsize) inputs,
  *   results written into ctx->ref_mv_stack, xd->ref_mv_count and
  *   ctx->inter_mode_ctx; the refmv_count / ref_mv_stack / gm_mv_candidates /
  *   mode_context params are gone. The shims drive it with a single ref and
  *   copy the same outputs back out.
- * ZEN_ORACLE_EC_PARENT (ghost-robot): OdEcEnc gained `end` /
+ * ZEN_ORACLE_NO_MV_REF0 (ratchet): Ratchet 6b9bc0b94 removed the trailing
+ *   Mv* mv_ref0_base parameter from setup_ref_mv_list (11 args instead of 12).
+ * ZEN_ORACLE_EC_PARENT (ratchet): OdEcEnc gained `end` /
  *   `buffer_parent` and every write path checks `end` / calls
  *   od_ec_ensure_capacity through the parent — a hand-malloc'd buffer with
  *   neither field set drops every byte and enc_done returns NULL. Shims wrap
  *   their owned buffer in an OutputBitstreamUnit (ZEN_ORACLE_REFS-style).
- * ZEN_ORACLE_CTX_SUBSAMP (ghost-robot): ModeDecisionContext carries
- *   `subsampling_x` (f67a0f747, High Profile support). Mainline/hybrid keep
+ * ZEN_ORACLE_CTX_SUBSAMP (ratchet): ModeDecisionContext carries
+ *   `subsampling_x` (f67a0f747, High Profile support). Mainline keeps
  *   subsampling on `xd` only, so writes to the ctx field compile out.
- * ZEN_ORACLE_DLF_PICK_METHOD (ghost-robot): DlfCtrls gained `pick_method`
+ * ZEN_ORACLE_DLF_PICK_METHOD (mainline-4.3.1, ratchet): DlfCtrls gained `pick_method`
  *   (f9100ab22, "low-delay DLF: honor per-level pick_method on tiled frame
  *   path" — LPF_PICK_FROM_FULL_IMAGE on levels 0-4, LPF_PICK_FROM_Q on
- *   5-7). On oracles without the field the shims emit the implicit rule,
- *   `sb_based_dlf ? LPF_PICK_FROM_Q : LPF_PICK_FROM_FULL_IMAGE` — the same
- *   numbers, so the slot compares like-for-like across oracles.
- * ZEN_ORACLE_INIT_SCAN (ghost-robot): eb_av1_scan_orders was made WRITABLE
- *   upstream and is filled at runtime by svt_aom_init_iscan(); hybrid and
- *   mainline keep it const. Without the init call every get_scan_order()
- *   reader dereferences a NULL .scan — the cause of the 12 c_parity SIGSEGVs
- *   seen 2026-09-25. A load-time constructor covers every shim entry point,
+ *   5-7).
+ * ZEN_ORACLE_INIT_SCAN (mainline-4.3.1, ratchet): eb_av1_scan_orders was made WRITABLE
+ *   upstream and is filled at runtime by svt_aom_init_iscan().
+ *   A load-time constructor covers every shim entry point,
  *   including the files that have no init latch of their own.
- * ZEN_ORACLE_VARIANCE_T (mainline-4.2.0, ghost-robot): PPCS `variance`
+ * ZEN_ORACLE_VARIANCE_T (mainline-4.3.1, ratchet): PPCS `variance`
  *   element type where the in-house `SvtVarType` typedef does not exist —
- *   `uint16_t` on mainline (the same type hybrid's SVT_HDR_MODE=OFF arm uses),
- *   `double` on Ghost Robot.
+ *   `uint16_t` on mainline, `double` on Ratchet.
  */
 #ifndef ZEN_ORACLE_H
 #define ZEN_ORACLE_H

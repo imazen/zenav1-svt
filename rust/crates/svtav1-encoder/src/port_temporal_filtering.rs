@@ -182,7 +182,18 @@ pub fn calculate_tf_shift_factor(tf_64x64_block_error: u64) -> u8 {
     }
 }
 
-/// `svt_av1_calculate_decay_factor` (temporal_filtering.c:589). `static
+/// `svt_aom_tf_n_decay_fp10` (`temporal_filtering.c:592`).
+///
+/// Unreliable noise estimates produce negative `log1p` (`INT32_MIN` for `-1`),
+/// which C clamps to `0` (`AOMMAX(noise_log1p_fp16, 0)`, `f2c3fb786`) so
+/// odd `decay_control` values do not wrap/overflow into huge negative factors.
+#[must_use]
+pub fn tf_n_decay_fp10(decay_control: i32, noise_log1p_fp16: i32) -> i32 {
+    const CONST_0DOT7_FP16: i32 = 45875;
+    (decay_control.wrapping_mul(CONST_0DOT7_FP16.wrapping_add(noise_log1p_fp16.max(0)))) / (1 << 6)
+}
+
+/// `svt_av1_calculate_decay_factor` (`temporal_filtering.c:601`). `static
 /// inline` in C — gated at TIER 1 through a facade shim.
 ///
 /// Derives the Q16 decay factors from the noise level, q and the per-plane
@@ -200,7 +211,6 @@ pub fn calculate_decay_factor(
     q_decay_fp8: u32,
     decay_control_cu: i32,
     decay_control_cv: i32,
-    const_0dot7_fp16: i32,
     noise_levels_log1p_fp16: &[i32; 3],
     shift_factor: u8,
     tf_chroma: bool,
@@ -210,11 +220,9 @@ pub fn calculate_decay_factor(
     };
     tf_decay_factor_fp16[0] = sq(*n_decay_fp10);
     if tf_chroma {
-        *n_decay_fp10 =
-            (decay_control_cu * (const_0dot7_fp16 + noise_levels_log1p_fp16[1])) / (1 << 6);
+        *n_decay_fp10 = tf_n_decay_fp10(decay_control_cu, noise_levels_log1p_fp16[1]);
         tf_decay_factor_fp16[1] = sq(*n_decay_fp10);
-        *n_decay_fp10 =
-            (decay_control_cv * (const_0dot7_fp16 + noise_levels_log1p_fp16[2])) / (1 << 6);
+        *n_decay_fp10 = tf_n_decay_fp10(decay_control_cv, noise_levels_log1p_fp16[2]);
         tf_decay_factor_fp16[2] = sq(*n_decay_fp10);
     }
 }

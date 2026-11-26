@@ -26,7 +26,7 @@ fn allintra_flattening_matches_the_ladder() {
             ScArm::Allintra,
             eff,
             true,
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         );
         // A NAMED list rather than a tuple: it names the offender on a
         // failure, and a tuple wide enough for every NIC field is past
@@ -150,7 +150,7 @@ fn nic_ctrls_matches_the_real_c_at_every_level() {
 fn video_m6_key_frame_tightens_every_nic_stage() {
     let arm = ScArm::Video { is_islice: true };
     assert_eq!(
-        nic_level(arm, 6, true, crate::reference::SvtReference::Hybrid3115),
+        nic_level(arm, 6, true, crate::reference::SvtReference::Mainline431),
         8
     );
     let r = nic_ctrls(8);
@@ -193,7 +193,7 @@ fn video_mr_disables_the_qp_scalers() {
             ScArm::Video { is_islice: true },
             video,
             true,
-            crate::reference::SvtReference::Mainline420,
+            crate::reference::SvtReference::Mainline431,
         );
         assert_eq!(
             cfg.nic_txt_qp_scaling,
@@ -209,7 +209,7 @@ fn video_mr_disables_the_qp_scalers() {
             ScArm::Allintra,
             allintra,
             true,
-            crate::reference::SvtReference::Mainline420,
+            crate::reference::SvtReference::Mainline431,
         );
         assert!(still.nic_txt_qp_scaling, "allintra p{preset}");
     }

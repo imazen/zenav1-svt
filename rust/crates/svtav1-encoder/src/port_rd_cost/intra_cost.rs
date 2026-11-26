@@ -165,7 +165,7 @@ pub struct IntraBlock {
     pub subsampling_x: u8,
     pub subsampling_y: u8,
     /// The `SvtReference` the block is priced against — selects the
-    /// `f67a0f747` `ctx->subsampling_*` reads under GhostRobot.
+    /// `f67a0f747` `ctx->subsampling_*` reads under `Ratchet`.
     pub reference: crate::reference::SvtReference,
 }
 
@@ -284,14 +284,13 @@ pub fn get_intra_uv_fast_rate(
             block.mi_col,
             i32::from(block.bwidth) >> 2,
             i32::from(block.bheight) >> 2,
-            // Ghost Robot f67a0f747: `ctx->subsampling_x`/`_y` — the older
-            // references hardwire 4:2:0 here ("Subsampling assumes YUV 420").
-            if block.reference == crate::reference::SvtReference::GhostRobot {
+            // `f67a0f747`: `ctx->subsampling_x`/`_y` under Ratchet; 4:2:0 elsewhere.
+            if block.reference == crate::reference::SvtReference::Ratchet {
                 i32::from(block.subsampling_x)
             } else {
                 1
             },
-            if block.reference == crate::reference::SvtReference::GhostRobot {
+            if block.reference == crate::reference::SvtReference::Ratchet {
                 i32::from(block.subsampling_y)
             } else {
                 1

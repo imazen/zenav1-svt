@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn apply_sets_only_the_given_fields_and_merge_prefers_the_newer() {
-        let base = HdrForkConfig::ghost_robot();
+        let base = HdrForkConfig::ratchet();
         let mut hdr = base.clone();
         ForkConfig::default().apply(&mut hdr);
         assert_eq!(hdr, base, "an empty override changes nothing");

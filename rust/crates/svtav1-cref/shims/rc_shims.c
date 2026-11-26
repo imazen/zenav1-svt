@@ -61,6 +61,7 @@ double ref_rc_convert_qindex_to_q(int32_t qindex, int32_t bit_depth) {
 #include "sequence_control_set.h"
 #include "pass2_strategy.h"
 #include "enc_settings.h"
+#include "svt_threads.h"
 #include "EbSvtAv1Enc.h"
 #include <stdlib.h>
 
@@ -205,6 +206,7 @@ void ref_rc_init(const RefRcInitIn* in, RefRcInitOut* out) {
     SequenceControlSet* scs     = (SequenceControlSet*)calloc(1, sizeof(SequenceControlSet));
     EncodeContext*      enc_ctx = (EncodeContext*)calloc(1, sizeof(EncodeContext));
     scs->enc_ctx                = enc_ctx;
+    enc_ctx->rc.rc_mutex        = svt_create_mutex();
 
     enc_ctx->rc_cfg.mode            = (enum aom_rc_mode)in->mode;
     enc_ctx->rc_cfg.best_allowed_q  = in->best_allowed_q;
@@ -241,6 +243,7 @@ void ref_rc_init(const RefRcInitIn* in, RefRcInitOut* out) {
     out->prev_avg_base_me_dist = rc->prev_avg_base_me_dist;
     out->avg_frame_low_motion  = rc->avg_frame_low_motion;
 
+    svt_destroy_mutex(enc_ctx->rc.rc_mutex);
     free(enc_ctx);
     free(scs);
 }

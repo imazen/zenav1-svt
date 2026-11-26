@@ -39,8 +39,7 @@ C_ROOT="$ROOT/reference/svt-av1" # the C reference submodule (imazen/svt-av1-ref
 # ---------------------------------------------------------------------------
 # WHICH C ORACLE — resolved through the registry (rust/oracles/oracles.tsv,
 # rust/docs/ORACLES.md): $SVT_ORACLE names it; unset, the legacy switch
-# SVT_HDR_MODE=1 means hybrid-3115-hdr and anything else hybrid-3115, so every
-# pre-existing caller keeps byte-for-byte the same oracle.
+# SVT_HDR_MODE=1 means ratchet and anything else mainline-4.3.1.
 #
 # Every oracle MUST have its own lib dir AND its own driver binary. Both halves
 # are load-bearing:
@@ -65,8 +64,8 @@ ORACLE_API=$("$ORACLE_TOOL" field "$ORACLE" api)
 C_ROOT=$("$ORACLE_TOOL" srcdir "$ORACLE")
 DEFAULT_LIB_DIR=$("$ORACLE_TOOL" libdir "$ORACLE")
 case "$ORACLE" in
-    hybrid-3115) DEFAULT_OUT="$HERE/capture_c_trace.bin" CMAKE_DIR="$ROOT/cbuild-static" ;;
-    hybrid-3115-hdr) DEFAULT_OUT="$HERE/capture_c_trace.hdr.bin" CMAKE_DIR="$ROOT/cbuild-static-hdr" ;;
+    mainline-4.3.1) DEFAULT_OUT="$HERE/capture_c_trace.bin" CMAKE_DIR="$ROOT/cbuild-static" ;;
+    ratchet) DEFAULT_OUT="$HERE/capture_c_trace.hdr.bin" CMAKE_DIR="$ROOT/cbuild-static-hdr" ;;
     *) DEFAULT_OUT="$HERE/capture_c_trace.$ORACLE.bin" CMAKE_DIR="" ;;
 esac
 # C API differences the driver must bridge, declared per oracle in the registry
@@ -107,7 +106,7 @@ if [[ ! -f "$LIB" ]]; then
     echo "    (cd $ROOT/rust && cargo build -p zenav1-svt-cref)" >&2
     echo "  or by hand, with the same flags:" >&2
     echo "    cmake -S $C_ROOT -B $CMAKE_DIR -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \\" >&2
-    echo "          -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF -DNATIVE=OFF $CMAKE_HDR_FLAG \\" >&2
+    echo "          -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF -DNATIVE=OFF \\" >&2
     echo "          -DCMAKE_OUTPUT_DIRECTORY=$DEFAULT_LIB_DIR/ && cmake --build $CMAKE_DIR -j" >&2
     exit 1
 fi

@@ -156,6 +156,8 @@ impl EncodePipeline {
     #[inline(always)]
     pub(super) fn pick_cdef(
         &self,
+        is_key: bool,
+        is_single_frame: bool,
         chroma: Option<(&[u8], &[u8])>,
         hbd_source: &Option<HbdSource>,
         hbd_used: &mut bool,
@@ -194,15 +196,30 @@ impl EncodePipeline {
         } else if cdef_ctrls.use_reference_cdef_fs != 0 {
             // The reference-derived prediction REPLACES the search
             // (`md_config_process.c:713-722` / `:750-758`). Damping is still
-            // this frame's own `CDEF_DAMPING_FROM_QP` (`enc_cdef.c:1446`) —
-            // only the strengths come from the reference. C's
-            // `finish_cdef_search` early-returns on `use_reference_cdef_fs`
-            // (enc_cdef.c:937-941), so `cdef_dist_dev` keeps -1.
+            // this frame's own `CDEF_DAMPING_FROM_QP` (`enc_cdef.c:959`) —
+            // only the luma strength comes from the reference, while chroma
+            // derives from QP when `qp_strength_level >= CDEF_QP_STRENGTH_UV`
+            // (`e6ff85f0d`, `enc_cdef.c:950-958`). C's `finish_cdef_search`
+            // early-returns on `use_reference_cdef_fs` (`enc_cdef.c:961-965`),
+            // so `cdef_dist_dev` keeps -1.
+            let uv_strength = if cdef_ctrls.qp_strength_level
+                >= crate::port_enc_mode_config::cdef_search::CDEF_QP_STRENGTH_UV
+            {
+                let sc = if is_single_frame {
+                    sc_derivation.classes.sc_class5
+                } else {
+                    sc_derivation.classes.sc_class1
+                };
+                crate::cdef::pick_cdef_params_from_qp(base_qindex, self.bit_depth, sc, is_key)
+                    .uv_strength
+            } else {
+                cdef_ctrls.pred_uv_f as u8
+            };
             (
                 crate::cdef::CdefPick::single(crate::cdef::CdefFrameParams {
                     damping: 3 + (base_qindex >> 6),
                     y_strength: cdef_ctrls.pred_y_f as u8,
-                    uv_strength: cdef_ctrls.pred_uv_f as u8,
+                    uv_strength,
                 }),
                 -1,
             )
@@ -340,11 +357,17 @@ impl EncodePipeline {
                 // C `finish_cdef_search` early-returns on `use_qp_strength`
                 // (enc_cdef.c:912-926), before `cdef_dist_dev` is computed —
                 // it keeps the -1 seed.
+                let sc = if is_single_frame {
+                    sc_derivation.classes.sc_class5
+                } else {
+                    sc_derivation.classes.sc_class1
+                };
                 (
-                    crate::cdef::CdefPick::single(crate::cdef::pick_cdef_params_key_frame(
+                    crate::cdef::CdefPick::single(crate::cdef::pick_cdef_params_from_qp(
                         base_qindex,
                         self.bit_depth,
-                        sc_derivation.classes.sc_class5,
+                        sc,
+                        is_key,
                     )),
                     -1,
                 )

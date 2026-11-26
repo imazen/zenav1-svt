@@ -25,11 +25,11 @@ fn effort_is_checked_and_reports_native_buckets() {
 #[test]
 fn parity_refuses_conflicting_reference_extensions_and_mono_in_real_encoder() {
     let encoder = AvifEncoder::new().with_policy(EncodingPolicy::svt_parity());
-    assert_eq!(encoder.reference(), SvtReference::Mainline420);
+    assert_eq!(encoder.reference(), SvtReference::Mainline431);
     let y = [128u8; 64];
     let uv = [128u8; 16];
     for bad in [
-        encoder.clone().with_reference(SvtReference::Hybrid3115),
+        encoder.clone().with_reference(SvtReference::Ratchet),
         encoder
             .clone()
             .with_native_preset(NativePreset::RESEARCH)
@@ -51,7 +51,7 @@ fn effort_resolution_reaches_the_actual_encoder_and_legacy_setters_replace_it() 
             .with_policy(EncodingPolicy::svt_parity())
             .with_effort(e);
         let native = AvifEncoder::new()
-            .with_reference(SvtReference::Mainline420)
+            .with_reference(SvtReference::Mainline431)
             .with_native_preset(e.native_preset());
         assert_eq!(
             automatic
@@ -90,7 +90,7 @@ fn support_query_matches_real_grain_mono_and_reference_refusals() {
         AvifEncoder::new().with_speed(10),
         AvifEncoder::new()
             .with_speed(10)
-            .with_reference(SvtReference::Mainline420),
+            .with_reference(SvtReference::Mainline431),
         AvifEncoder::new()
             .with_speed(10)
             .with_film_grain(FilmGrainConfig {

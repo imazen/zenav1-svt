@@ -1112,6 +1112,7 @@ pub fn md_subpel_search(
     // the `mv_cost_type` assignment; it is the ME controls' field even on
     // a PME call.
     me_skip_diag_refinement: u8,
+    approx_inter_rate: bool,
     mv_cost_tables: Option<&crate::intrabc::MvCostTables>,
     src: &[u8],
     src_base: usize,
@@ -1183,6 +1184,7 @@ pub fn md_subpel_search(
         ref_mv,
         geom.sq_size,
         me_skip_diag_refinement,
+        approx_inter_rate,
         full_lambda,
         mv_cost_tables,
     );

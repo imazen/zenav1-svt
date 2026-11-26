@@ -489,7 +489,7 @@ pub struct CommonInputs {
     pub mimic_only_tx_4x4: bool,
     /// `ctx->subsampling_x` — a Ghost Robot `f67a0f747` field (the fork keeps
     /// it on `ModeDecisionContext`; mainline/hybrid keep it on `xd`). Read
-    /// under `GhostRobot` only; the other references have no such ctx field.
+    /// under `Ratchet` only; mainline has no such ctx field.
     pub subsampling_x: u8,
     /// The inputs of the nested `set_depth_removal_level_controls` call.
     pub depth_removal: DepthRemovalInputs,
@@ -593,9 +593,8 @@ pub fn sig_deriv_enc_dec_common(
     let dr = set_depth_removal_level_controls(dr_in)?;
 
     // LPD1 level.
-    let lpd1_lvl = if reference == crate::reference::SvtReference::GhostRobot && i.mimic_only_tx_4x4
-    {
-        // Ghost Robot a74cfb9ec: `set_lpd1_ctrls(ctx, 0)` — the whole ladder
+    let lpd1_lvl = if reference == crate::reference::SvtReference::Ratchet && i.mimic_only_tx_4x4 {
+        // Ratchet `a74cfb9ec`: `set_lpd1_ctrls(ctx, 0)` — the whole ladder
         // is skipped, rtc arm included.
         0
     } else if i.rtc_tune {
@@ -644,10 +643,10 @@ pub fn sig_deriv_enc_dec_common(
     } else {
         2
     };
-    // Ghost Robot f67a0f747 (!subsampling_x, 4:4:4) and a74cfb9ec
+    // Ratchet f67a0f747 (!subsampling_x, 4:4:4) and a74cfb9ec
     // (mimic_only_tx_4x4, coded lossless) both pin the refinement off —
     // applied AFTER the ladder on every arm.
-    let pd1_lvl_refinement = if reference == crate::reference::SvtReference::GhostRobot
+    let pd1_lvl_refinement = if reference == crate::reference::SvtReference::Ratchet
         && (i.subsampling_x == 0 || i.mimic_only_tx_4x4)
     {
         0
@@ -767,11 +766,11 @@ const fn row(
 /// edit is easy to diff; and level 8's rows 0..5 are IDENTICAL to level 7's —
 /// it only adds row 6.
 ///
-/// Ghost Robot's `f67a0f747` (High Profile support, `enc_mode_config.c:5624`
-/// at `9dabe3ca`) forces `lpd1_lvl = 0` on entry when `!ctx->subsampling_x`:
+/// Ratchet's `f67a0f747` (High Profile support, `enc_mode_config.c:5729`)
+/// forces `lpd1_lvl = 0` on entry when `!ctx->subsampling_x`:
 /// the light path assumes one chroma transform, so full-resolution chroma
 /// uses the regular traversal even on 64-pixel blocks. `subsampling_x` is
-/// inert on the other references.
+/// inert on mainline.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn set_lpd1_ctrls(
@@ -779,8 +778,7 @@ pub fn set_lpd1_ctrls(
     subsampling_x: u8,
     reference: crate::reference::SvtReference,
 ) -> Option<Lpd1Ctrls> {
-    let lpd1_lvl = if reference == crate::reference::SvtReference::GhostRobot && subsampling_x == 0
-    {
+    let lpd1_lvl = if reference == crate::reference::SvtReference::Ratchet && subsampling_x == 0 {
         0
     } else {
         lpd1_lvl

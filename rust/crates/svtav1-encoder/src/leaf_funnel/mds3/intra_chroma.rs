@@ -527,9 +527,7 @@ pub(super) fn eval_intra_chroma(
                         intra_dir: 0,
                         coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                         tx_bias: frame.tx_bias,
-                        ac_bias_eff: if frame.reference
-                            == crate::reference::SvtReference::GhostRobot
-                        {
+                        ac_bias_eff: if frame.reference == crate::reference::SvtReference::Ratchet {
                             frame.ac_bias_eff
                         } else {
                             0.0
@@ -604,7 +602,7 @@ pub(super) fn eval_intra_chroma(
                                     coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                                     tx_bias: frame.tx_bias,
                                     ac_bias_eff: if frame.reference
-                                        == crate::reference::SvtReference::GhostRobot
+                                        == crate::reference::SvtReference::Ratchet
                                     {
                                         frame.ac_bias_eff
                                     } else {
@@ -800,9 +798,7 @@ pub(super) fn eval_intra_chroma(
                         intra_dir: 0,
                         coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                         tx_bias: frame.tx_bias,
-                        ac_bias_eff: if frame.reference
-                            == crate::reference::SvtReference::GhostRobot
-                        {
+                        ac_bias_eff: if frame.reference == crate::reference::SvtReference::Ratchet {
                             frame.ac_bias_eff
                         } else {
                             0.0
@@ -1346,7 +1342,7 @@ pub(super) fn eval_intra_chroma(
                                 coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                                 tx_bias: frame.tx_bias,
                                 ac_bias_eff: if frame.reference
-                                    == crate::reference::SvtReference::GhostRobot
+                                    == crate::reference::SvtReference::Ratchet
                                 {
                                     frame.ac_bias_eff
                                 } else {
@@ -1376,7 +1372,7 @@ pub(super) fn eval_intra_chroma(
                             coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                             tx_bias: frame.tx_bias,
                             ac_bias_eff: if frame.reference
-                                == crate::reference::SvtReference::GhostRobot
+                                == crate::reference::SvtReference::Ratchet
                             {
                                 frame.ac_bias_eff
                             } else {

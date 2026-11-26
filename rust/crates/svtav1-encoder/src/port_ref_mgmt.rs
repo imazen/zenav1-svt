@@ -9,15 +9,14 @@
 //!
 //! | Rust | C (`Codec/pd_process.c`) |
 //! |---|---|
-//! | [`reset_state`] | `ref_mgmt_reset_state` (1162) — static |
-//! | [`stored_mask`] | `ref_mgmt_stored_mask` (1172) — static |
-//! | [`find_slot`] | `ref_mgmt_find_slot` (1191) — static |
-//! | [`apply_clear`] | `apply_ref_clear` (1204) — static |
-//! | [`exclusive_write_slots_mask_ld_cbr`] | `exclusive_write_slots_mask_ld_cbr` (1225) — static |
-//! | [`storeable_slots_mask`] | `svt_aom_ref_mgmt_storeable_slots_mask` (1259) — **EXPORTED** |
-//! | [`apply_store`] | `apply_ref_store` (1289) — static |
-//! | [`apply_use`] | `apply_ref_use` (1336) — static |
-//! | [`apply_events`] | `apply_ref_mgmt_events` (1378) — static |
+//! | [`reset_state`] | `ref_mgmt_reset_state` (`pd_process.c`) — static |
+//! | [`stored_mask`] | `ref_mgmt_stored_mask` (`pd_process.c`) — static |
+//! | [`find_slot`] | `ref_mgmt_find_slot` (`pd_process.c`) — static |
+//! | [`apply_clear`] | `apply_ref_clear` (`pd_process.c`) — static |
+//! | [`storeable_slots_mask`] | `svt_aom_ref_mgmt_storeable_slots_mask` (`pd_process.c:1233`) — **EXPORTED** |
+//! | [`apply_store`] | `apply_ref_store` (`pd_process.c`) — static |
+//! | [`apply_use`] | `apply_ref_use` (`pd_process.c`) — static |
+//! | [`apply_events`] | `apply_ref_mgmt_events` (`pd_process.c`) — static |
 //!
 //! # Why this is not dead code even with no events queued
 //!
@@ -40,17 +39,14 @@
 //!
 //! # Evidence
 //!
-//! Tier 1 for [`storeable_slots_mask`] and, through it,
-//! [`exclusive_write_slots_mask_ld_cbr`] — the exported symbol calls the
-//! static one, so a differential on the wrapper drives both
-//! (`tests/c_parity_picstruct_ref_mgmt.rs`). Tier 4 for the rest, which are
-//! `static` and reachable only through `av1_generate_rps_info`.
+//! Tier 1 for [`storeable_slots_mask`] (`tests/c_parity_picstruct_ref_mgmt.rs`).
+//! Tier 4 for the rest, which are `static` and reachable only through
+//! `av1_generate_rps_info`.
 
 use core::num::NonZeroU32;
 
 use crate::port_picstruct::{
-    INTER_REFS_PER_FRAME, LAY1_OFF, LAY2_OFF, PicDecisionCtx, PicParams, PredStructure, REF_FRAMES,
-    SeqPicParams,
+    INTER_REFS_PER_FRAME, PicDecisionCtx, PicParams, REF_FRAMES, SeqPicParams,
 };
 
 /// C `pcs->ref_mgmt` — the events the application queued on one picture.
@@ -210,67 +206,19 @@ pub fn find_slot(ctx: &PicDecisionCtx, pic_id: NonZeroU32) -> Option<u8> {
         .map(|i| u8::try_from(i).expect("REF_FRAMES is 8"))
 }
 
-/// C `exclusive_write_slots_mask_ld_cbr` (`pd_process.c:1225`) — static.
-///
-/// The slots some active low-delay CBR branch refreshes as the SOLE bit of
-/// `refresh_frame_mask`. Locking one of those would collapse that branch's
-/// mask to zero in [`apply_events`]' phase 3, so they are excluded from the
-/// STORE pool.
-///
-/// C's `default:` arm for an out-of-range `ld_reduce_ref_buffs` is
-/// `assert(0)`, which under `NDEBUG` — the Release build the oracle uses —
-/// adds no bits. That is what this reproduces.
-#[must_use]
-pub fn exclusive_write_slots_mask_ld_cbr(seq: &SeqPicParams) -> u8 {
-    let mut mask = 0u8;
-    let hier = seq.hierarchical_levels;
-    let ld_reduce = seq.mrp_ctrls.ld_reduce_ref_buffs;
-
-    // Layer 0 writes a single `1 << lay0_toggle` (toggle in 0..=2) only at
-    // ld_reduce 0; the `| 0xf0` / `| 0xfc` backup bits make it non-exclusive
-    // otherwise.
-    if ld_reduce == 0 {
-        mask |= 0x07;
-    }
-    if hier >= 1 {
-        mask |= match ld_reduce {
-            0 => (1u8 << LAY1_OFF) | (1u8 << (LAY1_OFF + 1)),
-            1 => 1u8 << LAY1_OFF,
-            2 => 1u8 << 1,
-            _ => 0,
-        };
-    }
-    // Layer 2's refresh is force-zeroed at ld_reduce > 0, so it is exclusive
-    // only at 0.
-    if hier >= 2 && ld_reduce == 0 {
-        mask |= 1u8 << LAY2_OFF;
-    }
-    mask
-}
-
-/// C `svt_aom_ref_mgmt_storeable_slots_mask` (`pd_process.c:1259`) —
+/// C `svt_aom_ref_mgmt_storeable_slots_mask` (`pd_process.c:1233-1242`) —
 /// **EXPORTED**, tier 1.
 ///
-/// Which DPB slots a STORE may claim.
-///
-/// * Flat RTC: the top four. Slots 0..3 are the sliding window the layer-0
-///   toggle rotates through, and freezing one would silently drop a live
-///   reference out of that window; slots 4..7 are the per-frame `| 0xf0`
-///   backup and are never read as references.
-/// * Low delay with a pyramid: everything the LD-CBR branches do not write
-///   exclusively (see [`exclusive_write_slots_mask_ld_cbr`]).
-/// * Everything else: all eight. Long-term references are rejected for those
-///   configurations upstream in `enc_settings.c`, so the value is unreachable
-///   rather than permissive.
+/// Upstream `9cc815cbd` ("fix(rtc): confine application-managed LTR anchors to
+/// the top 4 DPB slots") confines application-managed STORE anchors to slots
+/// `4..=7` (`0xF0`) when `ld_reduce_ref_buffs >= 1`, and returns `0` otherwise.
 #[must_use]
 pub fn storeable_slots_mask(seq: &SeqPicParams) -> u8 {
-    if seq.rtc && seq.hierarchical_levels == 0 {
-        return 0xF0;
+    if seq.mrp_ctrls.ld_reduce_ref_buffs < 1 {
+        0
+    } else {
+        0xF0
     }
-    if seq.pred_structure == PredStructure::LowDelay && seq.hierarchical_levels >= 1 {
-        return !exclusive_write_slots_mask_ld_cbr(seq);
-    }
-    0xFF
 }
 
 /// C `apply_ref_clear` (`pd_process.c:1204`) — static.

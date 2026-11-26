@@ -103,14 +103,14 @@ pub(crate) fn resolve_sb_lpd1(
     // (enc_mode_config.c:7163-7175): `pic_lpd1_lvl` through M10, an ME bump
     // above it.
     let mut lpd1_lvl = i32::from(i.pic_lpd1_lvl);
-    // Ghost Robot `a74cfb9ec` (`enc_mode_config.c:7241`): `mimic_only_tx_4x4`
+    // Ratchet `a74cfb9ec` (`enc_mode_config.c:7343`): `mimic_only_tx_4x4`
     // takes the WHOLE ladder off before it runs — "SB-level adaptation must
-    // not re-enable the light path". Collapsed here to `lpd1_lvl = 0`, which
-    // `set_lpd1_ctrls` maps to REGULAR_PD1 → the `None` return below.
-    if i.reference == crate::reference::SvtReference::GhostRobot && i.coded_lossless {
+    // not re-enable the light path". Mainline `286de22be` suppresses only
+    // the `> M10` inter boost below (`!coded_lossless`).
+    if i.reference == crate::reference::SvtReference::Ratchet && i.coded_lossless {
         lpd1_lvl = 0;
     }
-    if i.enc_mode > em::M10 && !sb.slice_type_is_intra {
+    if i.enc_mode > em::M10 && !sb.slice_type_is_intra && !i.coded_lossless {
         let me_8x8 = sb.me_8x8_cost_variance;
         // `3 * ctx->qp_index` at <= M8, a flat 3000 above — and this arm only
         // runs above M10, so the threshold is always 3000.
@@ -142,12 +142,10 @@ pub(crate) fn resolve_sb_lpd1(
         return None;
     }
     // Non-rtc `pd1_lvl_refinement` (enc_mode_config.c:7179-7183): 0 through
-    // M10, 2 above. Ghost Robot `a74cfb9ec` then collapses it to 0 when
-    // `!ctx->subsampling_x || pcs->mimic_only_tx_4x4` (`:7288`) — the
-    // `subsampling_x` half cannot fire here (4:2:0 envelope, always 1), the
-    // `coded_lossless` half can.
+    // M10, 2 above. Ratchet `a74cfb9ec` then collapses it to 0 when
+    // `!ctx->subsampling_x || pcs->mimic_only_tx_4x4`.
     let pd1_lvl_refinement = if i.enc_mode <= em::M10
-        || (i.reference == crate::reference::SvtReference::GhostRobot && i.coded_lossless)
+        || (i.reference == crate::reference::SvtReference::Ratchet && i.coded_lossless)
     {
         0
     } else {

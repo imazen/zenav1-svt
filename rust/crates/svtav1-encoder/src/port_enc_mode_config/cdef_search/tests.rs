@@ -26,7 +26,7 @@ fn default_and_allintra_ladders_differ_on_a_key_frame() {
 fn video_key_frame_p6_is_level_5() {
     let lvl = cdef_search_level_default(6, true, 1, false, CONFIG_DEFAULT);
     assert_eq!(lvl, 5);
-    let c = set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Hybrid3115)
+    let c = set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Mainline431)
         .unwrap();
     assert_eq!(c.enabled, 1);
     assert!(!c.use_qp_strength);
@@ -44,13 +44,13 @@ fn video_key_frame_p6_is_level_5() {
 fn level_domain_is_zero_through_ten() {
     for lvl in 0..=10u8 {
         assert!(
-            set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Hybrid3115)
+            set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Mainline431)
                 .is_some(),
             "level {lvl}"
         );
     }
     assert!(
-        set_cdef_search_controls(11, true, true, crate::reference::SvtReference::Hybrid3115)
+        set_cdef_search_controls(11, true, true, crate::reference::SvtReference::Mainline431)
             .is_none()
     );
 }
@@ -61,7 +61,7 @@ fn level_domain_is_zero_through_ten() {
 fn only_level_one_keeps_a_real_chroma_second_pass() {
     for lvl in 1..=9u8 {
         let c =
-            set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Hybrid3115)
+            set_cdef_search_controls(lvl, true, true, crate::reference::SvtReference::Mainline431)
                 .unwrap();
         let n = c.default_second_pass_fs_num as usize;
         let real = (0..n).any(|i| c.default_second_pass_fs_uv[i] >= 0);
@@ -90,7 +90,7 @@ fn ref_info_takes_the_use_reference_arm_when_both_lists_agree() {
         5,
         /*is_base=*/ false,
         /*is_not_highest_layer=*/ false,
-        crate::reference::SvtReference::Hybrid3115,
+        crate::reference::SvtReference::Mainline431,
     )
     .expect("level 5");
     assert_eq!(c.search_best_ref_fs, 1, "level 5 on a non-leaf-layer frame");
@@ -120,7 +120,7 @@ fn a_key_frame_never_asks_for_a_reference_derived_set() {
             lvl,
             /*is_base=*/ true,
             /*is_not_highest_layer=*/ true,
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         )
         .unwrap_or_else(|| panic!("level {lvl}"));
         assert_eq!(c.search_best_ref_fs, 0, "level {lvl}");
@@ -134,7 +134,7 @@ fn a_key_frame_never_asks_for_a_reference_derived_set() {
 #[test]
 fn ref_info_grows_the_candidate_list_when_the_lists_disagree() {
     let mut c =
-        set_cdef_search_controls(5, false, false, crate::reference::SvtReference::Hybrid3115)
+        set_cdef_search_controls(5, false, false, crate::reference::SvtReference::Mainline431)
             .expect("level 5");
     let default0 = c.default_first_pass_fs[0];
     let a = RefCdefStrengths {
@@ -164,7 +164,7 @@ fn ref_info_grows_the_candidate_list_when_the_lists_disagree() {
 #[test]
 fn ref_info_forces_cdef_off_when_only_the_default_survives() {
     let mut c =
-        set_cdef_search_controls(5, false, false, crate::reference::SvtReference::Hybrid3115)
+        set_cdef_search_controls(5, false, false, crate::reference::SvtReference::Mainline431)
             .expect("level 5");
     let same = RefCdefStrengths {
         y0: c.default_first_pass_fs[0],
@@ -175,4 +175,29 @@ fn ref_info_forces_cdef_off_when_only_the_default_survives() {
     let out = update_cdef_filters_on_ref_info(&mut c, same, None);
     assert_eq!(c.first_pass_fs_num, 1);
     assert!(out.force_cdef_off);
+}
+
+#[test]
+fn ref_info_keeps_cdef_enabled_under_qp_uv_when_ref_strengths_are_zero() {
+    let mut c =
+        set_cdef_search_controls(7, false, false, crate::reference::SvtReference::Mainline431)
+            .expect("level 7");
+    assert_eq!(c.use_reference_cdef_fs, 1);
+    assert_eq!(c.qp_strength_level, super::CDEF_QP_STRENGTH_UV);
+    let zero = RefCdefStrengths {
+        y0: 0,
+        uv0: 0,
+        y_min: 0,
+        y_max: 0,
+    };
+    let out = update_cdef_filters_on_ref_info(&mut c, zero, None);
+    assert!(
+        !out.force_cdef_off,
+        "e6ff85f0d: keep CDEF enabled when qp_strength_level >= CDEF_QP_STRENGTH_UV"
+    );
+
+    // Control with CDEF_QP_STRENGTH_OFF: zero reference strengths force CDEF off.
+    c.qp_strength_level = super::CDEF_QP_STRENGTH_OFF;
+    let out_off = update_cdef_filters_on_ref_info(&mut c, zero, None);
+    assert!(out_off.force_cdef_off);
 }

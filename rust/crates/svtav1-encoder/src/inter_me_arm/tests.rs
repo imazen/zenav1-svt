@@ -67,7 +67,7 @@ fn the_frame_level_me_arm_finds_cs_mv_on_the_reference_cell() {
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         },
     );
     assert_eq!((me.b64_cols, me.b64_rows), (1, 1));
@@ -114,7 +114,7 @@ fn the_frame_level_me_arm_finds_cs_mv_on_the_reference_cell() {
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         },
     );
     assert_eq!(
@@ -195,7 +195,7 @@ fn a_partial_superblocks_distortions_are_normalised_by_its_own_cropped_extent() 
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         },
     );
     assert_eq!((me.b64_cols, me.b64_rows), (3, 3));
@@ -293,7 +293,7 @@ fn the_me_arm_joins_cs_measured_two_sb_column_state() {
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         },
     );
     assert_eq!((me.b64_cols, me.b64_rows), (2, 2));
@@ -362,7 +362,7 @@ fn the_search_areas_join_cs_measured_mesig_line() {
         safe_limit_zz_th: 60_000,
         similar_brightness_refs: false,
         frame_is_leaf: false,
-        reference: crate::reference::SvtReference::Hybrid3115,
+        reference: crate::reference::SvtReference::Mainline431,
     };
     for (qp, sa_min, sa_max, l0sa) in [
         (
@@ -375,7 +375,7 @@ fn the_search_areas_join_cs_measured_mesig_line() {
     ] {
         let s = sig_deriv_me(
             me_deriv_inputs(params(qp), res),
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         );
         assert_eq!(
             (s.me_sa.sa_min.width, s.me_sa.sa_min.height),

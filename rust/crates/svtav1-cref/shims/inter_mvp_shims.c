@@ -11,7 +11,6 @@
  * tier 1, docs/WORKING-ON-THIS.md §4):
  *   setup_ref_mv_list                     adaptive_mv_pred.c:651
  *   svt_aom_gm_get_motion_vector_enc      adaptive_mv_pred.c:983
- *   svt_aom_compute_inter_mode_ctx_light  adaptive_mv_pred.c:1138
  *   svt_aom_get_av1_mv_pred_drl           adaptive_mv_pred.c:1407
  *   svt_av1_find_best_ref_mvs_from_stack  adaptive_mv_pred.c:2030
  */
@@ -48,10 +47,17 @@ static void inter_mvp_ensure_init(void) {
 }
 
 #ifdef ZEN_ORACLE_REFS_IN_CTX
+#ifdef ZEN_ORACLE_NO_MV_REF0
+void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, MacroBlockD* xd,
+                       MvReferenceFrame* ref_frames, uint32_t tot_refs, BlockSize bsize,
+                       const WarpedMotionParams* gm_params, int32_t mi_row, int32_t mi_col,
+                       ModeDecisionContext* ctx, uint8_t symteric_refs);
+#else
 void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, MacroBlockD* xd,
                        MvReferenceFrame* ref_frames, uint32_t tot_refs, BlockSize bsize,
                        const WarpedMotionParams* gm_params, int32_t mi_row, int32_t mi_col,
                        ModeDecisionContext* ctx, uint8_t symteric_refs, Mv* mv_ref0_base);
+#endif
 #else
 void setup_ref_mv_list(PictureControlSet* pcs, const Av1Common* cm, const MacroBlockD* xd,
                        MvReferenceFrame ref_frame, uint8_t* refmv_count,
@@ -234,6 +240,19 @@ int32_t ref_setup_ref_mv_list_inter(
     uint8_t count    = 0;
 #ifdef ZEN_ORACLE_REFS_IN_CTX
     MvReferenceFrame rf_list[1] = {(MvReferenceFrame)ref_frame};
+#ifdef ZEN_ORACLE_NO_MV_REF0
+    setup_ref_mv_list(pcs,
+                      cm,
+                      &xd,
+                      rf_list,
+                      1,
+                      (BlockSize)bsize_cur,
+                      gm_params,
+                      mi_row,
+                      mi_col,
+                      ctx,
+                      (uint8_t)symmetric_refs);
+#else
     setup_ref_mv_list(pcs,
                       cm,
                       &xd,
@@ -246,6 +265,7 @@ int32_t ref_setup_ref_mv_list_inter(
                       ctx,
                       (uint8_t)symmetric_refs,
                       mv_ref0);
+#endif
     count    = xd.ref_mv_count[ref_frame];
     memcpy(stack2d[ref_frame],
            ctx->ref_mv_stack[ref_frame],
@@ -316,96 +336,6 @@ uint32_t ref_gm_get_motion_vector_enc(int32_t wmtype, const int32_t* wmmat /*[6]
     Mv r = svt_aom_gm_get_motion_vector_enc(&gm, allow_hp, (BlockSize)bsize, mi_col, mi_row,
                                             is_integer);
     return r.as_int;
-}
-
-/* svt_aom_compute_inter_mode_ctx_light (adaptive_mv_pred.c:1138, EXPORTED).
- * Same packed grid as ref_setup_ref_mv_list_inter. */
-void svt_aom_compute_inter_mode_ctx_light(ModeDecisionContext* ctx, BlkStruct* blk_ptr,
-                                          MvReferenceFrame ref_frame, PictureControlSet* pcs);
-
-int32_t ref_compute_inter_mode_ctx_light(const int32_t* cells, int32_t grid_rows,
-                                         int32_t grid_cols, int32_t mi_row, int32_t mi_col,
-                                         int32_t bsize_cur, int32_t mi_rows, int32_t mi_cols,
-                                         int32_t tile_row_start, int32_t tile_row_end,
-                                         int32_t tile_col_start, int32_t tile_col_end,
-                                         int32_t sb_size_is_128, int32_t ref_frame) {
-    inter_mvp_ensure_init();
-    const int32_t n_cells = grid_rows * grid_cols;
-    MbModeInfo*   mbmi    = (MbModeInfo*)calloc((size_t)n_cells, sizeof(MbModeInfo));
-    MbModeInfo**  grid    = (MbModeInfo**)calloc((size_t)n_cells, sizeof(MbModeInfo*));
-    for (int32_t i = 0; i < n_cells; i++) {
-        const int32_t* c              = cells + (size_t)i * 8;
-        mbmi[i].bsize                 = (BlockSize)c[0];
-        mbmi[i].block_mi.mode         = (PredictionMode)c[1];
-        mbmi[i].block_mi.use_intrabc  = (uint8_t)c[2];
-        mbmi[i].block_mi.ref_frame[0] = (MvReferenceFrame)c[3];
-        mbmi[i].block_mi.ref_frame[1] = (MvReferenceFrame)c[4];
-        mbmi[i].block_mi.mv[0].as_int = (uint32_t)c[5];
-        mbmi[i].block_mi.mv[1].as_int = (uint32_t)c[6];
-        mbmi[i].partition             = (PartitionType)c[7];
-        grid[i]                       = &mbmi[i];
-    }
-
-    Av1Common* cm = (Av1Common*)calloc(1, sizeof(Av1Common));
-    cm->mi_rows   = mi_rows;
-    cm->mi_cols   = mi_cols;
-    cm->mi_stride = grid_cols;
-
-    PictureParentControlSet* ppcs = (PictureParentControlSet*)calloc(1, sizeof(*ppcs));
-    PictureControlSet*       pcs  = (PictureControlSet*)calloc(1, sizeof(*pcs));
-    SequenceControlSet*      scs  = (SequenceControlSet*)calloc(1, sizeof(*scs));
-    ModeDecisionContext*     ctx  = (ModeDecisionContext*)calloc(1, sizeof(*ctx));
-    BlkStruct*               blk  = (BlkStruct*)calloc(1, sizeof(*blk));
-    MacroBlockD*             xd   = (MacroBlockD*)calloc(1, sizeof(*xd));
-    pcs->ppcs               = ppcs;
-    pcs->scs                = scs;
-    ppcs->scs               = scs;
-    ppcs->av1_cm            = cm;
-    scs->seq_header.sb_size = sb_size_is_128 ? BLOCK_128X128 : BLOCK_64X64;
-    blk->av1xd              = xd;
-    ctx->blk_ptr            = blk;
-    ctx->blk_org_x          = (uint16_t)(mi_col << MI_SIZE_LOG2);
-    ctx->blk_org_y          = (uint16_t)(mi_row << MI_SIZE_LOG2);
-
-    const int32_t bw = mi_size_wide[bsize_cur];
-    const int32_t bh = mi_size_high[bsize_cur];
-    xd->n4_w = xd->n8_w = (uint8_t)bw;
-    xd->n4_h = xd->n8_h = (uint8_t)bh;
-    xd->mi_row            = mi_row;
-    xd->mi_col            = mi_col;
-    xd->mb_to_top_edge    = -((mi_row * MI_SIZE) * 8);
-    xd->mb_to_bottom_edge = ((mi_rows - bh - mi_row) * MI_SIZE) * 8;
-    xd->mb_to_left_edge   = -((mi_col * MI_SIZE) * 8);
-    xd->mb_to_right_edge  = ((mi_cols - bw - mi_col) * MI_SIZE) * 8;
-    xd->tile.mi_row_start = tile_row_start;
-    xd->tile.mi_row_end   = tile_row_end;
-    xd->tile.mi_col_start = tile_col_start;
-    xd->tile.mi_col_end   = tile_col_end;
-    xd->up_available      = (int8_t)(mi_row > tile_row_start);
-    xd->left_available    = (int8_t)(mi_col > tile_col_start);
-    xd->is_sec_rect       = 0;
-    if (xd->n8_w < xd->n8_h) {
-        if (!((mi_col + xd->n8_w) & (xd->n8_h - 1))) { xd->is_sec_rect = 1; }
-    }
-    if (xd->n8_w > xd->n8_h) {
-        if (mi_row & (xd->n8_w - 1)) { xd->is_sec_rect = 1; }
-    }
-    xd->mi_stride = grid_cols;
-    xd->mi        = grid + (size_t)mi_row * grid_cols + mi_col;
-
-    svt_aom_compute_inter_mode_ctx_light(ctx, blk, (MvReferenceFrame)ref_frame, pcs);
-    const int32_t out = ctx->inter_mode_ctx[ref_frame];
-
-    free(xd);
-    free(blk);
-    free(ctx);
-    free(scs);
-    free(pcs);
-    free(ppcs);
-    free(cm);
-    free(grid);
-    free(mbmi);
-    return out;
 }
 
 /* svt_aom_get_av1_mv_pred_drl (adaptive_mv_pred.c:1407, EXPORTED). */

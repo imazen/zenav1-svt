@@ -128,7 +128,7 @@ fn make_costs(rng: &mut Rng, errorperbit: i32) -> Costs {
     };
     let flat = flatten_nmv(&ndvc);
     let c = cref::estimate_mv_rate(false, true, false, None, Some(&flat), -1);
-    let (c0, c1) = c.dv_costs.split_at(cref::MV_VALS);
+    let (c0, c1) = c.mv_costs.split_at(cref::MV_VALS);
     Costs {
         c_dv_joint: c.dv_joint.to_vec(),
         c_dv0: c0.to_vec(),

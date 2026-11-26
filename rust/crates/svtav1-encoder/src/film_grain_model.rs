@@ -86,6 +86,9 @@ pub fn solve(a: &[f64], b: &[f64], x: &mut [f64]) -> bool {
         }
         x[i] = (b[i] - c) / a[i * n + i];
     }
+    if x.iter().any(|v| v.is_nan()) {
+        return false;
+    }
     true
 }
 impl NoiseStrengthSolver {
@@ -644,7 +647,11 @@ impl NoiseModel {
             if c == 0 {
                 avg_luma = avg;
             } else {
-                ycorr[c - 1] = avg_luma * state.eq.x[nc] / avg;
+                ycorr[c - 1] = if avg > 1e-6 {
+                    avg_luma * state.eq.x[nc] / avg
+                } else {
+                    0.0
+                };
                 max = cmax(max, ycorr[c - 1]);
                 min = cmin(min, ycorr[c - 1]);
             }
@@ -676,5 +683,48 @@ impl NoiseModel {
         p.cr_offset = 256;
         p.overlap_flag = true;
         Some(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_chroma_no_nan() {
+        let mut eq = Equations::new(2);
+        eq.a = vec![1.0, 0.0, 0.0, 1.0];
+        eq.b = vec![1.0, f64::NAN];
+        assert!(!eq.solve(), "solve must reject NaN solutions");
+
+        let (w, h, bs) = (64usize, 64usize, 32usize);
+        let mut y_src = vec![128u16; w * h];
+        let y_den = vec![128u16; w * h];
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        for px in &mut y_src {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *px = 120 + ((s >> 56) as u16 & 15);
+        }
+        let uv_flat = vec![128u16; (w / 2) * (h / 2)];
+        let flat = vec![255u8; (w / bs) * (h / bs)];
+        let mut model = NoiseModel::new(NoiseShape::Diamond, 3, 8);
+        let status = model.update(
+            [&y_src, &uv_flat, &uv_flat],
+            [&y_den, &uv_flat, &uv_flat],
+            w,
+            h,
+            [w, w / 2, w / 2],
+            &flat,
+            bs,
+        );
+        assert_eq!(status, NoiseStatus::Ok);
+        let params = model
+            .grain_parameters(7391)
+            .expect("flat chroma should produce valid grain parameters");
+        let nc = model.coords.len();
+        assert_eq!(params.ar_coeffs_cb[nc], 0);
+        assert_eq!(params.ar_coeffs_cr[nc], 0);
     }
 }

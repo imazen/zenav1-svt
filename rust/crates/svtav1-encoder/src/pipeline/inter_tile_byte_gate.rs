@@ -61,12 +61,13 @@ fn the_inter_tile_matches_c_from_cs_measured_decision() {
     // comment: everything below is read out of the frame-0 encode's
     // state, so a configuration that silently produced a DIFFERENT
     // frame 0 would hand the tile writer plausible-looking CDFs from the
-    // wrong encode. 961 B is C's byte count for this cell
-    // (docs/INTER-ENCODE-PLAN.md §1q) and the port matches it exactly.
+    // wrong encode. 965 B is C mainline-4.3.1's byte count for this cell
+    // (`tools/identity_diff_inter.sh 64 64 40 6 2 gradient`: frame 0 IDENTICAL
+    // 965 B, frame 1 IDENTICAL 22 B) and the port matches it exactly.
     assert_eq!(
         f0.len(),
-        961,
-        "this is not the reference cell — frame 0 must be C's 961 bytes"
+        965,
+        "this is not the reference cell — frame 0 must be C mainline-4.3.1's 965 bytes"
     );
 
     // The CDF continuation under test: frame 1's header names

@@ -40,6 +40,7 @@ static void tf_ensure_rtcd(void) {
 }
 
 int32_t svt_aom_noise_log1p_fp16(int32_t noise_level_fp16);
+int32_t svt_aom_tf_n_decay_fp10(int32_t decay_control, int32_t noise_log1p_fp16);
 int8_t  tf_use_64x64_pred(MeContext* me_ctx);
 
 void svt_aom_apply_filtering_central_c(MeContext* me_ctx, EbPictureBufferDesc* input_picture_ptr_central, EbByte* src,
@@ -68,6 +69,10 @@ void svt_av1_apply_temporal_filter_planewise_medium_hbd_c(
     uint32_t encoder_bit_depth);
 
 int32_t ref_tf_noise_log1p_fp16(int32_t noise_level_fp16) { return svt_aom_noise_log1p_fp16(noise_level_fp16); }
+
+int32_t ref_tf_n_decay_fp10(int32_t decay_control, int32_t noise_log1p_fp16) {
+    return svt_aom_tf_n_decay_fp10(decay_control, noise_log1p_fp16);
+}
 
 /*
  * OD_DIVU is a MACRO over the exported table `svt_aom_od_divu_small_consts`

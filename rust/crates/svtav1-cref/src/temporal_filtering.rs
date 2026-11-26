@@ -58,6 +58,7 @@ impl Default for TfCtxArgs {
 
 unsafe extern "C" {
     fn ref_tf_noise_log1p_fp16(noise_level_fp16: i32) -> i32;
+    fn ref_tf_n_decay_fp10(decay_control: i32, noise_log1p_fp16: i32) -> i32;
     fn ref_tf_od_divu(x: u32, d: u32) -> u32;
     fn ref_tf_use_64x64_pred(a: *const TfCtxArgs) -> i8;
     #[allow(clippy::too_many_arguments)]
@@ -211,6 +212,11 @@ unsafe extern "C" {
 /// `svt_aom_noise_log1p_fp16`.
 pub fn noise_log1p_fp16(noise_level_fp16: i32) -> i32 {
     unsafe { ref_tf_noise_log1p_fp16(noise_level_fp16) }
+}
+
+/// `svt_aom_tf_n_decay_fp10`.
+pub fn tf_n_decay_fp10(decay_control: i32, noise_log1p_fp16: i32) -> i32 {
+    unsafe { ref_tf_n_decay_fp10(decay_control, noise_log1p_fp16) }
 }
 
 /// The real `OD_DIVU` macro, over `svt_aom_od_divu_small_consts`.

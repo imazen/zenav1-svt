@@ -28,7 +28,8 @@
 #   - anti-vacuity (exit 3): the port must code IntraBC blocks AND luma
 #     palette blocks somewhere in the sweep, else this gate proves nothing
 #     about the screen tools;
-#   - the two record cells also assert their SIZE (5003 B / 3098 B): a
+#   - the two record cells also assert their SIZE (5034 B under v4.3.1 / 3098 B;
+#     record_terminal was 5003 B under v4.2.0 and shifted on e33024475): a
 #     byte-identical stream of another size would mean the C oracle moved.
 #
 # History. 2026-07-23: 22/100 byte-exact, 78 pinned "RD near-ties (KB-2
@@ -123,7 +124,7 @@ for img in "${IMGS[@]}"; do
     done
   done
 done
-declare -A RECORD_BYTES=([record_terminal_512x512_q40_p2]=5003 [record_graph_512x480_q40_p2]=3098)
+declare -A RECORD_BYTES=([record_terminal_512x512_q40_p2]=5034 [record_graph_512x480_q40_p2]=3098)
 if [ "$RECORD" = 1 ]; then
   for spec in "record_terminal_512x512_q40_p2 terminal 512 512" "record_graph_512x480_q40_p2 graph 512 480"; do
     read -r tag img w h <<<"$spec"
@@ -143,7 +144,7 @@ import csv, sys
 from pathlib import Path
 rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
 celldir, missing = Path(sys.argv[2]), sys.argv[3:]
-record_bytes = {"record_terminal_512x512_q40_p2": 5003, "record_graph_512x480_q40_p2": 3098}
+record_bytes = {"record_terminal_512x512_q40_p2": 5034, "record_graph_512x480_q40_p2": 3098}
 def counts(name):
     t = celldir / name / "rs.ptree"
     if not t.exists():

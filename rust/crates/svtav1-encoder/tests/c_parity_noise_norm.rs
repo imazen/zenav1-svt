@@ -60,6 +60,9 @@ fn synth(
 
 #[test]
 fn noise_norm_matches_c() {
+    if !cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut rng = Rng(0x5eed_2077);
     // (c_tx_size, name dims) — REAL TxSize indexes; 4x4 (0) pins the
     // early-exit, others exercise both branches.

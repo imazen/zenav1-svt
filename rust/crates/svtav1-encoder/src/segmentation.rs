@@ -548,9 +548,14 @@ pub fn roi_map_setup_segmentation(
     } else {
         (roi.max_seg_id as usize + 1).min(MAX_SEGMENTS)
     };
+    // `4acc70626`: keep per-segment qindex in [1, 255] so ROI blocks never hit
+    // segment qindex 0 (lossless) or overflow MAXQ.
+    let min_delta = 1 - i32::from(base_q_idx);
+    let max_delta = 255 - i32::from(base_q_idx);
     for i in 0..seg_count {
         seg.feature_enabled[i][SEG_LVL_ALT_Q] = 1;
-        seg.feature_data[i][SEG_LVL_ALT_Q] = roi.seg_qp[i];
+        seg.feature_data[i][SEG_LVL_ALT_Q] =
+            i32::from(roi.seg_qp[i]).clamp(min_delta, max_delta) as i16;
         seg.feature_enabled[i][SEG_LVL_ALT_LF_Y_V] = 1;
         seg.feature_enabled[i][SEG_LVL_ALT_LF_Y_H] = 1;
         seg.feature_enabled[i][SEG_LVL_ALT_LF_U] = 1;

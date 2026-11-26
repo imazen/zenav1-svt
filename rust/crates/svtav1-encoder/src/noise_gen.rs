@@ -328,11 +328,21 @@ pub fn generate_noise_table(
         fg.num_cb_points = 0;
         fg.num_cr_points = 0;
     } else {
-        // set_scaling_points_uv (noise_generation.c:171).
+        // set_scaling_points_uv (`f625249a3` in Ratchet / noise_generation.c).
         let noise_setting: i32 = if noise_strength_chroma == -1 {
-            // C: `noise_args->str_luma * 0.6` on an int32 target — the
-            // double product truncates.
-            (f64::from(noise_strength as i32) * 0.6) as i32
+            #[cfg(feature = "std")]
+            {
+                f64::from(noise_strength).powf(0.75) as i32
+            }
+            #[cfg(not(feature = "std"))]
+            {
+                let s3 = u64::from(noise_strength).pow(3);
+                let mut k = 0u64;
+                while (k + 1).pow(4) <= s3 {
+                    k += 1;
+                }
+                k as i32
+            }
         } else {
             noise_strength_chroma
         };

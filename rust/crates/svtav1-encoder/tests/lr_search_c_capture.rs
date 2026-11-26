@@ -43,14 +43,21 @@ fn run_cell(dgd: &[u8], rdmult: i64) -> svtav1_encoder::restoration::FrameRestIn
 }
 
 /// g64 q40 p6 (qindex 160, rdmult 211804): C solved luma
-/// v=[0,-1,0,2,0,-1,0] h=[0,-8,7,2,7,-8,0], frame WIENER; chroma flat ->
+/// v=[0,-1,0,2,0,-1,0] h=[0,-8,7,2,7,-8,0]. Under `v4.3.1` `8b1f9a0dc`
+/// (`search_wiener_finish`, `restoration_pick.c:1392`), finishing scores all
+/// `WIENER_WIN` (7) luma taps in `count_wiener_bits` rather than `wn_luma` (5),
+/// tipping this cell's `RDCOST_DBL` to `RESTORE_NONE` (`lr_type[0] == 0`), matching
+/// `mainline-4.3.1` C (`tools/fh_fields.py`, 286 B identical). Chroma flat ->
 /// ill-posed solve keeps the default taps, score 0, per-unit + frame NONE.
 #[test]
 fn g64_q40_p6_matches_instrumented_c() {
     let dgd = include_bytes!("data/c_dgd_g64_q40_p6.bin");
     let info = run_cell(dgd, 211804);
-    assert_eq!(info.planes[0].frame_rtype, 1, "luma frame type = WIENER");
-    assert_eq!(info.planes[0].units[0].rtype, 1);
+    assert_eq!(
+        info.planes[0].frame_rtype, 0,
+        "luma frame type = RESTORE_NONE under v4.3.1 8b1f9a0dc"
+    );
+    assert_eq!(info.planes[0].units[0].rtype, 0);
     assert_eq!(
         info.planes[0].units[0].wiener.vfilter,
         [0, -1, 0, 2, 0, -1, 0, 0]

@@ -54,6 +54,9 @@ impl Rng {
 
 #[test]
 fn facade_matches_c_for_intra_modes() {
+    if !cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut rng = Rng(0xfacade_b1a5);
     let modes = [
         DC_PRED,

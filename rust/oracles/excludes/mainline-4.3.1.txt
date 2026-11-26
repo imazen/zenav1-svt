@@ -1,9 +1,12 @@
-# Tests excluded from `just cparity-oracle mainline-4.2.0`: each drives a
-# fork-only C symbol that does not exist in mainline v4.2.0 — the shim's
-# zen_oracle_missing() stub aborts rather than fabricate a result. The test
-# bodies never skip; the caller (this file) selects them out.
+# Tests excluded from `just cparity-oracle mainline-4.3.1`:
+# - the 8 fork-only tests whose C symbols do not exist in pristine mainline v4.3.1
+#   (their test bodies check `fork_api_oracle_is_available()`);
+# - the 2 `motion_estimation.c` statics (`hme_level_2` and `check_00_center`),
+#   which upstream v4.3.1 made `static` and Release builds inline away.
 encoder_parity::c_parity_dist_facade::spatial_facade_matches_c_over_every_mode_pair
 encoder_parity::c_parity_dist_facade::full_distortion32_facade_matches_c_over_every_mode_pair
+encoder_parity::c_parity_inter_me::hme_level_2_matches_c
+encoder_parity::c_parity_inter_me::check_00_center_matches_c
 encoder_parity::c_parity_noise_gen::noise_table_matches_c
 encoder_parity::c_parity_noise_norm::noise_norm_matches_c
 encoder_parity::c_parity_rc_process::compute_rd_mult_and_fast_lambda_match_c

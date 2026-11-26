@@ -493,7 +493,7 @@ pub struct FunnelFrame {
     /// `bypass_encdec`; `tx_unit` fires it only under `TxGate::enc_pass` —
     /// set from the post-decision `enc_pass::encode_pass_luma_sb` walk, not
     /// the MD evaluations. Ghost Robot stills are ratcheted by
-    /// `tools/still_grid_gate.sh ghost-robot`.
+    /// `tools/still_grid_gate.sh ratchet`.
     pub noise_norm_strength: u8,
     /// [SVT_HDR_MODE] per-plane frame QM levels [Y, U, V] (15 = off);
     /// stamped onto the per-plane `QuantTable`s so every quantize site

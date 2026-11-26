@@ -32,7 +32,7 @@ except ImportError:
 WF = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rust-gates.yml"
 # Steps before this index are shared setup (checkout, toolchain, caches, oracles)
 # and MUST run in every shard, so they carry no shard guard.
-GATE_START = 16  # +4 2026-09-26: oracle build + three explicit cache saves
+GATE_START = 13  # -3 2026-11-26: dropped redundant oracles-cache steps (in-tree live oracles)
 
 def main() -> int:
     if not WF.is_file():

@@ -133,16 +133,16 @@ fn cases() -> Vec<Case> {
         qp: 30,
         frames: 1,
         ra: false,
-        reference: SvtReference::Hybrid3115,
+        reference: SvtReference::Mainline431,
         mode: SvtHdrMode::Mainline,
         knob: 0,
         enhancement: None,
     };
     let targets = [
-        (SvtReference::Mainline420, SvtHdrMode::Mainline),
-        (SvtReference::Hybrid3115, SvtHdrMode::Mainline),
-        (SvtReference::Hybrid3115, SvtHdrMode::HdrFork),
-        (SvtReference::GhostRobot, SvtHdrMode::HdrFork),
+        (SvtReference::Mainline431, SvtHdrMode::Mainline),
+        (SvtReference::Mainline431, SvtHdrMode::HdrFork),
+        (SvtReference::Ratchet, SvtHdrMode::Mainline),
+        (SvtReference::Ratchet, SvtHdrMode::HdrFork),
     ];
     // Geometry x depth x chroma x preset x qp, stills.
     for (w, h) in [(8, 8), (17, 9), (33, 65), (72, 40)] {
@@ -240,13 +240,13 @@ fn every_accepted_configuration_ends_in_ok_or_err() {
         eprintln!("  {n:>4}  {why}");
     }
     // Anti-vacuity: a sweep whose cells are all refused proves nothing.
-    // MEASURED 2026-09-25 on i265: 443 of 518 cells encode, 75 refuse
-    // explicitly (453 of 536 before six enhancements were removed). A drop
-    // below the floor means configurations stopped being encoded; look at
-    // the refusal list above before moving it.
+    // With Hybrid3115 retired, Mainline431 only encodes SvtHdrMode::Mainline
+    // (Mainline431 + HdrFork refuses explicitly) and Ratchet + Mainline only
+    // encodes knob 0. A drop below the floor means configurations stopped
+    // being encoded; look at the refusal list above before moving it.
     assert!(
-        ok >= 440,
-        "only {ok} of {} cells encoded (floor 440)",
+        ok >= 370,
+        "only {ok} of {} cells encoded (floor 370)",
         all.len()
     );
     assert!(

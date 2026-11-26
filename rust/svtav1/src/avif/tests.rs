@@ -51,7 +51,7 @@ fn fork_overrides_reach_the_config_and_are_range_checked() {
     f.sharpness = Some(3);
     f.variance_boost_strength = Some(2);
     let enc = AvifEncoder::new()
-        .with_reference(SvtReference::GhostRobot)
+        .with_reference(SvtReference::Ratchet)
         .with_variance_boost(true, 4)
         .with_fork(f);
     let hdr = enc.resolved_hdr();
@@ -69,7 +69,7 @@ fn fork_overrides_reach_the_config_and_are_range_checked() {
     let mut f = ForkConfig::default();
     f.ac_bias = Some(8.5);
     let enc = AvifEncoder::new()
-        .with_reference(SvtReference::GhostRobot)
+        .with_reference(SvtReference::Ratchet)
         .with_fork(f);
     assert!(enc.validate_configuration().is_err());
 }

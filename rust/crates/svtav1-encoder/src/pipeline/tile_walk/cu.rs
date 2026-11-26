@@ -115,8 +115,7 @@ pub(super) fn encode_coding_unit(
     // Fork `get_effective_ac_bias(ac_bias, is_islice, tl)` — the value
     // every PD0/light-PD1 `svt_psy_adjust_rate_light` site consumes.
     ac_bias_eff: f64,
-    // The ac-bias rate adjustment is Ghost Robot-behaviour only at this
-    // scope — Hybrid3115 keeps its pinned surface (plan 3.3).
+    // The ac-bias rate adjustment is Ratchet-only at this scope.
     reference: crate::reference::SvtReference,
     // Cooperative cancellation — the caller's token, forwarded into each
     // FunnelCtx below and checked at the unit loop head. Byte-inert under
@@ -124,7 +123,7 @@ pub(super) fn encode_coding_unit(
     // guard to a false branch).
     stop: &dyn enough::Stop,
 ) -> crate::EncodeResult<(crate::partition::PartitionResult, bool)> {
-    let ac_bias_eff = if reference == crate::reference::SvtReference::GhostRobot {
+    let ac_bias_eff = if reference == crate::reference::SvtReference::Ratchet {
         ac_bias_eff
     } else {
         0.0
@@ -1211,6 +1210,7 @@ pub(super) fn encode_coding_unit(
                             reference,
                         )
                     };
+                    let refine_lambda10 = fx.frame.lambda10;
                     crate::depth_refine::decide_sb_refined(
                         &scan,
                         &mut fx,
@@ -1224,9 +1224,9 @@ pub(super) fn encode_coding_unit(
                         // `update_skip_nsq_based_on_sq_recon_dist` all
                         // select `full_sb_lambda_md[EB_10_BIT_MD]` (==
                         // `full_lambda_md[EB_10_BIT_MD]`,
-                        // md_process.c:763-764) when `hbd_md != 0`
-                        // (product_coding_loop.c:9725, 9859, 10782,
-                        // 10887). It MUST move with the leaf costs: the
+                        // md_process.c:763-764) when `SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) || used_10bit_at_mds3`
+                        // (`bd10_full_rd || bd10_mds3_bump`; product_coding_loop.c:9937, 11001, 11109,
+                        // mode_decision.c:3994). It MUST move with the leaf costs: the
                         // gates are ratio compares between an
                         // RDCOST(λ, part_rate, 0) term and a block cost.
                         // NOTE the refinement SCAN above deliberately
@@ -1238,6 +1238,8 @@ pub(super) fn encode_coding_unit(
                                 cli_qp as u32,
                                 speed_config.preset,
                             ))
+                        } else if bd10_mds3_bump {
+                            refine_lambda10
                         } else {
                             sb_md_full_lambda
                         },

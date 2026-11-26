@@ -18,8 +18,9 @@ paths. `AvifEncoder` returns OBUs. The `avif-container` animation module writes
 all-intra AVIF. Unsupported combinations return errors; the public legacy
 streaming `Encoder` explicitly refuses submission, flush and packet retrieval.
 
-Legacy defaults select Hybrid3115. Explicit pristine Mainline420 and strict
-SvtParity are separate from HDR mode; neutral HDR knobs do not identify a C
+Pristine `Mainline431` (`SVT-AV1 v4.3.1`, default) and `Ratchet` (`SVT-AV1-HDR v4.3.1`)
+replace legacy `Hybrid3115`/`Mainline420`/`GhostRobot` targets, and strict
+`SvtParity` is separate from HDR mode; neutral HDR knobs do not identify a C
 source. `NativePreset` supports −1..13; effort is checked and bucketed.
 The full goal still requires adaptive fractional budgets and calibrated routing.
 

@@ -278,12 +278,20 @@ unsigned int ref_md_subpel_tree(const RefSubpelArgs* a) {
     ms.var_params.h                  = a->h;
     ms.var_params.bias_fp            = a->bias_fp;
 
+    BlkStruct blk;
+    Pd0FullpelVar pd0_var_slot;
+    memset(&blk, 0, sizeof(blk));
+    memset(&pd0_var_slot, 0, sizeof(pd0_var_slot));
+
     ModeDecisionContext* ctx = NULL;
     if (a->use_ctx) {
         ctx = (ModeDecisionContext*)calloc(1, sizeof(ModeDecisionContext));
         if (!ctx) {
             return UINT32_MAX;
         }
+        ctx->blk_ptr                                       = &blk;
+        ctx->pd0_fullpel_var                               = &pd0_var_slot;
+        ctx->sb_epoch                                      = 1;
         ctx->pd_pass                                       = (PdPass)a->pd_pass;
         ctx->md_subpel_me_ctrls.mvp_th                     = a->mvp_th;
         ctx->md_subpel_me_ctrls.hp_mv_th                   = a->hp_mv_th;

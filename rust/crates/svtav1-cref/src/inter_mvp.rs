@@ -3,8 +3,7 @@
 //!
 //! Backed by `shims/inter_mvp_shims.c`, which drives the REAL exported C
 //! symbols `setup_ref_mv_list`, `svt_aom_gm_get_motion_vector_enc`,
-//! `svt_aom_compute_inter_mode_ctx_light`, `svt_aom_get_av1_mv_pred_drl`
-//! and `svt_av1_find_best_ref_mvs_from_stack` — evidence tier 1
+//! `svt_aom_get_av1_mv_pred_drl` and `svt_av1_find_best_ref_mvs_from_stack` — evidence tier 1
 //! (`docs/WORKING-ON-THIS.md` §4).
 //!
 //! Kept in its own module (and its own C translation unit) so this lane
@@ -58,23 +57,6 @@ unsafe extern "C" {
         mi_row: i32,
         is_integer: i32,
     ) -> u32;
-
-    fn ref_compute_inter_mode_ctx_light(
-        cells: *const i32,
-        grid_rows: i32,
-        grid_cols: i32,
-        mi_row: i32,
-        mi_col: i32,
-        bsize_cur: i32,
-        mi_rows: i32,
-        mi_cols: i32,
-        tile_row_start: i32,
-        tile_row_end: i32,
-        tile_col_start: i32,
-        tile_col_end: i32,
-        sb_size_is_128: i32,
-        ref_frame: i32,
-    ) -> i32;
 
     fn ref_get_av1_mv_pred_drl(
         stack_in: *const i32,
@@ -289,57 +271,6 @@ pub fn gm_get_motion_vector_enc(
             i32::from(is_integer),
         )
     }
-}
-
-/// Reference `svt_aom_compute_inter_mode_ctx_light` (adaptive_mv_pred.c:1138,
-/// EXPORTED). Returns `ctx->inter_mode_ctx[ref_frame]`.
-#[allow(clippy::too_many_arguments)]
-pub fn compute_inter_mode_ctx_light(
-    cells: &[InterMvpCell],
-    grid_rows: usize,
-    grid_cols: usize,
-    mi_pos: (i32, i32),
-    bsize_cur: usize,
-    mi_dims: (i32, i32),
-    tile: (i32, i32, i32, i32),
-    sb_size_is_128: bool,
-    ref_frame: i8,
-) -> i16 {
-    assert_eq!(cells.len(), grid_rows * grid_cols);
-    let packed: Vec<i32> = cells
-        .iter()
-        .flat_map(|&(bsize, mode, ibc, r0, r1, mv0, mv1, part)| {
-            [
-                i32::from(bsize),
-                i32::from(mode),
-                i32::from(ibc),
-                i32::from(r0),
-                i32::from(r1),
-                mv0 as i32,
-                mv1 as i32,
-                i32::from(part),
-            ]
-        })
-        .collect();
-    let out = unsafe {
-        ref_compute_inter_mode_ctx_light(
-            packed.as_ptr(),
-            grid_rows as i32,
-            grid_cols as i32,
-            mi_pos.0,
-            mi_pos.1,
-            bsize_cur as i32,
-            mi_dims.0,
-            mi_dims.1,
-            tile.0,
-            tile.1,
-            tile.2,
-            tile.3,
-            i32::from(sb_size_is_128),
-            i32::from(ref_frame),
-        )
-    };
-    out as i16
 }
 
 /// Reference `svt_aom_get_av1_mv_pred_drl` (adaptive_mv_pred.c:1407,

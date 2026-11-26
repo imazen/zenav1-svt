@@ -114,7 +114,7 @@ pub fn set_hme_search_params(
         ..HmeSearchParams::default()
     };
 
-    if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
+    if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS {
         if input_resolution < ResolutionRange::R4k {
             p.hme_l0_sa.sa_min = SearchArea::new(128, 128);
             p.hme_l0_sa.sa_max = SearchArea::new(256, 256);
@@ -175,9 +175,8 @@ pub fn set_hme_search_params(
 /// C `set_me_search_params` (`enc_mode_config.c:281`). static — tier 4
 /// directly, reached at tier 1 through `svt_aom_sig_deriv_me`.
 ///
-/// Ghost Robot's `85842c43c` widened the rtc arm's `<= ENC_M10` to
-/// `<= ENC_M10 || (enc_mode == ENC_M11 && !use_flat_ipp)` — `use_flat_ipp`
-/// is `rtc && hierarchical_levels == 0`.
+/// Mainline `v4.3.1` and Ratchet both use `<= ENC_M10 || (enc_mode == ENC_M11 &&
+/// !use_flat_ipp)` in the rtc arm — `use_flat_ipp` is `rtc && hierarchical_levels == 0`.
 #[must_use]
 pub fn set_me_search_params(
     enc_mode: i8,
@@ -186,15 +185,10 @@ pub fn set_me_search_params(
     me_qp_based_th_scaling: bool,
     qp: u32,
     use_flat_ipp: bool,
-    reference: crate::reference::SvtReference,
 ) -> SearchAreaMinMax {
     let mut sa = SearchAreaMinMax::default();
     if rtc_tune {
-        if enc_mode <= M10
-            || (reference == crate::reference::SvtReference::GhostRobot
-                && enc_mode == M11
-                && !use_flat_ipp)
-        {
+        if enc_mode <= M10 || (enc_mode == M11 && !use_flat_ipp) {
             if input_resolution < ResolutionRange::R1080p {
                 sa.sa_min = SearchArea::new(24, 16);
                 sa.sa_max = SearchArea::new(32, 16);
@@ -610,11 +604,11 @@ pub struct MeDerivInputs {
 
 /// C `svt_aom_sig_deriv_me` (`enc_mode_config.c:700`). EXPORTED.
 ///
-/// Ghost Robot's `85842c43c` (research presets -3/-2) arms are selected by
-/// `reference`: `ENC_MRS` pins `prehme_level = 1`, `me_ref_prune_level = 0`
-/// and `mv_sa_adj_level = 1` ahead of the rtc/default ladders, and the rtc
-/// `prehme_level = 4` band widens to `<= ENC_M10 || (== ENC_M11 &&
-/// !use_flat_ipp)`.
+/// Ratchet (research presets -3/-2) arms are selected by `reference`:
+/// `ENC_MRS` pins `prehme_level = 1`, `me_ref_prune_level = 0` and
+/// `mv_sa_adj_level = 1` ahead of the rtc/default ladders; mainline `v4.3.1`
+/// and Ratchet both widen the rtc `prehme_level = 4` band to `<= ENC_M10 ||
+/// (== ENC_M11 && !use_flat_ipp)`.
 #[must_use]
 pub fn sig_deriv_me(i: MeDerivInputs, reference: crate::reference::SvtReference) -> MeSignals {
     let enc_mode = i.enc_mode;
@@ -629,7 +623,6 @@ pub fn sig_deriv_me(i: MeDerivInputs, reference: crate::reference::SvtReference)
             i.me_qp_based_th_scaling,
             i.qp,
             use_flat_ipp,
-            reference,
         ),
         hme: set_hme_search_params(
             enc_mode,
@@ -652,18 +645,13 @@ pub fn sig_deriv_me(i: MeDerivInputs, reference: crate::reference::SvtReference)
 
     // Pre-HME level.
     let mut prehme_level =
-        if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
+        if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS {
             1
         } else if rtc_tune {
             if enc_mode <= M8 {
                 2
-            // Ghost Robot 85842c43c: the `4` arm widened to `== ENC_M11 &&
-            // !use_flat_ipp`; mainline/hybrid stop at `<= ENC_M10`.
-            } else if enc_mode <= M10
-                || (reference == crate::reference::SvtReference::GhostRobot
-                    && enc_mode == M11
-                    && !use_flat_ipp)
-            {
+            // Both mainline v4.3.1 and Ratchet widen the `4` arm to `== ENC_M11 && !use_flat_ipp`.
+            } else if enc_mode <= M10 || (enc_mode == M11 && !use_flat_ipp) {
                 4
             } else {
                 0
@@ -682,7 +670,7 @@ pub fn sig_deriv_me(i: MeDerivInputs, reference: crate::reference::SvtReference)
 
     // HME/ME reference pruning level.
     let me_ref_prune_level =
-        if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
+        if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS {
             0
         } else if rtc_tune {
             if use_flat_ipp {
@@ -720,14 +708,14 @@ pub fn sig_deriv_me(i: MeDerivInputs, reference: crate::reference::SvtReference)
     )
     .expect("sr level in range");
 
-    let mv_sa_adj_level =
-        if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
-            1
-        } else if enc_mode <= M0 {
-            2
-        } else {
-            0
-        };
+    let mv_sa_adj_level = if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS
+    {
+        1
+    } else if enc_mode <= M0 {
+        2
+    } else {
+        0
+    };
     s.mv_based_sa_adj = set_mv_based_sa_ctrls(mv_sa_adj_level).expect("mv sa level in range");
 
     s.me_8x8_var_ctrls = set_me_8x8_var_ctrls(2).expect("me 8x8 var level 2");

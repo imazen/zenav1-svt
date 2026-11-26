@@ -752,6 +752,9 @@ const UPDATE_TYPES: [rc::FrameUpdateType; 7] = [
 /// stats-based block plus both `rd_frame_type_factor` rows and the alt table.
 #[test]
 fn compute_rd_mult_and_fast_lambda_match_c() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut rng = Rng(0x1357_9bdf_0246_8ace);
     let mut cells = 0usize;
     // Cover both `frame_type` values, every temporal layer vs hierarchical

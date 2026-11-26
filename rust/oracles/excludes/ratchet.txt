@@ -1,0 +1,13 @@
+# Tests excluded from `just cparity-oracle ratchet`: Ratchet's Release build
+# inlines hme_level_2 / check_00_center away entirely — no symbol exists to
+# link or globalize, so the tier-1 oracle is unavailable (covered at tier 4 in
+# inter_me_traced.rs). Ratchet 6b9bc0b94 also removed mv_ref0_base from
+# setup_ref_mv_list in favor of temporal_mv.h, so the shared-mv_ref0 test
+# invariant does not exist on ratchet (setup_ref_mv_list_inter remains pinned in
+# oracles/divergent/ratchet.txt). Excluding them keeps the pass count honest
+# instead of counting silent early-returns.
+# Genuine divergences are pinned in oracles/divergent/ratchet.txt, which
+# tools/cparity_ratchet.sh keeps exact.
+encoder_parity::c_parity_inter_me::hme_level_2_matches_c
+encoder_parity::c_parity_inter_me::check_00_center_matches_c
+encoder_parity::c_parity_inter_mvp::c_parity_generate_av1_mvp_table_threads_mv_ref0

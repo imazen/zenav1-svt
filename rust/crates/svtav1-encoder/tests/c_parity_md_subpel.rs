@@ -167,29 +167,14 @@ struct Cell {
 }
 
 /// The `SvtReference` matching the linked C oracle.
-fn reference() -> svtav1_encoder::reference::SvtReference {
-    svtav1_encoder::reference::SvtReference::for_oracle_name(svtav1_cref::ORACLE_NAME)
-}
-
-fn ghost_robot() -> bool {
-    reference() == svtav1_encoder::reference::SvtReference::GhostRobot
-}
-
-/// C `MV_COST_TYPE` raw index for `t`. Ghost Robot `0a1cc6492` shrank the
-/// enum to {ENTROPY, OPT, NONE} — the L1 variants are gone and OPT/NONE
-/// moved to slots 1/2.
+/// C `MV_COST_TYPE` raw index for `t`. `0a1cc6492` (shared in v4.3.1 & Ratchet)
+/// uses `{ENTROPY=0, OPT=1, NONE=2}`.
 fn mv_cost_type_index(t: MvCostType) -> i32 {
-    if ghost_robot() {
-        match t {
-            MvCostType::Entropy => 0,
-            MvCostType::Opt => 1,
-            MvCostType::None => 2,
-            // Unreachable — `cost_types()` only yields the three GR variants
-            // when the linked oracle is the fork.
-            _ => panic!("MV_COST_TYPE {t:?} does not exist on Ghost Robot"),
-        }
-    } else {
-        t as i32
+    match t {
+        MvCostType::Entropy => 0,
+        MvCostType::Opt => 1,
+        MvCostType::None => 2,
+        _ => panic!("MV_COST_TYPE {t:?} was removed in 0a1cc6492"),
     }
 }
 
@@ -322,15 +307,10 @@ fn run_cell(c: &Cell, p: &Planes, t: &Tables, w: usize, h: usize, label: &str) {
         )
     };
 
-    // Ghost Robot `0a1cc6492` dropped the `distortion`/`sse1` out params
-    // of `fractional_mv_step_fp` — the shim reports sentinels there, so
-    // only `besterr`/`best_mv` are comparable. The port still computes both
-    // (mainline semantics); where the oracle can answer they must match.
-    let ours_tail: (i32, u32) = if ghost_robot() {
-        (-1, u32::MAX)
-    } else {
-        (st.distortion, st.sse1)
-    };
+    // `0a1cc6492` (shared in v4.3.1 & Ratchet) dropped `distortion`/`sse1` out params;
+    // only `besterr`/`best_mv` are comparable against C.
+    let _ = (st.distortion, st.sse1);
+    let ours_tail: (i32, u32) = (-1, u32::MAX);
     assert_eq!(
         (
             besterr,
@@ -362,23 +342,11 @@ fn run_cell(c: &Cell, p: &Planes, t: &Tables, w: usize, h: usize, label: &str) {
     }
 }
 
-const COST_TYPES: [MvCostType; 6] = [
-    MvCostType::Entropy,
-    MvCostType::L1LowRes,
-    MvCostType::L1MidRes,
-    MvCostType::L1HdRes,
-    MvCostType::Opt,
-    MvCostType::None,
-];
-/// Ghost Robot `0a1cc6492` deleted the three L1 arms.
-const COST_TYPES_GR: [MvCostType; 3] = [MvCostType::Entropy, MvCostType::Opt, MvCostType::None];
+/// `0a1cc6492` (shared in v4.3.1 & Ratchet): MV_COST_TYPE has three entries.
+const COST_TYPES: [MvCostType; 3] = [MvCostType::Entropy, MvCostType::Opt, MvCostType::None];
 
 fn cost_types() -> &'static [MvCostType] {
-    if ghost_robot() {
-        &COST_TYPES_GR
-    } else {
-        &COST_TYPES
-    }
+    &COST_TYPES
 }
 
 fn base_cell(bsize: BlockSize, pruned: bool) -> Cell {

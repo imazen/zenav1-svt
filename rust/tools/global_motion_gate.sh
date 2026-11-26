@@ -71,9 +71,12 @@ PHOTO="$PHOTO_DIR/3571065.png"
 # byte gates already track. No defect in the GM path: both cells still
 # fit a non-identity model (all_identity=0), code it, and recon == dav1d
 # 2/2. The floors pin the measured counts so the next move is loud.
+# RE-PINNED 2026-11-27 (2 / 3532), owner-approved: SVT-AV1 v4.3.1 port
+# (0c1c4deca inter chroma plane_rd_mult 20 -> 10, 47ef60f22 MV cost
+# approximation); all_identity=0 and recon == dav1d 2/2 on both zoom cells.
 CELLS=(
     "crop:$PHOTO 256 256 40 2 0 33 32 1 2"
-    "crop:$PHOTO 512 512 40 2 0  9  8 1 3534"
+    "crop:$PHOTO 512 512 40 2 0  9  8 1 3532"
     "crop:$PHOTO 256 256 40 2 3  1  1 0 0"
     "crop:$PHOTO 128 128 40 2 3  1  1 0 0"
 )

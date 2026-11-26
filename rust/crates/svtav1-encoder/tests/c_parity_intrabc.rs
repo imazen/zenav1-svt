@@ -347,18 +347,25 @@ fn c_parity_build_nmv_cost_table() {
         let (nf, df) = (flatten_nmv(&nmvc), flatten_nmv(&ndvc));
         for hp in [false, true] {
             let c = cref::estimate_mv_rate(false, true, hp, Some(&nf), Some(&df), SENTINEL);
-            let rs_nmv = intrabc::build_nmv_cost_table(
-                &nmvc,
-                if hp {
-                    MvSubpelPrecision::High
-                } else {
-                    MvSubpelPrecision::Low
-                },
-            );
+            let rs_nmv = {
+                let c_nmv =
+                    cref::estimate_mv_rate(false, false, hp, Some(&nf), Some(&df), SENTINEL);
+                (
+                    c_nmv,
+                    intrabc::build_nmv_cost_table(
+                        &nmvc,
+                        if hp {
+                            MvSubpelPrecision::High
+                        } else {
+                            MvSubpelPrecision::Low
+                        },
+                    ),
+                )
+            };
             let rs_dv = intrabc::build_nmv_cost_table(&ndvc, MvSubpelPrecision::None);
             assert_eq!(
-                rs_nmv.joint_cost.as_slice(),
-                &c.nmv_joint,
+                rs_nmv.1.joint_cost.as_slice(),
+                &rs_nmv.0.nmv_joint,
                 "nmv joint (iter {iter} hp {hp})"
             );
             assert_eq!(
@@ -367,12 +374,12 @@ fn c_parity_build_nmv_cost_table() {
                 "dv joint (iter {iter})"
             );
             for comp in 0..2 {
-                let c_nmv = &c.nmv_costs[comp * cref::MV_VALS..(comp + 1) * cref::MV_VALS];
-                let c_dv = &c.dv_costs[comp * cref::MV_VALS..(comp + 1) * cref::MV_VALS];
+                let c_nmv = &rs_nmv.0.mv_costs[comp * cref::MV_VALS..(comp + 1) * cref::MV_VALS];
+                let c_dv = &c.mv_costs[comp * cref::MV_VALS..(comp + 1) * cref::MV_VALS];
                 for v in -intrabc::MV_MAX..=intrabc::MV_MAX {
                     let idx = (intrabc::MV_MAX + v) as usize;
                     assert_eq!(
-                        rs_nmv.comp_cost[comp].cost(v),
+                        rs_nmv.1.comp_cost[comp].cost(v),
                         c_nmv[idx],
                         "nmv cost diverges comp={comp} v={v} iter={iter} hp={hp}"
                     );
@@ -387,28 +394,27 @@ fn c_parity_build_nmv_cost_table() {
     }
 }
 
-/// The two fill-gating hazards of `svt_aom_estimate_mv_rate` (map §F.5):
-/// the `approx_inter_rate` early return SKIPS the dv fill even when
-/// allow_intrabc, and `!allow_intrabc` never fills dv.
+/// The fill-gating arms of `svt_aom_estimate_mv_rate`:
+/// `!allow_intrabc` leaves `dv_joint` untouched; `approx_inter_rate` early-returns
+/// BEFORE the dv arm (leaves `dv_joint` untouched even when `allow_intrabc`) and zeroes
+/// `nmv_joint` + `mv_costs`; `allow_intrabc` without approx leaves `nmv_joint` untouched.
 #[test]
 fn c_parity_estimate_mv_rate_gating() {
-    // !allow_intrabc: dv tables untouched (sentinel survives).
+    // !allow_intrabc: dv_joint untouched (sentinel survives).
     let c = cref::estimate_mv_rate(false, false, false, None, None, SENTINEL);
     assert!(c.dv_joint.iter().all(|&v| v == SENTINEL));
-    assert!(c.dv_costs.iter().all(|&v| v == SENTINEL));
-    // approx_inter_rate: early return BEFORE the dv arm — dv untouched
-    // even with allow_intrabc=1; nmv zeroed.
+    // approx_inter_rate: early return BEFORE the dv arm — dv_joint untouched
+    // even with allow_intrabc=1; nmv_joint + mv_costs zeroed.
     let c = cref::estimate_mv_rate(true, true, false, None, None, SENTINEL);
     assert!(
         c.dv_joint.iter().all(|&v| v == SENTINEL),
         "approx must skip dv fill"
     );
-    assert!(
-        c.dv_costs.iter().all(|&v| v == SENTINEL),
-        "approx must skip dv fill"
-    );
     assert!(c.nmv_joint.iter().all(|&v| v == 0));
-    assert!(c.nmv_costs.iter().all(|&v| v == 0));
+    assert!(c.mv_costs.iter().all(|&v| v == 0));
+    // allow_intrabc && !approx_inter_rate: nmv_joint untouched.
+    let c = cref::estimate_mv_rate(false, true, false, None, None, SENTINEL);
+    assert!(c.nmv_joint.iter().all(|&v| v == SENTINEL));
 }
 
 // ---------------------------------------------------------------------------
@@ -431,7 +437,7 @@ fn c_parity_mv_costs() {
         // dv arm => precision NONE tables (the IBC configuration).
         let c = cref::estimate_mv_rate(false, true, false, None, Some(&flat), SENTINEL);
         let rs = intrabc::build_nmv_cost_table(&ctx, MvSubpelPrecision::None);
-        let (c_dv0, c_dv1) = c.dv_costs.split_at(cref::MV_VALS);
+        let (c_dv0, c_dv1) = c.mv_costs.split_at(cref::MV_VALS);
 
         let mut cases: Vec<((i16, i16), (i16, i16))> = vec![
             ((0, 0), (0, 0)),
@@ -505,7 +511,7 @@ fn c_parity_mvsad_err_cost_formula() {
     let flat = flatten_nmv(&ctx);
     let c = cref::estimate_mv_rate(false, true, false, None, Some(&flat), SENTINEL);
     let rs = intrabc::build_nmv_cost_table(&ctx, MvSubpelPrecision::None);
-    let (c_dv0, c_dv1) = c.dv_costs.split_at(cref::MV_VALS);
+    let (c_dv0, c_dv1) = c.mv_costs.split_at(cref::MV_VALS);
     for _ in 0..2000 {
         // Full-pel domain: |diff|*8 must stay <= MV_MAX = 16383 (a diff of
         // exactly 2048 full-pel = 16384 eighth-pel is C's one-past-the-table

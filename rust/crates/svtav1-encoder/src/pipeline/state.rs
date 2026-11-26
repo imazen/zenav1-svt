@@ -75,7 +75,7 @@ pub(super) struct FrameDecision {
 /// Encoder pipeline state.
 pub struct EncodePipeline {
     /// Pinned source identity, independent of HDR mode. Constructors default
-    /// to Mainline420 (pristine v4.2.0); Hybrid3115 is legacy (plan 3.7).
+    /// to Mainline431 (pristine v4.3.1).
     pub reference: crate::reference::SvtReference,
     /// Explicit Zen experiments, separate from the reference identity.
     /// Empty by default. Nonempty settings do not claim C parity.

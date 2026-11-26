@@ -1,6 +1,6 @@
-//! The Ghost Robot configuration surface, field by field (plan 1.2).
+//! The Ratchet configuration surface, field by field (plan 1.2).
 //!
-//! Every field of Ghost Robot's `EbSvtAv1EncConfiguration`
+//! Every field of Ratchet's `EbSvtAv1EncConfiguration`
 //! (`reference/svt-av1-hdr/Source/API/EbSvtAv1Enc.h`) has exactly one entry
 //! here, saying how the port handles it. The test parses the C header, so a new
 //! upstream field fails it until someone decides what the port does with it,
@@ -237,6 +237,10 @@ const SURFACE: &[(&str, D)] = &[
         NotApplicable("per-frame resize events from the caller"),
     ),
     ("enable_roi_map", DefaultOnly("false")),
+    (
+        "roi_map_block_size",
+        DefaultOnly("unused while enable_roi_map = false"),
+    ),
     ("tf_strength", Hdr),
     (
         "fgs_table",
@@ -282,6 +286,14 @@ const SURFACE: &[(&str, D)] = &[
     ("enable_intrabc", Derived("screen-content detection, as C")),
     ("max_managed_refs", DefaultOnly("C's default")),
     ("max_hierarchical_levels", Refused),
+    (
+        "max_allowed_consecutive_frames_skips",
+        DefaultOnly("0: no RTC CBR frame skipping"),
+    ),
+    (
+        "fast_decode_user_opts",
+        DefaultOnly("0: ENABLE_FAST_DECODE_3 is off"),
+    ),
     ("noise_norm_strength", Hdr),
     ("kf_tf_strength", Hdr),
     ("alt_lambda_factors", Hdr),
@@ -349,7 +361,7 @@ fn c_fields() -> BTreeSet<String> {
 }
 
 #[test]
-fn every_ghost_robot_config_field_has_one_disposition() {
+fn every_ratchet_config_field_has_one_disposition() {
     let c = c_fields();
     let mut ours = BTreeSet::new();
     for (name, _) in SURFACE {
@@ -361,9 +373,9 @@ fn every_ghost_robot_config_field_has_one_disposition() {
         missing.is_empty() && stale.is_empty(),
         "config surface ledger out of date.\n  in the C header, not here: {missing:?}\n  here, not in the C header: {stale:?}"
     );
-    // Sanity: the parser found the whole struct (139 fields at 9dabe3ca).
+    // Sanity: the parser found the whole struct (142 fields at Ratchet 421c6590).
     assert!(
-        c.len() >= 130,
+        c.len() >= 140,
         "parsed only {} fields; the header parser is broken",
         c.len()
     );

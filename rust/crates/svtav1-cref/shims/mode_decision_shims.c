@@ -403,11 +403,11 @@ void ref_md_choose_best_av1_mv_pred(int32_t shut_fast_rate, int32_t approx_inter
     }
     for (int i = 0; i < MV_JOINTS; i++) { rate->nmv_vec_cost[i] = nmv_vec_cost[i]; }
     for (int i = 0; i < MV_VALS; i++) {
-        rate->nmv_costs[0][i] = nmv_costs0[i];
-        rate->nmv_costs[1][i] = nmv_costs1[i];
+        rate->mv_costs[0][i] = nmv_costs0[i];
+        rate->mv_costs[1][i] = nmv_costs1[i];
     }
-    rate->nmvcoststack[0] = &rate->nmv_costs[0][MV_MAX];
-    rate->nmvcoststack[1] = &rate->nmv_costs[1][MV_MAX];
+    rate->nmvcoststack[0] = &rate->mv_costs[0][MV_MAX];
+    rate->nmvcoststack[1] = &rate->mv_costs[1][MV_MAX];
     for (int c = 0; c < DRL_MODE_CONTEXTS; c++) {
         rate->drl_mode_fac_bits[c][0] = drl_fac_bits[c * 2 + 0];
         rate->drl_mode_fac_bits[c][1] = drl_fac_bits[c * 2 + 1];

@@ -203,7 +203,7 @@ fn reference() -> svtav1_encoder::reference::SvtReference {
 }
 
 fn enc_modes() -> &'static [i8] {
-    if reference() == svtav1_encoder::reference::SvtReference::GhostRobot {
+    if reference() == svtav1_encoder::reference::SvtReference::Ratchet {
         &ENC_MODES_GR
     } else {
         &ENC_MODES

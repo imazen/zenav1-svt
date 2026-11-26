@@ -767,26 +767,42 @@ void __wrap_svt_aom_update_part_stats(PictureControlSet* pcs, const PartitionTyp
  * with the update_part_stats wrap — different tag: WMSB vs PSYM). */
 void __real_svt_aom_write_modes_sb(struct EntropyCodingContext* ec_ctx, SuperBlock* sb_ptr,
                                    PictureControlSet* pcs, uint16_t tile_idx, struct EntropyCoder* ec,
-                                   EbPictureBufferDesc* coeff_ptr, PARTITION_TREE* ptree, int mi_row,
-                                   int mi_col);
-static void wmsb_dump_ptree(FILE* wf, unsigned pic, PARTITION_TREE* t, int mi_row, int mi_col) {
-    const int hbs = mi_size_wide[t->bsize] >> 1;
-    fprintf(wf,
-            "WMSB pic=%u mi=(%d,%d) bsize=%d part=%d\n",
-            pic, mi_row, mi_col, (int)t->bsize, (int)t->partition);
-    if (t->partition == PARTITION_SPLIT) {
-        for (int i = 0; i < 4; ++i) {
-            if (t->sub_tree[i])
-                wmsb_dump_ptree(wf, pic, t->sub_tree[i], mi_row + (i >> 1) * hbs,
-                                mi_col + (i & 1) * hbs);
+                                   EbPictureBufferDesc* coeff_ptr, int mi_row, int mi_col);
+static void wmsb_dump_ptree(FILE* wf, unsigned pic, const Av1Common* cm,
+                            const PARTITION_TREE* ptree, int mi_row, int mi_col) {
+    int stack_row[3 * (MAX_SB_SIZE_LOG2 - 2) + 1];
+    int stack_col[3 * (MAX_SB_SIZE_LOG2 - 2) + 1];
+    int n_pending = 1;
+    stack_row[0] = mi_row;
+    stack_col[0] = mi_col;
+    do {
+        --n_pending;
+        mi_row = stack_row[n_pending];
+        mi_col = stack_col[n_pending];
+        const BlockSize     bsize     = ptree->bsize;
+        const int           hbs       = mi_size_wide[bsize] >> 1;
+        const PartitionType partition = ptree->partition;
+        ++ptree;
+        fprintf(wf,
+                "WMSB pic=%u mi=(%d,%d) bsize=%d part=%d\n",
+                pic, mi_row, mi_col, (int)bsize, (int)partition);
+        if (partition == PARTITION_SPLIT) {
+            for (int i = SUB_PARTITIONS_SPLIT - 1; i >= 0; --i) {
+                const int x_idx = (i & 1) * hbs;
+                const int y_idx = (i >> 1) * hbs;
+                if (mi_row + y_idx >= cm->mi_rows || mi_col + x_idx >= cm->mi_cols)
+                    continue;
+                stack_row[n_pending] = mi_row + y_idx;
+                stack_col[n_pending] = mi_col + x_idx;
+                ++n_pending;
+            }
         }
-    }
+    } while (n_pending);
 }
 
 void __wrap_svt_aom_write_modes_sb(struct EntropyCodingContext* ec_ctx, SuperBlock* sb_ptr,
                                    PictureControlSet* pcs, uint16_t tile_idx, struct EntropyCoder* ec,
-                                   EbPictureBufferDesc* coeff_ptr, PARTITION_TREE* ptree, int mi_row,
-                                   int mi_col) {
+                                   EbPictureBufferDesc* coeff_ptr, int mi_row, int mi_col) {
     ZEN_WRAP_FIRED(svt_aom_write_modes_sb);
     const char* path = getenv("SVT_PARTSYM_OUT");
     if (path && *path) {
@@ -794,12 +810,13 @@ void __wrap_svt_aom_write_modes_sb(struct EntropyCodingContext* ec_ctx, SuperBlo
         if (!wf)
             wf = fopen(path, "w");
         if (wf) {
-            wmsb_dump_ptree(wf, (unsigned)pcs->picture_number, ptree, mi_row, mi_col);
+            wmsb_dump_ptree(wf, (unsigned)pcs->picture_number, pcs->ppcs->av1_cm,
+                            sb_ptr->ptree, mi_row, mi_col);
             fflush(wf);
         }
     }
     __real_svt_aom_write_modes_sb(
-        ec_ctx, sb_ptr, pcs, tile_idx, ec, coeff_ptr, ptree, mi_row, mi_col);
+        ec_ctx, sb_ptr, pcs, tile_idx, ec, coeff_ptr, mi_row, mi_col);
 }
 
 /* ---- ref-mv stack interposer (TEMPORARY) ---------------------------------
@@ -2702,7 +2719,7 @@ EbErrorType __wrap_svt_aom_motion_estimation_b64(PictureParentControlSet* pcs, u
  * interposer fires INSIDE the search, once per (list_idx, ref_idx,
  * search_stage), with `ctx` still holding that reference's own state.
  *
- * `svt_av1_find_best_sub_pixel_tree_pruned` is EXPORTED (mcomp.h:111) and
+ * `svt_av1_find_best_sub_pixel_tree_pruned` is EXPORTED (mcomp.h:104) and
  * is the only sub-pel entry `md_subpel_search` reaches at the presets this
  * campaign uses (`subpel_search_method == SUBPEL_TREE_PRUNED`).
  * `search_stage` separates the two callers: SPEL_ME is
@@ -2710,14 +2727,13 @@ EbErrorType __wrap_svt_aom_motion_estimation_b64(PictureParentControlSet* pcs, u
  * =================================================================== */
 int __real_svt_av1_find_best_sub_pixel_tree_pruned(void* ictx, MacroBlockD* xd, const struct AV1Common* const cm,
                                                    SUBPEL_MOTION_SEARCH_PARAMS* ms_params, Mv start_mv, Mv* bestmv,
-                                                   int* distortion, unsigned int* sse1, BlockSize bsize);
+                                                   BlockSize bsize);
 
 int __wrap_svt_av1_find_best_sub_pixel_tree_pruned(void* ictx, MacroBlockD* xd, const struct AV1Common* const cm,
                                                    SUBPEL_MOTION_SEARCH_PARAMS* ms_params, Mv start_mv, Mv* bestmv,
-                                                   int* distortion, unsigned int* sse1, BlockSize bsize) {
+                                                   BlockSize bsize) {
     ZEN_WRAP_FIRED(svt_av1_find_best_sub_pixel_tree_pruned);
-    const int rc = __real_svt_av1_find_best_sub_pixel_tree_pruned(
-        ictx, xd, cm, ms_params, start_mv, bestmv, distortion, sse1, bsize);
+    const int rc = __real_svt_av1_find_best_sub_pixel_tree_pruned(ictx, xd, cm, ms_params, start_mv, bestmv, bsize);
     const char*  path = getenv("SVT_SUBPEL_OUT");
     static FILE* f    = NULL;
     if (path && *path && !f)
@@ -2736,7 +2752,7 @@ int __wrap_svt_av1_find_best_sub_pixel_tree_pruned(void* ictx, MacroBlockD* xd, 
                 (int)bsize, (unsigned)ctx->blk_geom->bwidth, (unsigned)ctx->blk_geom->bheight,
                 (unsigned)ctx->blk_geom->sq_size, (unsigned)li, (unsigned)ri,
                 (int)start_mv.y, (int)start_mv.x, (int)bestmv->y, (int)bestmv->x, rc,
-                distortion ? *distortion : -1,
+                -1,
                 (ms_params->mv_cost_params.mvcost && ms_params->mv_cost_params.mvcost[0])
                     ? svt_aom_mv_err_cost(ZEN_MV_ARG(start_mv), ms_params->mv_cost_params.ref_mv,
                                           ms_params->mv_cost_params.mvjcost,
@@ -3261,12 +3277,12 @@ void __wrap_svt_aom_estimate_coefficients_rate(MdRateEstimationContext* md_rate_
  * per-SB rate rebuild reads — the CSEED `sb=` counter is segment order, not
  * raster. Prints ctx21 of slot[sb] before/after the SB's own encode so a
  * missing write-back is visible. Env: SVT_CSEED_OUT (same file). */
-void __real_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs, EncDecContext* ctx,
-                              SuperBlock* sb_ptr, PC_TREE* pc_tree, PARTITION_TREE* ptree,
-                              int mi_row, int mi_col);
-void __wrap_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs, EncDecContext* ctx,
-                              SuperBlock* sb_ptr, PC_TREE* pc_tree, PARTITION_TREE* ptree,
-                              int mi_row, int mi_col) {
+PARTITION_TREE* __real_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs,
+                                          EncDecContext* ctx, PC_TREE* pc_tree, PARTITION_TREE* ptree,
+                                          int mi_row, int mi_col);
+PARTITION_TREE* __wrap_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs,
+                                          EncDecContext* ctx, PC_TREE* pc_tree, PARTITION_TREE* ptree,
+                                          int mi_row, int mi_col) {
     ZEN_WRAP_FIRED(svt_aom_encode_sb);
     static int depth = 0;
     const char* path = getenv("SVT_CSEED_OUT");
@@ -3286,7 +3302,7 @@ void __wrap_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs, E
         }
     }
     depth++;
-    __real_svt_aom_encode_sb(scs, pcs, ctx, sb_ptr, pc_tree, ptree, mi_row, mi_col);
+    PARTITION_TREE* next = __real_svt_aom_encode_sb(scs, pcs, ctx, pc_tree, ptree, mi_row, mi_col);
     depth--;
     if (path && *path && top) {
         static FILE* f = NULL;
@@ -3302,6 +3318,7 @@ void __wrap_svt_aom_encode_sb(SequenceControlSet* scs, PictureControlSet* pcs, E
             fflush(f);
         }
     }
+    return next;
 }
 
 /* TEMPORARY: dump C's inverse-transform recon input/output at a pinned block

@@ -186,7 +186,7 @@ pub(crate) fn nsq_search_level(arm: ScArm, preset: i8, cli_qp: u32) -> u8 {
         cli_qp,
         crate::quant::CoeffLvl::Normal,
         0,
-        crate::reference::SvtReference::Hybrid3115,
+        crate::reference::SvtReference::Mainline431,
     )
 }
 

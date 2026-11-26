@@ -157,49 +157,89 @@ pub fn mainline_chroma_q_deltas(new_qindex: u8, tune: u8) -> ChromaQDeltas {
 }
 
 /// The fork's chroma qindex derivation for the port's envelope
-/// (no per-layer chroma offsets, no tune). Returns the FH delta set.
+/// (no per-layer chroma offsets, no tune, 4:2:0). Returns the FH delta set.
 pub fn fork_chroma_q_deltas(new_qindex: u8, color: &ColorDescription) -> ChromaQDeltas {
     fork_chroma_q_deltas_tuned(new_qindex, color, crate::tune::TUNE_PSNR)
 }
 
-/// Full form incl. the fork rc tune arms (rc_crf_cqp.c:565, SVT_HDR_MODE
-/// path): the SSIM pow-curve / IQ constant chroma boosts run BEFORE the
-/// tune-independent boosts, off the same pre-adjustment qindex.
+/// 4:2:0 form of [`fork_chroma_q_deltas_for_format`].
 pub fn fork_chroma_q_deltas_tuned(
     new_qindex: u8,
     color: &ColorDescription,
     tune: u8,
 ) -> ChromaQDeltas {
+    fork_chroma_q_deltas_for_format(new_qindex, color, tune, true)
+}
+
+/// Ratchet (`reference/svt-av1-hdr` `Source/Lib/Codec/rc_crf_cqp.c:540-591`)
+/// chroma qindex derivation across 4:2:0 and non-4:2:0 formats.
+///
+/// Key differences vs Chromedome v4.1.0:
+/// - `TUNE_SSIM` has no chroma boost (only `TUNE_IQ` adjusts chroma).
+/// - No `clip3(0, 8, adj / 2)` global chroma boost; replaced by
+///   `global_offset_rampdown = adj / 6` adding `+clip3(0, 4, ...)` to U and
+///   subtracting `clip3(0, 8, ...)` from V, clamped per-plane to `[0, 255]`.
+/// - When `new_qindex == 0`, all four deltas are forced to `0`.
+pub fn fork_chroma_q_deltas_for_format(
+    new_qindex: u8,
+    color: &ColorDescription,
+    tune: u8,
+    is_420: bool,
+) -> ChromaQDeltas {
     let new_qindex = i32::from(new_qindex);
+    // `key_frame_chroma_qindex_offset` / per-layer offsets are 0 in this port.
     let mut chroma_qindex = new_qindex;
+    let mut chroma_ac_qindex = new_qindex;
     let adj = chroma_qindex;
 
-    // Tune arms (fork rc_crf_cqp.c switch, before the general boosts).
-    chroma_qindex -= crate::tune::tune_chroma_boost(tune, adj);
+    // rc_crf_cqp.c:550-558
+    if is_420 {
+        let boost = crate::tune::tune_chroma_boost(tune, adj);
+        chroma_qindex -= boost;
+        chroma_ac_qindex -= boost;
+    } else if tune == crate::tune::TUNE_IQ {
+        chroma_qindex -= clip3(0, 4, adj / 2);
+        chroma_ac_qindex += clip3(0, 20, adj / 2);
+    }
 
-    // Tune-independent chroma boosts (fork block, rc_crf_cqp.c).
-    chroma_qindex -= clip3(0, 8, adj / 2);
+    // rc_crf_cqp.c:560-578
+    let cicp_rampdown = (adj / 6) - 8;
     if color.transfer_characteristics == EB_CICP_TC_SMPTE_2084 {
-        chroma_qindex -= clip3(0, 4, adj / 6 - 8);
+        let b = clip3(0, 4, cicp_rampdown);
+        chroma_qindex -= b;
+        chroma_ac_qindex -= b;
     }
     if color.color_primaries == EB_CICP_CP_SMPTE_431
         || color.color_primaries == EB_CICP_CP_SMPTE_432
     {
-        chroma_qindex -= clip3(0, 4, adj / 6 - 8);
+        let b = clip3(0, 4, cicp_rampdown);
+        chroma_qindex -= b;
+        chroma_ac_qindex -= b;
     }
     if color.color_primaries == EB_CICP_CP_BT_2020 {
-        chroma_qindex -= clip3(0, 8, adj / 6 - 8);
+        let b = clip3(0, 8, cicp_rampdown);
+        chroma_qindex -= b;
+        chroma_ac_qindex -= b;
     }
-    // clamp_qindex at default min/max_qp_allowed = [0, 255].
-    chroma_qindex = chroma_qindex.clamp(0, 255);
 
-    let u = clip3(-64, 63, chroma_qindex - new_qindex + 12) as i8;
-    let v = clip3(-64, 63, chroma_qindex - new_qindex) as i8;
+    if new_qindex == 0 {
+        return ChromaQDeltas::default();
+    }
+
+    // rc_crf_cqp.c:580-590 (clamp_qindex at default [0, 255])
+    let global_offset_rampdown = adj / 6;
+    let u_pos = clip3(0, 4, global_offset_rampdown);
+    let v_neg = clip3(0, 8, global_offset_rampdown);
+    let u_dc_qindex = (chroma_qindex + u_pos).clamp(0, 255) - new_qindex;
+    let u_ac_qindex = (chroma_ac_qindex + u_pos).clamp(0, 255) - new_qindex;
+    let v_dc_qindex = (chroma_qindex - v_neg).clamp(0, 255) - new_qindex;
+    let v_ac_qindex = (chroma_ac_qindex - v_neg).clamp(0, 255) - new_qindex;
+
     ChromaQDeltas {
-        u_dc: u,
-        u_ac: u,
-        v_dc: v,
-        v_ac: v,
+        u_dc: clip3(-64, 63, u_dc_qindex) as i8,
+        u_ac: clip3(-64, 63, u_ac_qindex) as i8,
+        v_dc: clip3(-64, 63, v_dc_qindex) as i8,
+        v_ac: clip3(-64, 63, v_ac_qindex) as i8,
     }
 }
 
@@ -218,30 +258,44 @@ mod tests {
 
     #[test]
     fn sdr_srgb_boost_only_general() {
-        // qindex 100: adj/2 = 50 -> clip 8; U = -8 + 12 = +4, V = -8.
+        // qindex 100: global_offset_rampdown = 100/6 = 16 -> u_pos=4, v_neg=8; U = +4, V = -8.
         let d = fork_chroma_q_deltas(100, &cd(1, 13));
         assert_eq!((d.u_dc, d.u_ac, d.v_dc, d.v_ac), (4, 4, -8, -8));
     }
 
     #[test]
     fn low_qindex_ramp_down() {
-        // qindex 10: adj/2 = 5 (< 8 cap); U = -5+12 = 7, V = -5.
+        // qindex 10: 10/6 = 1 -> U = +1, V = -1.
         let d = fork_chroma_q_deltas(10, &cd(1, 13));
-        assert_eq!((d.u_dc, d.v_dc), (7, -5));
-        // qindex 0: no boost at all; U = +12, V = 0.
+        assert_eq!((d.u_dc, d.v_dc), (1, -1));
+        // qindex 0: new_qindex == 0 forces all four deltas to 0.
         let d = fork_chroma_q_deltas(0, &cd(1, 13));
-        assert_eq!((d.u_dc, d.v_dc), (12, 0));
+        assert_eq!((d.u_dc, d.u_ac, d.v_dc, d.v_ac), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn qindex_255_clamp_and_non420_tune_iq() {
+        // qindex 255 SDR PSNR 4:2:0: u_pos=4 clamps to 255 -> 255 - 255 = 0; v_neg=8 -> -8.
+        let d = fork_chroma_q_deltas(255, &cd(1, 13));
+        assert_eq!((d.u_dc, d.u_ac, d.v_dc, d.v_ac), (0, 0, -8, -8));
+        // non-4:2:0 TUNE_IQ at qindex 100: dc -= 4 (adj/2=50->cap 4), ac += 20;
+        // then +4/-8 -> u_dc=0, u_ac=24, v_dc=-12, v_ac=12.
+        let d444 = fork_chroma_q_deltas_for_format(100, &cd(1, 13), crate::tune::TUNE_IQ, false);
+        assert_eq!(
+            (d444.u_dc, d444.u_ac, d444.v_dc, d444.v_ac),
+            (0, 24, -12, 12)
+        );
     }
 
     #[test]
     fn pq_and_wide_gamut_stack() {
-        // qindex 240, PQ + BT.2020: adj/6-8 = 32 -> caps 4 (PQ) + 8 (2020);
-        // general 8. total -20; U = -20+12 = -8, V = -20.
+        // qindex 240, PQ + BT.2020: adj/6-8 = 32 -> CICP caps 4 (PQ) + 8 (BT.2020) = -12;
+        // u_pos = +4 -> U = -8, v_neg = -8 -> V = -20.
         let d = fork_chroma_q_deltas(240, &cd(EB_CICP_CP_BT_2020, EB_CICP_TC_SMPTE_2084));
         assert_eq!((d.u_dc, d.v_dc), (-8, -20));
-        // P3 caps at 4.
+        // P3 caps at 4: CICP -4 -> U = 0, V = -12.
         let d = fork_chroma_q_deltas(240, &cd(EB_CICP_CP_SMPTE_431, 13));
-        assert_eq!((d.u_dc, d.v_dc), (-8 - 4 + 12, -12 - 4 + 4));
+        assert_eq!((d.u_dc, d.v_dc), (0, -12));
     }
 
     #[cfg(feature = "__expert")]

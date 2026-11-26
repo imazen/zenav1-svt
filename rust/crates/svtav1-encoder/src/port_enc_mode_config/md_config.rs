@@ -87,8 +87,8 @@ pub fn txt_level_default(
     is_base: bool,
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    // Ghost Robot 85842c43c: `ENC_MRS -> 1`, `ENC_MRP -> 2`.
-    if reference == crate::reference::SvtReference::GhostRobot {
+    // Ratchet 85842c43c: `ENC_MRS -> 1`, `ENC_MRP -> 2`.
+    if reference == crate::reference::SvtReference::Ratchet {
         if enc_mode <= MRS {
             return 1;
         }
@@ -354,11 +354,11 @@ pub struct MdConfigInputs {
     pub extended_crf_qindex_offset: u8,
     /// `scs->static_config.complex_hvs` — a fork config knob
     /// (`70877799` added the `complex_hvs == 1 -> mds0_level = 3` arm);
-    /// the field does not exist on `mainline-4.2.0`'s config and `0` is
-    /// every build's default. Read under `GhostRobot` only.
+    /// the field does not exist on `mainline-4.3.1`'s config and `0` is
+    /// every build's default. Read under `Ratchet` only.
     pub complex_hvs: u8,
     /// `scs->static_config.encoder_color_format` (`EbColorFormat` —
-    /// `EB_YUV444 == 3`, `EB_YUV420 == 1`). Ghost Robot's `f67a0f747`
+    /// `EB_YUV444 == 3`, `EB_YUV420 == 1`). Ratchet's `f67a0f747`
     /// ORs it into `frm_hdr->tx_mode`; inert elsewhere.
     pub encoder_color_format: u8,
 }
@@ -510,9 +510,9 @@ pub fn sig_deriv_mode_decision_config_default(
     let mfmv_level = if i.is_islice || i.mfmv_enabled == 0 || i.error_resilient_mode {
         0
     } else if i.fast_decode == 0 || res <= ResolutionRange::R360p {
-        // Ghost Robot's `b183a1256` widened the `mfmv_level = 1` band from
+        // Ratchet's `b183a1256` widened the `mfmv_level = 1` band from
         // `<= ENC_MR` to `<= ENC_M5`.
-        if m <= if reference == crate::reference::SvtReference::GhostRobot {
+        if m <= if reference == crate::reference::SvtReference::Ratchet {
             M5
         } else {
             MR
@@ -641,10 +641,10 @@ pub fn sig_deriv_mode_decision_config_default(
 
     let pd0_cost_bias_weight = 0u32;
 
-    // Ghost Robot 85842c43c: `<= ENC_MRS -> 1` ahead of the `<= MR -> 2`
+    // Ratchet 85842c43c: `<= ENC_MRS -> 1` ahead of the `<= MR -> 2`
     // arm.
     let mut interpolation_search_level =
-        if reference == crate::reference::SvtReference::GhostRobot && m <= MRS {
+        if reference == crate::reference::SvtReference::Ratchet && m <= MRS {
             1
         } else if m <= MR {
             2
@@ -724,11 +724,11 @@ pub fn sig_deriv_mode_decision_config_default(
         0
     };
 
-    // Ghost Robot 85842c43c: `<= ENC_MRP -> 1`, `<= ENC_M1 -> 2` keeps the
+    // Ratchet 85842c43c: `<= ENC_MRP -> 1`, `<= ENC_M1 -> 2` keeps the
     // same value, and a new `<= ENC_M2 -> is_not_last_layer ? 2 : 3` arm
     // ahead of the `<= M8`/`M9` bands (mainline's `<= M1 -> 2` subsumes
     // M2 there).
-    let mut txs_level = if reference == crate::reference::SvtReference::GhostRobot {
+    let mut txs_level = if reference == crate::reference::SvtReference::Ratchet {
         if m <= MRP {
             1
         } else if m <= M1 {
@@ -751,10 +751,10 @@ pub fn sig_deriv_mode_decision_config_default(
     } else {
         0
     };
-    // The QP-banding fixup gained an `enc_mode > ENC_MRP` gate on Ghost
-    // Robot (85842c43c); mainline has no enc_mode condition here.
+    // The QP-banding fixup gained an `enc_mode > ENC_MRP` gate on Ratchet
+    // (85842c43c); mainline has no enc_mode condition here.
     if txs_level != 0
-        && (reference != crate::reference::SvtReference::GhostRobot || m > MRP)
+        && (reference != crate::reference::SvtReference::Ratchet || m > MRP)
         && i.seq_qp_mod != 0
         && i.sq_qp > 58
         && (i.seq_qp_mod == 1 || i.seq_qp_mod == 2)
@@ -765,10 +765,10 @@ pub fn sig_deriv_mode_decision_config_default(
             txs_level - 1
         };
     }
-    // Ghost Robot `f67a0f747` (High Profile): 4:4:4 gets TX_MODE_SELECT
+    // Ratchet `f67a0f747` (High Profile): 4:4:4 gets TX_MODE_SELECT
     // regardless of txs_level — `EB_YUV444 == 3`.
     let tx_mode = if txs_level != 0
-        || (reference == crate::reference::SvtReference::GhostRobot && i.encoder_color_format == 3)
+        || (reference == crate::reference::SvtReference::Ratchet && i.encoder_color_format == 3)
     {
         TX_MODE_SELECT
     } else {
@@ -800,19 +800,16 @@ pub fn sig_deriv_mode_decision_config_default(
     };
     let pme_subpel_level = if m <= MR { 1 } else { 2 };
 
-    // Ghost Robot `70877799`/`d705ef50`: `complex_hvs == 1` pins
-    // `mds0_level = 3` ahead of the ladder — on the fork the knob is a
-    // plain `static_config` field, not the hybrid's `#if SVT_HDR_MODE`
-    // arm (which stays compiled out on `hybrid-3115`, HDR off).
-    let mds0_level =
-        if reference == crate::reference::SvtReference::GhostRobot && i.complex_hvs == 1 {
-            3
-        } else {
-            // NOTE the `#if SVT_HDR_MODE` arm above this ladder is NOT compiled
-            // in mainline (Source/API/EbDebugMacros.h), so the ladder below is
-            // the live one.
-            mds0_level_default(m, is_base, i.is_islice)
-        };
+    // Ratchet `70877799`/`d705ef50`: `complex_hvs == 1` pins
+    // `mds0_level = 3` ahead of the ladder.
+    let mds0_level = if reference == crate::reference::SvtReference::Ratchet && i.complex_hvs == 1 {
+        3
+    } else {
+        // NOTE the `#if SVT_HDR_MODE` arm above this ladder is NOT compiled
+        // in mainline (Source/API/EbDebugMacros.h), so the ladder below is
+        // the live one.
+        mds0_level_default(m, is_base, i.is_islice)
+    };
 
     let pic_disallow_4x4 = get_disallow_4x4_default(m);
     let pic_bypass_encdec = if i.segmentation_enabled {
@@ -1015,10 +1012,9 @@ pub fn sig_deriv_mode_decision_config_default(
         }
     }
     if i.sq_qp == MAX_QP_VALUE && i.extended_crf_qindex_offset != 0 {
-        // Ghost Robot `ccdfdb099`: start from LAMBDA_WEIGHT_NEUTRAL (128)
-        // when no earlier arm set a value — mainline adds the offset on
-        // top of whatever the tune ladder left.
-        if reference == crate::reference::SvtReference::GhostRobot && lambda_weight == 0 {
+        // `ccdfdb099` (shared in v4.3.1 & Ratchet): start from LAMBDA_WEIGHT_NEUTRAL (128)
+        // when no earlier arm set a value.
+        if lambda_weight == 0 {
             lambda_weight = 128;
         }
         lambda_weight += i64::from(i.extended_crf_qindex_offset) * 28;

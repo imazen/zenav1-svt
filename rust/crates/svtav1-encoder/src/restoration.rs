@@ -1066,7 +1066,7 @@ pub fn search_restoration_still_bd<P: LrPixel>(
         rdmult,
         bit_depth,
         &enough::Unstoppable,
-        crate::reference::SvtReference::Mainline420,
+        crate::reference::SvtReference::Mainline431,
     )
 }
 
@@ -1134,14 +1134,11 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
     } else {
         WIENER_WIN_CHROMA
     };
-    // `search_wiener_finish`'s luma window: Ghost Robot 8b1f9a0d ("In loop
-    // filters bug fixes", restoration_pick.c) pins it at WIENER_WIN
-    // regardless of `filter_tap_lvl`; pre-commit C derived it from
-    // `wn_luma` like the seg phase, so Mainline420/Hybrid3115 keep that.
-    let wn_luma_finish = match reference {
-        crate::reference::SvtReference::GhostRobot => WIENER_WIN,
-        _ => wn_luma,
-    };
+    let _ = reference;
+    // `search_wiener_finish`'s luma window (`8b1f9a0dc`,
+    // restoration_pick.c:1392) is unconditionally `WIENER_WIN` in both
+    // `Mainline431` and `Ratchet`.
+    let wn_luma_finish = WIENER_WIN;
     let wiener_restore_cost = wiener_restore_cost();
     let sgrproj_restore_cost = sgrproj_restore_cost();
     let switchable_restore_cost = switchable_restore_cost();

@@ -75,7 +75,7 @@ impl EncodePipeline {
         let (sb_size, sb128_fallback) = Self::resolve_sb_size(derived_sb, None, preset);
         Self {
             hdr: crate::hdr_mode::HdrForkConfig::default(),
-            reference: crate::reference::SvtReference::Mainline420,
+            reference: crate::reference::SvtReference::Mainline431,
             enhancements: crate::enhancements::ZenEnhancements::default(),
             film_grain: Default::default(),
             #[cfg(feature = "__expert")]
@@ -256,16 +256,16 @@ impl EncodePipeline {
 
     /// Target a C reference: sets [`Self::reference`] AND loads that
     /// reference's fork defaults into [`Self::hdr`], so one call switches
-    /// the whole encoder. Ghost Robot has no mainline mode and implies
-    /// [`SvtHdrMode::HdrFork`](crate::hdr_mode::SvtHdrMode); every other
-    /// reference implies `Mainline` (the rule `svtav1::avif::AvifEncoder`
+    /// the whole encoder. Ratchet has no mainline mode and implies
+    /// [`SvtHdrMode::HdrFork`](crate::hdr_mode::SvtHdrMode); Mainline431
+    /// implies `Mainline` (the rule `svtav1::avif::AvifEncoder`
     /// uses). Assigning the `reference` field alone leaves `hdr` at the
-    /// previous reference's defaults, which Ghost Robot refuses.
+    /// previous reference's defaults, which Ratchet refuses.
     pub fn with_reference(mut self, reference: crate::reference::SvtReference) -> Self {
         use crate::hdr_mode::{HdrForkConfig, SvtHdrMode};
         use crate::reference::SvtReference;
         let mode = match reference {
-            SvtReference::GhostRobot => SvtHdrMode::HdrFork,
+            SvtReference::Ratchet => SvtHdrMode::HdrFork,
             _ => SvtHdrMode::Mainline,
         };
         self.reference = reference;

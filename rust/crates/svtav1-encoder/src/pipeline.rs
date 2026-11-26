@@ -897,14 +897,14 @@ impl EncodePipeline {
                 // covers all of them at once.
                 let zero_base = self.hdr.tune != crate::tune::TUNE_IQ
                     && (self.speed_config.preset <= -1 || u32::from(picture_qp) < 16);
-                if self.reference == crate::reference::SvtReference::GhostRobot && zero_base {
-                    128 + bump
-                } else {
-                    bump
-                }
+                if zero_base { 128 + bump } else { bump }
             } else {
                 0
             };
+        // C `svt_av1_rc_calc_qindex_crf_cqp` (`rc_process.c:866`) derives
+        // chroma delta-q BEFORE `generate_sb_qindex` / variance boost can
+        // recenter `base_qindex` (`255 -> 252`, `48 -> 47`). Capture it here.
+        let pre_boost_qindex = base_qindex;
         // [SVT_HDR_MODE] fork Variance Boost: derive the per-SB qindex plan
         // (sb_qindex.rs = C variance_adjust_qp(readjust=true) chain). The
         // recentered base REPLACES base_qindex BEFORE every downstream
@@ -1394,10 +1394,11 @@ impl EncodePipeline {
         // [SVT_HDR_MODE] fork chroma-q: derive the FH per-plane deltas and
         // the plane qindexes the quantizer must use. Mainline: all zero.
         let chroma_deltas = if self.hdr.is_fork() {
-            crate::chroma_q::fork_chroma_q_deltas_tuned(
-                base_qindex,
+            crate::chroma_q::fork_chroma_q_deltas_for_format(
+                pre_boost_qindex,
                 &self.color_description,
                 self.hdr.tune,
+                fmt == svtav1_types::chroma::ChromaFormat::Yuv420,
             )
         } else {
             // MAINLINE chroma-q (rc_crf_cqp.c's `#else` arm): all-zero at
@@ -1406,7 +1407,7 @@ impl EncodePipeline {
             // to zero, which made tune IQ 0/6 byte-identical to the C oracle
             // on `tools/issue9_knobs_gate.sh` — the ONLY divergence, with the
             // tile payload already matching byte-for-byte in size.
-            crate::chroma_q::mainline_chroma_q_deltas(base_qindex, self.hdr.tune)
+            crate::chroma_q::mainline_chroma_q_deltas(pre_boost_qindex, self.hdr.tune)
         };
         // `__expert` override REPLACES the derivation (mono frames were
         // refused above, so this only ever reaches frames with chroma).
@@ -1923,14 +1924,8 @@ impl EncodePipeline {
             let Some(rf) = self.dpb.get(pic.rps.ref_dpb_index[rps_idx] as usize) else {
                 return Default::default();
             };
-            // `is_ref_same_size`: `is_not_scaled || dims match` on the older
-            // references; Ghost Robot `507025f65` checks the dims outright.
-            // `superres_denom` is `None` on every inter frame the port
-            // accepts (superres-inter is refused), so the two spellings can
-            // never disagree here — the GR arm is for the parallel shape.
-            let same_size = (self.superres_denom.is_none()
-                && self.reference != crate::reference::SvtReference::GhostRobot)
-                || (rf.width == self.width as u32 && rf.height == self.height as u32);
+            // `is_ref_same_size` (`507025f65`): checks dimensions outright.
+            let same_size = rf.width == self.width as u32 && rf.height == self.height as u32;
             if !(same_size && rf.temporal_layer <= temporal_layer) {
                 return Default::default();
             }

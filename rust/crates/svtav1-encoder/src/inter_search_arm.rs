@@ -708,6 +708,7 @@ pub fn run_block_searches(cfg: &SearchFrameCfg, b: &BlockSearchIn<'_>) -> BlockS
                     usize::from(cfg.base_q_idx),
                     b.full_lambda_8bit,
                     cfg.md_subpel_me.skip_diag_refinement,
+                    cfg.approx_inter_rate != 0,
                     Some(b.search_tables),
                     b.src,
                     input_origin_index,
@@ -752,7 +753,7 @@ pub fn run_block_searches(cfg: &SearchFrameCfg, b: &BlockSearchIn<'_>) -> BlockS
                     ref_mv.x,
                     ((b.full_lambda_8bit >> crate::intrabc::RD_EPB_SHIFT).max(1)),
                     cfg.sad_per_bit,
-                    if cfg.md_subpel_me.skip_diag_refinement >= 3 {
+                    if cfg.md_subpel_me.skip_diag_refinement >= 3 || cfg.approx_inter_rate != 0 {
                         4
                     } else {
                         0
@@ -989,6 +990,7 @@ pub fn run_block_searches(cfg: &SearchFrameCfg, b: &BlockSearchIn<'_>) -> BlockS
                     // C reads the ME controls' `skip_diag_refinement` even on a
                     // PME call (`svt_init_mv_cost_params`, :1906).
                     cfg.md_subpel_me.skip_diag_refinement,
+                    cfg.approx_inter_rate != 0,
                     Some(b.search_tables),
                     b.src,
                     input_origin_index,
@@ -1026,7 +1028,7 @@ pub fn run_block_searches(cfg: &SearchFrameCfg, b: &BlockSearchIn<'_>) -> BlockS
                     ref_mv.x,
                     ((b.full_lambda_8bit >> crate::intrabc::RD_EPB_SHIFT).max(1)),
                     cfg.sad_per_bit,
-                    if cfg.md_subpel_me.skip_diag_refinement >= 3 {
+                    if cfg.md_subpel_me.skip_diag_refinement >= 3 || cfg.approx_inter_rate != 0 {
                         4
                     } else {
                         0
@@ -1275,6 +1277,7 @@ pub fn run_block_searches_light(
                     usize::from(cfg.base_q_idx),
                     b.full_lambda_8bit,
                     subpel_me.skip_diag_refinement,
+                    sig.approx_inter_rate != 0,
                     Some(b.search_tables),
                     b.src,
                     input_origin_index,
@@ -1463,6 +1466,7 @@ fn full_pel_mv_cost_params<'a>(
         ref_mv,
         b.sq_size,
         cfg.md_subpel_me.skip_diag_refinement,
+        cfg.approx_inter_rate != 0,
         rdmult,
         Some(b.nmv),
     )

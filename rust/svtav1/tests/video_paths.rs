@@ -349,9 +349,10 @@ fn mono_and_lossless_video_never_panic() {
 
 /// `with_reference` switches the whole encoder: every reference encodes a
 /// still and a two-frame low-delay video through the public pipeline, and the
-/// Ghost Robot and mainline streams differ (the target really changed).
+/// Ratchet and mainline streams differ (the target really changed).
 #[test]
 fn with_reference_switches_the_target() {
+    use svtav1_encoder::hdr_mode::{HdrForkConfig, SvtHdrMode};
     use svtav1_encoder::reference::SvtReference;
     let encode = |r: SvtReference| -> Vec<u8> {
         let rc = RcConfig {
@@ -369,6 +370,11 @@ fn with_reference_switches_the_target() {
         )
         .with_chroma_420(true)
         .with_reference(r);
+        p.hdr = match r {
+            SvtReference::Ratchet => HdrForkConfig::defaults_for(r, SvtHdrMode::HdrFork),
+            SvtReference::Mainline431 => HdrForkConfig::mainline(),
+            _ => unreachable!(),
+        };
         let mut out = Vec::new();
         for f in 0..2 {
             let (y, u, v) = frame(f);
@@ -379,13 +385,12 @@ fn with_reference_switches_the_target() {
         }
         out
     };
-    let main = encode(SvtReference::Mainline420);
-    let gr = encode(SvtReference::GhostRobot);
-    let _hybrid = encode(SvtReference::Hybrid3115);
+    let main = encode(SvtReference::Mainline431);
+    let gr = encode(SvtReference::Ratchet);
     assert!(!main.is_empty() && !gr.is_empty());
     assert!(
         main != gr,
-        "Ghost Robot and mainline produced identical streams: the switch did nothing"
+        "Ratchet and mainline produced identical streams: the switch did nothing"
     );
 }
 

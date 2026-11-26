@@ -17,7 +17,7 @@
  *
  * Usage: capture_c_trace <width> <height> <cli_qp 0..63> <preset> <in.yuv> <out.obu>
  * Env: SVT_CHROMA=444 — encode an I444 .yuv (full-res Cb/Cr) as EB_YUV444,
- *      profile 1. Only on oracles carrying -DZEN_ORACLE_YUV444 (ghost-robot);
+ *      profile 1. Only on oracles carrying -DZEN_ORACLE_YUV444 (ratchet);
  *      refused elsewhere rather than silently encoded as 4:2:0.
  * Env: SVT_WRAP_REPORT=1 (stderr) or =<file> (appended) — at exit, one
  *      `WRAP_FIRED\t<symbol>\t<count>` line per --wrap interposer, zeros
@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
 #else
             fprintf(stderr,
                     "capture_c_trace: SVT_CHROMA=444 requires an oracle whose "
-                    "svt_av1_verify_settings accepts EB_YUV444 (ghost-robot); this "
+                    "svt_av1_verify_settings accepts EB_YUV444 (ratchet); this "
                     "one refuses it — refusing rather than encoding the frame as "
                     "4:2:0 under a 4:4:4 request\n");
             return 2;

@@ -353,29 +353,29 @@ impl NmvRate {
     }
 }
 
-/// Everything `svt_aom_estimate_mv_rate` (md_rate_estimation.c:458-488)
+/// Everything `svt_aom_estimate_mv_rate` (md_rate_estimation.c, post `01304cfc0`)
 /// writes into `MdRateEstimationContext`.
 #[derive(Debug, Clone)]
 pub struct MvRateEstimate {
-    /// `nmv_vec_cost` + the selected `nmvcoststack` tables.
+    /// `nmv_vec_cost` + `mv_costs`, built when `!allow_intrabc` and
+    /// `!approx_inter_rate` (`Zero` under `approx_inter_rate` or when an
+    /// `allow_intrabc` intra frame fills `dv` into the shared `mv_costs` buffer).
     pub nmv: NmvRate,
-    /// `dv_joint_cost` + `dv_cost`, built only when `allow_intrabc` AND the
-    /// `approx_inter_rate` early return did not fire. `None` means C left the
-    /// arrays UNTOUCHED (stale memory there, not zeros) — see
-    /// `tests/c_parity_intrabc.rs::c_parity_estimate_mv_rate_gating`.
+    /// `dv_joint_cost` + `mv_costs`, built only when `allow_intrabc` AND
+    /// `!approx_inter_rate`. `None` means C left `dv_joint_cost` UNTOUCHED.
     pub dv: Option<MvCostTables>,
 }
 
-/// C `svt_aom_estimate_mv_rate` (md_rate_estimation.c:458-488).
+/// C `svt_aom_estimate_mv_rate` (md_rate_estimation.c, post `01304cfc0`).
 ///
 /// Order matters and is reproduced literally:
-/// 1. `approx_inter_rate` returns EARLY with nmv zeroed — before the dv arm,
-///    so an `allow_intrabc` frame at `approx_inter_rate` gets NO dv tables.
-/// 2. The nmv tables are built at `MvSubpelPrecision::High` when
-///    `allow_high_precision_mv` else `Low` — never `None`, even under
-///    `force_integer_mv` (see the module docs).
-/// 3. The dv tables are built from `ndvc` at `MvSubpelPrecision::None`,
-///    gated on `allow_intrabc`.
+/// 1. `approx_inter_rate` returns EARLY with `nmv_vec_cost` and `mv_costs` zeroed
+///    (leaving `dv_joint_cost` untouched even under `allow_intrabc`).
+/// 2. Otherwise if `allow_intrabc`, builds `dv_joint_cost` + `mv_costs` from
+///    `ndvc` at `MvSubpelPrecision::None`.
+/// 3. Otherwise builds `nmv_vec_cost` + `mv_costs` from `nmvc` at
+///    `MvSubpelPrecision::High` when `allow_high_precision_mv` else `Low`
+///    (never `None`, even under `force_integer_mv`).
 pub fn estimate_mv_rate(
     nmvc: &NmvContext,
     ndvc: &NmvContext,
@@ -389,6 +389,12 @@ pub fn estimate_mv_rate(
             dv: None,
         };
     }
+    if allow_intrabc {
+        return MvRateEstimate {
+            nmv: NmvRate::Zero,
+            dv: Some(build_nmv_cost_table(ndvc, MvSubpelPrecision::None)),
+        };
+    }
     let precision = if allow_high_precision_mv {
         MvSubpelPrecision::High
     } else {
@@ -396,11 +402,7 @@ pub fn estimate_mv_rate(
     };
     MvRateEstimate {
         nmv: NmvRate::Tables(build_nmv_cost_table(nmvc, precision)),
-        dv: if allow_intrabc {
-            Some(build_nmv_cost_table(ndvc, MvSubpelPrecision::None))
-        } else {
-            None
-        },
+        dv: None,
     }
 }
 

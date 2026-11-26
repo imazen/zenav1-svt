@@ -190,10 +190,10 @@ void ref_picture_full_distortion32_bits_single_facade(int32_t* coeff, int32_t* r
                                                         ac_bias,
                                                         tx_bias
 #ifdef ZEN_ORACLE_FACADE_QM_SCAN
-                                                        /* Ghost Robot added the qmpsnr matrix + scan args;
+                                                        /* Ratchet added the trailing const QmVal* qm arg;
                                                            NULL keeps the plain 32-bit kernel arm, identical
-                                                           to the hybrid facade. */
-                                                        , NULL, NULL
+                                                           to mainline. */
+                                                        , NULL
 #endif
                                                         );
 #endif

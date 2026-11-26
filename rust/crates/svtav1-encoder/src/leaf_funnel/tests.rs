@@ -743,7 +743,7 @@ fn uv_tx_type_m6_subset_matches_c() {
 fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFrame {
     FunnelFrame {
         native_preset: 0,
-        reference: crate::reference::SvtReference::Hybrid3115,
+        reference: crate::reference::SvtReference::Mainline431,
         // Key-frame fixture: no inter search reads this.
         inter_fast_lambda: 0,
         // Default-tune fixture: no SSIM/IQ/MS_SSIM rdmult runs.
@@ -883,6 +883,9 @@ fn cropped_psy_distortion_matches_c_on_a_straddling_txb() {
 
 #[test]
 fn cropped_tx_distortion_matches_c_spatial_facade() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     use crate::frame_geom::{FrameDims, cropped_tx_dims, cropped_tx_dims_uv};
     // Aligned 96x80 partial-SB frame (the #95 milestone geometry).
     let dims = FrameDims::new(96, 80);

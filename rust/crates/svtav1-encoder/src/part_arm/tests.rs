@@ -51,7 +51,7 @@ fn allintra_flattening_matches_the_ladder() {
             nsq_geom_enabled(
                 ScArm::Allintra,
                 preset,
-                crate::reference::SvtReference::Hybrid3115
+                crate::reference::SvtReference::Mainline431
             ),
             old_flattened_geom_enabled(preset),
             "nsq geom p{preset}"
@@ -87,7 +87,7 @@ fn allintra_geom_ctrls_match_the_hardcoded_pair() {
             nsq_geom_level(
                 ScArm::Allintra,
                 preset,
-                crate::reference::SvtReference::Hybrid3115
+                crate::reference::SvtReference::Mainline431
             ),
             2
         );
@@ -98,7 +98,7 @@ fn allintra_geom_ctrls_match_the_hardcoded_pair() {
             nsq_geom_level(
                 ScArm::Allintra,
                 preset,
-                crate::reference::SvtReference::Hybrid3115
+                crate::reference::SvtReference::Mainline431
             ),
             3
         );
@@ -108,7 +108,7 @@ fn allintra_geom_ctrls_match_the_hardcoded_pair() {
             nsq_geom_level(
                 ScArm::Allintra,
                 preset,
-                crate::reference::SvtReference::Hybrid3115
+                crate::reference::SvtReference::Mainline431
             ),
             0
         );
@@ -134,14 +134,14 @@ fn video_arm_departs_where_expected() {
     // never does (`get_nsq_geom_level_default` returns 1/2/3 only).
     for preset in 0i8..=13 {
         assert!(
-            nsq_geom_enabled(v, preset, crate::reference::SvtReference::Hybrid3115),
+            nsq_geom_enabled(v, preset, crate::reference::SvtReference::Mainline431),
             "video geom p{preset}"
         );
     }
     assert!(!nsq_geom_enabled(
         ScArm::Allintra,
         7,
-        crate::reference::SvtReference::Hybrid3115
+        crate::reference::SvtReference::Mainline431
     ));
 
     // NSQ search: the still arm is OFF from M4 up at EVERY qp (the
