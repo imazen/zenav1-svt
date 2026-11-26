@@ -551,9 +551,7 @@ pub fn ra_mctf_filter(
     let delta_qindex_f = crate::var_boost::compute_qdelta_fp(q_val_fp8, qtarget, scs.bit_depth);
     let q = active_worst_quality + delta_qindex_f;
     let q_decay_fp8 = tf::tf_q_decay_fp8(q);
-    const CONST_0DOT7_FP16: i32 = 45875;
-    let mut n_decay_fp10 =
-        (decay_control[0] * (CONST_0DOT7_FP16 + centre.noise_levels_log1p_fp16[0])) / (1 << 6);
+    let mut n_decay_fp10 = tf::tf_n_decay_fp10(decay_control[0], centre.noise_levels_log1p_fp16[0]);
 
     // The shift-factor decision and `tf_decay_factor_fp16[3]`.
     let mut decay = [1u32 << 16; 3];
@@ -584,7 +582,6 @@ pub fn ra_mctf_filter(
             q_decay_fp8,
             decay_control[1],
             decay_control[2],
-            CONST_0DOT7_FP16,
             &centre.noise_levels_log1p_fp16,
             factor,
             tf_chroma,

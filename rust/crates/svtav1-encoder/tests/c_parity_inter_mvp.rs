@@ -8,7 +8,7 @@
 //! 8..28 — over randomized inter mode-info grids, with the temporal-MVP
 //! (MFMV) block LIVE (`use_ref_frame_mvs = 1`, a caller-supplied
 //! `pcs->tpl_mvs`, real order hints on synthetic reference objects), plus
-//! `svt_aom_gm_get_motion_vector_enc`, `svt_aom_compute_inter_mode_ctx_light`,
+//! `svt_aom_gm_get_motion_vector_enc`,
 //! `svt_aom_get_av1_mv_pred_drl` and `svt_av1_find_best_ref_mvs_from_stack`.
 //!
 //! Compared: the FULL raw 8-slot stack (`this_mv`, `comp_mv`, weight —
@@ -391,9 +391,8 @@ fn c_parity_setup_ref_mv_list_inter() {
                                 );
                                 let rs =
                                     rmvp::setup_ref_mv_list(&gview, &ctx, &env, ref_frame, gm_mv);
-                                let (rs_nearest, rs_near) = rmvp::find_best_ref_mvs_from_stack(
-                                    &rs, ref_frame, allow_hp, false,
-                                );
+                                let (rs_nearest, rs_near) =
+                                    rmvp::find_best_ref_mvs_from_stack(&rs, ref_frame);
 
                                 let c = cinter::setup_ref_mv_list_inter(
                                     &c_cells,
@@ -578,83 +577,6 @@ fn c_parity_gm_get_motion_vector_enc() {
     }
     assert!(checked > 5000, "too few gm cases: {checked}");
     assert!(nonzero > 2000, "gm MVs mostly zero: {nonzero}");
-}
-
-#[test]
-fn c_parity_compute_inter_mode_ctx_light() {
-    let mut rng = Rng(0x11FE_0C2_0023);
-    let mut checked = 0u64;
-    let mut values = std::collections::BTreeSet::new();
-    // LPD1 assumes block size >= 8x8, so drop 4x4 / 4x8 / 8x4.
-    let sizes: Vec<(u8, i32, i32)> = SIZES
-        .iter()
-        .copied()
-        .filter(|s| s.1 >= 2 && s.2 >= 2)
-        .collect();
-    for grid_iter in 0..4 {
-        let grid = random_grid(&mut rng, [15u64, 40, 60][grid_iter % 3], 30);
-        let c_cells = to_c_cells(&grid);
-        for &(trs, tre, tcs, tce) in &[(0i32, 48i32, 0i32, 48i32), (16, 48, 8, 40)] {
-            let tile = TileMiBounds {
-                mi_row_start: trs,
-                mi_row_end: tre,
-                mi_col_start: tcs,
-                mi_col_end: tce,
-            };
-            for &(bsize, w_mi, h_mi) in &sizes {
-                for &sb128 in &[false, true] {
-                    let sb_mi_size = if sb128 { 32 } else { 16 };
-                    for _ in 0..3 {
-                        let span_r = ((tre - trs - h_mi) / h_mi).max(0) as u64 + 1;
-                        let span_c = ((tce - tcs - w_mi) / w_mi).max(0) as u64 + 1;
-                        let mi_row = trs + (rng.below(span_r) as i32) * h_mi;
-                        let mi_col = tcs + (rng.below(span_c) as i32) * w_mi;
-                        if mi_row + h_mi > tre || mi_col + w_mi > tce {
-                            continue;
-                        }
-                        let ctx = derive_block_ctx(
-                            mi_row,
-                            mi_col,
-                            usize::from(bsize),
-                            MI_ROWS,
-                            MI_COLS,
-                            tile,
-                            sb_mi_size,
-                        );
-                        let gview = MvpGrid {
-                            entries: &grid,
-                            stride: GRID_COLS as i32,
-                            base: mi_row * GRID_COLS as i32 + mi_col,
-                        };
-                        for ref_frame in [1i8, 3, 5, 7, 8, 16, 28] {
-                            let rs = rmvp::compute_inter_mode_ctx_light(&gview, &ctx, ref_frame);
-                            let c = cinter::compute_inter_mode_ctx_light(
-                                &c_cells,
-                                GRID_ROWS,
-                                GRID_COLS,
-                                (mi_row, mi_col),
-                                usize::from(bsize),
-                                (MI_ROWS, MI_COLS),
-                                (trs, tre, tcs, tce),
-                                sb128,
-                                ref_frame,
-                            );
-                            assert_eq!(
-                                rs, c,
-                                "inter_mode_ctx_light diverges: rf={ref_frame} bsize={bsize} \
-                                 mi=({mi_row},{mi_col}) tile=({trs},{tre},{tcs},{tce}) \
-                                 sb128={sb128} grid={grid_iter}"
-                            );
-                            checked += 1;
-                            values.insert(c);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(checked > 1000, "too few light-ctx cases: {checked}");
-    assert!(values.len() >= 6, "light mode_ctx degenerate: {values:?}");
 }
 
 #[test]

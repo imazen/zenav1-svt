@@ -186,9 +186,9 @@ pub fn get_sad_per_bit(qidx: usize, is_hbd: bool) -> i32 {
 /// `skip_diag_refinement` is **the ME controls'** value
 /// (`ctx->md_subpel_me_ctrls.skip_diag_refinement >= 3`, :1906) whichever
 /// search is being set up — a PME call still takes its cost TYPE from the
-/// ME controls. `>= 3` picks `MV_COST_OPT`, everything else
-/// `MV_COST_ENTROPY`; that single comparison is what decides whether the
-/// whole MD search prices MVs by entropy or by a scaled L1 norm.
+/// ME controls. `>= 3 || approx_inter_rate` picks `MV_COST_OPT`, everything
+/// else `MV_COST_ENTROPY` (`47ef60f22`); that condition is what decides whether
+/// the whole MD search prices MVs by entropy or by a scaled L1 norm.
 ///
 /// C also stores `full_ref_mv` and `sad_per_bit` (the latter from
 /// `svt_aom_get_sad_per_bit(base_q_idx, hbd_md)`); no function in mcomp.c
@@ -198,12 +198,13 @@ pub fn init_mv_cost_params<'a>(
     ref_mv: Mv,
     sq_size: u16,
     me_skip_diag_refinement: u8,
+    approx_inter_rate: bool,
     rdmult: u32,
     tables: Option<&'a MvCostTable>,
 ) -> MvCostParams<'a> {
     MvCostParams {
         ref_mv,
-        mv_cost_type: if me_skip_diag_refinement >= 3 {
+        mv_cost_type: if me_skip_diag_refinement >= 3 || approx_inter_rate {
             MvCostType::Opt
         } else {
             MvCostType::Entropy
@@ -496,15 +497,19 @@ mod tests {
     /// TIER 4 — `svt_init_mv_cost_params` (product_coding_loop.c:1901).
     #[test]
     fn tier4_init_mv_cost_params_thresholds() {
-        let p = init_mv_cost_params(Mv { x: 8, y: -16 }, 32, 3, 1 << 10, None);
+        let p = init_mv_cost_params(Mv { x: 8, y: -16 }, 32, 3, false, 1 << 10, None);
         assert_eq!(p.mv_cost_type, MvCostType::Opt);
         assert_eq!(p.early_exit_th, 1020 - 8);
         assert_eq!(p.error_per_bit, (1 << 10) >> RD_EPB_SHIFT);
 
-        let p = init_mv_cost_params(Mv::ZERO, 8, 2, 0, None);
+        let p = init_mv_cost_params(Mv::ZERO, 8, 2, false, 0, None);
         assert_eq!(p.mv_cost_type, MvCostType::Entropy);
         // AOMMAX(rdmult >> 6, 1) floors at 1, never 0.
         assert_eq!(p.error_per_bit, 1);
+
+        // `47ef60f22`: `approx_inter_rate != 0` switches MD search to `MV_COST_OPT`.
+        let p = init_mv_cost_params(Mv::ZERO, 8, 0, true, 1 << 10, None);
+        assert_eq!(p.mv_cost_type, MvCostType::Opt);
     }
 
     /// TIER 4 — the three L1 arms of `svt_mv_err_cost`. `MIDRES`'s lambda

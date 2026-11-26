@@ -107,16 +107,15 @@ detail, and they are regenerated or gated rather than narrated.
 - Every byte claim names its C oracle. `rust/oracles/oracles.tsv` is the
   registry and `SVT_ORACLE=<name>` the one switch, read by both
   `capture_c_trace` and `identity_run` ([docs/ORACLES.md](docs/ORACLES.md)).
-  The targets are `mainline-4.2.0` and `ghost-robot`; the `hybrid-3115*` rows
-  are legacy and retire per
-  [docs/PLAN-ORACLES-AND-CLEANUP.md](docs/PLAN-ORACLES-AND-CLEANUP.md).
+  The two live targets are `mainline-4.3.1` and `ratchet` (SVT-AV1-HDR
+  v4.3.1); the legacy `hybrid-3115*`, `mainline-4.2.0`, and `ghost-robot` rows
+  have been retired.
 
-- C v4.2.0 accepts 8/10-bit 4:2:0. Mono/alpha are Rust extensions; wider chroma
+- C v4.3.1 accepts 8/10-bit 4:2:0. Mono/alpha are Rust extensions; wider chroma
   and 12-bit are alternate-backend/extension work, not shipping-C omissions.
-- Constructors default to Mainline420 (pristine v4.2.0) since 2026-09-25, and
-  the tools' default oracle is `mainline-4.2.0`; Hybrid3115 is legacy and
-  selected explicitly (or by `SVT_HDR_MODE=1`). HDR-off on a hybrid build is
-  not proof of pristine parity. SvtParity excludes Zen
+- Constructors default to `Mainline431` (pristine SVT-AV1 v4.3.1) and the
+  tools' default oracle is `mainline-4.3.1`; `Ratchet` (`SVT_ORACLE=ratchet` /
+  `SVT_HDR_MODE=1`) targets SVT-AV1-HDR v4.3.1. `SvtParity` excludes Zen
   behavior but does not certify all combinations or hide known divergences.
 - Signed native −1 is implemented; −2/−3 are refused. C all-intra SGR research
   search and video SGR have different preset selectors; do not say SGR is absent.

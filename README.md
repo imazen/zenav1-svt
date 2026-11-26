@@ -1,8 +1,8 @@
 # zenav1-svt
 
-Pure-Rust port of SVT-AV1 v4.2.0 — `#![forbid(unsafe_code)]`, no C in the
+Pure-Rust port of SVT-AV1 v4.3.1 — `#![forbid(unsafe_code)]`, no C in the
 product library path — with explicit C-reference selection and opt-in
-HDR-fork/Zen extensions.
+SVT-AV1-HDR v4.3.1 ("Ratchet") / Zen extensions.
 
 It encodes 8/10-bit 4:2:0 stills and animated AVIF, and **video in a measured
 envelope: 8/10-bit 4:2:0, presets -1..13, flat low-delay-P**. Outside that
@@ -15,33 +15,34 @@ tracked in [issue 21](https://github.com/imazen/zenav1-svt/issues/21).
 
 ## Choosing the C target
 
-The port targets two C encoders: pristine **SVT-AV1 v4.2.0** (the default)
-and the **svt-av1-hdr "Ghost Robot"** fork. One call selects either, on
-either API:
+The port targets two C encoders: pristine **SVT-AV1 v4.3.1** (the default,
+`462771f87694e959cc1d3f9addde23d7015662e3`) and the **SVT-AV1-HDR v4.3.1
+"Ratchet"** fork (`421c65909eeb3703d5e8a7fda21a38374dc7565d`). One call selects
+either, on either API:
 
 ```rust
 use svtav1::pipeline::{EncodePipeline, SvtReference};
-let p = EncodePipeline::new(w, h, 8, rc, 0, 1).with_reference(SvtReference::GhostRobot);
-// or: svtav1::avif::AvifEncoder::new().with_reference(SvtReference::GhostRobot)
+let p = EncodePipeline::new(w, h, 8, rc, 0, 1).with_reference(SvtReference::Ratchet);
+// or: svtav1::avif::AvifEncoder::new().with_reference(SvtReference::Ratchet)
 ```
 
 `with_reference` also loads that target's fork defaults. The test tools
-switch the same way with one variable, `SVT_ORACLE=mainline-4.2.0` or
-`SVT_ORACLE=ghost-robot`, which drives both the port and the pinned C build
+switch the same way with one variable, `SVT_ORACLE=mainline-4.3.1` or
+`SVT_ORACLE=ratchet`, which drives both the port and the pinned C build
 ([rust/docs/ORACLES.md](rust/docs/ORACLES.md)). Byte parity status differs:
 mainline stills are byte-identical (below), and mainline video is ratcheted
-cell by cell against C (`tools/video_census_gate.sh`, 284 of 540 real-video
-cells identical through 8 frames on 2026-09-26); Ghost Robot is in progress
-(function-level suite 869/873, still grid 65/288, real video 0/36 — every
-cell differs in the key frame; ORACLES.md has the current numbers).
+cell by cell against C (`tools/video_census_gate.sh`, 298 of 540 real-video
+cells identical through 8 frames on `i265` on 2026-11-26, 0 TU0); Ratchet is
+in progress (function-level suite 870/873, still grid 70/288, HDR bd10
+64/64; ORACLES.md has the current numbers).
 
 ## References, policy and coverage
 
-- Constructors default to **Mainline420** (pristine v4.2.0) since 2026-09-25;
-  the historical patched-C **Hybrid3115** is legacy and must be selected
-  explicitly. The Rust extensions (monochrome, 4:4:4, alpha) encode under
-  either; only `SvtParity` refuses them.
-- `SvtReference::Mainline420` names pristine v4.2.0. `SvtParity(reference)`
+- Constructors default to **Mainline431** (pristine v4.3.1); legacy
+  `Mainline420`, `GhostRobot`, and `Hybrid3115` targets are retired. The Rust
+  extensions (monochrome, 4:4:4, alpha) encode under either; only `SvtParity`
+  refuses them.
+- `SvtReference::Mainline431` names pristine v4.3.1. `SvtParity(reference)`
   restricts the request to the named C envelope and rejects Zen enhancements.
   It does not certify every untested combination or erase known divergences.
 - Checked native presets include **−1 through 13**. Effort currently resolves
@@ -53,16 +54,17 @@ cell differs in the key frame; ORACLES.md has the current numbers).
   `benchmarks/aom_keep_or_drop_2026-09-25.meta`) and `DeepSearch`. Six others were removed on 2026-09-25 for showing no gain.
 - 4:4:4 chroma ships on a measured decoder-verified envelope (8-bit key AND
   inter frames, SB64, no superres) as a Zen extension. Mainline C refuses
-  it; Ghost Robot accepts it (High profile), and `SVT_CHROMA=444` now drives
+  it; Ratchet accepts it (High profile), and `SVT_CHROMA=444` now drives
   both encoders, so a byte oracle for it is in progress (plan 3.6). 4:2:2
   and 12-bit remain rejected, matching C.
 
-Measured 2026-09-25 on `i265` at main `b4bc75ad`: the workspace nextest
-suite passed **2771/2771, zero skips**; `identity_full_8bit.sh` **1100/1100**,
-`bd10_photo_gate.sh` **191/191** and `bd10_nonflat_gate.sh` **309/309**
-byte-identical to their C oracle. CI (`.github/workflows/rust-gates.yml`)
-runs the same suites; read `gh run list` for its current state rather than
-this paragraph. ARM: archmage/magetypes **0.9.29**;
+Measured 2026-11-26 on `i265`: the workspace nextest
+suite passed **2767/2767, zero skips** (with `SVT_CREF_REQUIRE_ME_STATICS=1`);
+`identity_full_8bit.sh` **1100/1100**, `bd10_photo_gate.sh` **191/191**,
+`bd10_nonflat_gate.sh` **309/309**, `real_video_inter_gate.sh` **24/24**, and
+`bd10_video_gate.sh` **24/24** byte-identical to their C oracle. CI
+(`.github/workflows/rust-gates.yml`) runs the same suites; read `gh run list` for
+its current state rather than this paragraph. ARM: archmage/magetypes **0.9.33**;
 [verification and pre-existing ARM Clippy/MSRV debt](rust/benchmarks/arm_pairwise_release_2026-09-08.md). The four formerly deferred **native10 parity cells closed
 byte-identical on 2026-09-17**. See
 [identity status](rust/docs/IDENTITY-STATUS.md).
@@ -179,7 +181,7 @@ content. Both claims are measured below; neither is inferred from the other.
 
 ### Outside the envelope by design
 
-4:2:2 and 12-bit are rejected by C SVT v4.2.0 itself, so they are not missing
+4:2:2 and 12-bit are rejected by C SVT v4.3.1 itself, so they are not missing
 translations — they are alternate-backend work. 4:2:2, 12-bit and fractional
 adaptive effort are all rejected at the API.
 

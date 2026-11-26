@@ -49,14 +49,15 @@ fn tier4_calculate_tf_shift_factor_boundaries() {
     assert_eq!(port::calculate_tf_shift_factor(u64::MAX), 12);
 }
 
-/// `svt_av1_calculate_decay_factor` (temporal_filtering.c:589) — TIER 4.
+/// `svt_av1_calculate_decay_factor` (`temporal_filtering.c:601`) — TIER 4
+/// (backed at tier 1 via `svt_aom_tf_n_decay_fp10`).
 ///
 /// ```c
 /// tf_decay_factor_fp16[Y] = (uint32_t)((((int64_t)n * (int64_t)n) * q_decay_fp8) >> shift_factor);
 /// if (tf_chroma) {
-///   n = (decay_control_cu * (const_0dot7_fp16 + noise[U])) / (1 << 6);
+///   n = svt_aom_tf_n_decay_fp10(decay_control_cu, noise[U]);
 ///   tf_decay_factor_fp16[U] = ... same shape ...
-///   n = (decay_control_cv * (const_0dot7_fp16 + noise[V])) / (1 << 6);
+///   n = svt_aom_tf_n_decay_fp10(decay_control_cv, noise[V]);
 ///   tf_decay_factor_fp16[V] = ...
 /// }
 /// ```
@@ -67,26 +68,26 @@ fn tier4_calculate_decay_factor_traced() {
     let mut dec = [0u32; 3];
     let mut n = 1000i32;
     let noise = [0i32, 0, 0];
-    port::calculate_decay_factor(&mut dec, &mut n, 256, 0, 0, 0, &noise, 12, false);
+    port::calculate_decay_factor(&mut dec, &mut n, 256, 0, 0, &noise, 12, false);
     assert_eq!(dec[0], 62_500);
     assert_eq!(dec[1], 0, "chroma untouched when tf_chroma is false");
     assert_eq!(dec[2], 0);
     assert_eq!(n, 1000, "n_decay is not rewritten when tf_chroma is false");
 
-    // With chroma. const_0dot7_fp16 = 45875 (0.7 in Q16), noise[U] = 65536,
-    // noise[V] = -32768, decay_control_cu = 3, decay_control_cv = 5.
+    // With chroma. noise[U] = 65536, noise[V] = -32768 (clamped to 0 by tf_n_decay_fp10),
+    // decay_control_cu = 3, decay_control_cv = 5.
     //   n_u = (3 * (45875 + 65536)) / 64 = 334233 / 64 = 5222   (C integer div)
     //   dec[U] = (5222 * 5222 * 256) >> 12 = 6_980_936_704 >> 12 = 1_704_330
-    //   n_v = (5 * (45875 - 32768)) / 64 = 65535 / 64 = 1023
-    //   dec[V] = (1023 * 1023 * 256) >> 12 = 267_911_424 >> 12 = 65_408
+    //   n_v = (5 * (45875 + 0)) / 64 = 229375 / 64 = 3583
+    //   dec[V] = (3583 * 3583 * 256) >> 12 = 3_286_499_584 >> 12 = 802_368
     let mut dec = [0u32; 3];
     let mut n = 1000i32;
     let noise = [0i32, 65536, -32768];
-    port::calculate_decay_factor(&mut dec, &mut n, 256, 3, 5, 45875, &noise, 12, true);
+    port::calculate_decay_factor(&mut dec, &mut n, 256, 3, 5, &noise, 12, true);
     assert_eq!(dec[0], 62_500, "Y still uses the caller's incoming n_decay");
     assert_eq!(dec[1], 1_704_330);
-    assert_eq!(dec[2], 65_408);
-    assert_eq!(n, 1023, "n_decay is left holding the V value");
+    assert_eq!(dec[2], 802_368);
+    assert_eq!(n, 3583, "n_decay is left holding the V value");
 }
 
 /// `derive_tf_32x32_block_split_flag` (temporal_filtering.c:152) — TIER 4.

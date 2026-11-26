@@ -284,6 +284,11 @@ pub struct RateControl {
     /// `frame_updated_mutex`, but it is read and written only by this file's
     /// functions, so it is carried with the rest of the RC state.
     pub frame_updated: i32,
+    /// `rc->leaf_qindex_avg` (`93165b52a`) — VBR smoothed qindex of recent leaf
+    /// (highest-layer) frames.
+    pub leaf_qindex_avg: f64,
+    /// `rc->leaf_qindex_valid` (`93165b52a`).
+    pub leaf_qindex_valid: bool,
 }
 
 /// C `CyclicRefresh` (pcs.h:654) — the fields the rate loop reads.
@@ -458,6 +463,12 @@ pub struct FrameRc {
     pub r0: f64,
     /// `ppcs->rc_reset_flag`.
     pub rc_reset_flag: bool,
+    /// `ppcs->is_highest_layer` (`93165b52a`).
+    pub is_highest_layer: bool,
+    /// `pcs->slice_type == B_SLICE` (`93165b52a`).
+    pub is_b_slice: bool,
+    /// `pcs->ref_intra_percentage` (`93165b52a`, read at `hl == 5`).
+    pub ref_intra_percentage: i32,
 }
 
 impl FrameRc {

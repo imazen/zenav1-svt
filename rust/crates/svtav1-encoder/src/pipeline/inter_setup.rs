@@ -571,17 +571,14 @@ impl EncodePipeline {
                 // on every inter frame the port accepts (superres-inter is
                 // refused), so under the older references the shortcut is
                 // the dims check anyway.
-                let gr = self.reference == crate::reference::SvtReference::GhostRobot;
                 let ref_same_size = |rf: &crate::picture::ReferenceFrame| {
-                    (!gr && self.superres_denom.is_none())
-                        || (rf.width == self.width as u32 && rf.height == self.height as u32)
+                    rf.width == self.width as u32 && rf.height == self.height as u32
                 };
                 let ref_l0_adj = last_ref_slot
                     .filter(|_| {
-                        // Ghost Robot `507025f65`: the L0 read requires
-                        // `ref_list0_count_try > 0` inside `is_ref_same_size`
-                        // itself; the older references only need the ref.
-                        !gr || pic_decision
+                        // `507025f65` (shared in v4.3.1 & Ratchet): L0 read requires
+                        // `ref_list0_count_try > 0` inside `is_ref_same_size`.
+                        pic_decision
                             .as_ref()
                             .is_some_and(|p| p.ref_list0_count_try > 0)
                     })

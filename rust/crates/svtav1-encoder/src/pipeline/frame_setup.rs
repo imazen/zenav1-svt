@@ -553,8 +553,7 @@ impl EncodePipeline {
                 // `[allintra || rtc]` index entirely — the fork's
                 // `plane_rd_mult` IS this port's row [1] ({17,13}/{16,10})
                 // for every frame, so the arm is always "allintra" under it.
-                cq.allintra_rd_mult = matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
-                    || self.reference == crate::reference::SvtReference::GhostRobot;
+                cq.allintra_rd_mult = true;
                 Some(alloc::sync::Arc::new(cq))
             } else if let Some(me) = frame_me.as_ref() {
                 // The INTER frame's coding quantizer (docs/INTER-ENCODE-PLAN.md
@@ -616,12 +615,10 @@ impl EncodePipeline {
                 // (enc_mode_config.c:9370-9390) and the NSQ-search ladder read
                 // it on inter frames.
                 cq.input_coeff_level = coeff_lvl;
-                // C `svt_av1_optimize_b`'s `allintra || rtc` (full_loop.c:1046):
-                // an inter frame is never `allintra`, so chroma rate weighs 20.
-                // Ghost Robot 0c1c4dec removes that index — the fork's flat
-                // `plane_rd_mult` (this port's row [1]) applies on video too.
-                cq.allintra_rd_mult =
-                    self.reference == crate::reference::SvtReference::GhostRobot;
+                // `0c1c4deca` ("Remove Luma bias") applies flat
+                // `plane_rd_mult` (`{17,13}/{16,10}`) unconditionally across
+                // both `Mainline431` and `Ratchet`.
+                cq.allintra_rd_mult = true;
                 Some(alloc::sync::Arc::new(cq))
             } else {
                 None
@@ -796,10 +793,11 @@ impl EncodePipeline {
         // PSNR in the fork); chroma levels derive from base + the FH
         // chroma AC deltas. [15;3] = QM off (identity).
         // A lossless segment uses identity matrices in the decoder even when
-        // using_qmatrix is signaled. C applies nonidentity weights here at QP0
-        // and produces wrong decoded samples (SUSPECTED-C-BUGS.md #31). Keep
-        // the raw matrix helpers C-exact, but use the decoder's identity rule
-        // for lossless MD, quantization, reconstruction and header signaling.
+        // using_qmatrix is signaled. Earlier SVT-AV1 applied nonidentity weights
+        // at QP0 (SUSPECTED-C-BUGS.md #31; fixed upstream in v4.3.1 `37ea0a71b`
+        // to force `using_qmatrix = 0` on coded_lossless). Keep the raw matrix
+        // helpers C-exact and suppress QM for lossless MD, quantization,
+        // reconstruction and header signaling.
         let qm_levels: [u8; 3] = if self.hdr.enable_qm && !coded_lossless {
             // TUNE_IQ / TUNE_MS_SSIM use the still-image polynomial
             // (svt_av1_qm_init switch, md_config_process.c:255).
@@ -821,12 +819,12 @@ impl EncodePipeline {
                     self.hdr.max_qm_level,
                 ),
                 lvl(
-                    i32::from(base_qindex) + i32::from(chroma_deltas.u_ac),
+                    (i32::from(base_qindex) + i32::from(chroma_deltas.u_ac)).clamp(0, 255),
                     self.hdr.min_chroma_qm_level,
                     self.hdr.max_chroma_qm_level,
                 ),
                 lvl(
-                    i32::from(base_qindex) + i32::from(chroma_deltas.v_ac),
+                    (i32::from(base_qindex) + i32::from(chroma_deltas.v_ac)).clamp(0, 255),
                     self.hdr.min_chroma_qm_level,
                     self.hdr.max_chroma_qm_level,
                 ),

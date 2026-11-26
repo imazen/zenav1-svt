@@ -72,7 +72,7 @@ use crate::sc_detect::ScArm;
 /// [`crate::rate_arm::eff_enc_mode`]-clamped.
 ///
 /// `reference` selects the `85842c43c` research-preset arms on the video
-/// ladder under `GhostRobot`.
+/// ladder under `Ratchet`.
 #[must_use]
 pub(crate) fn txt_level(
     arm: ScArm,
@@ -281,7 +281,7 @@ mod tests {
                 eff,
                 true,
                 true,
-                crate::reference::SvtReference::Hybrid3115,
+                crate::reference::SvtReference::Mainline431,
             );
             assert_eq!(baked.txt_on, walked.txt_on, "txt enabled at M{preset}");
             if baked.txt_on {
@@ -339,7 +339,7 @@ mod tests {
     fn video_m6_key_frame_widens_txt_and_unconditionalizes_cfl() {
         let arm = ScArm::Video { is_islice: true };
         assert_eq!(
-            txt_level(arm, 6, true, crate::reference::SvtReference::Hybrid3115),
+            txt_level(arm, 6, true, crate::reference::SvtReference::Mainline431),
             7
         );
         assert_eq!(txt_ctrls(7), (true, 6, 6, 5, 5, 10, 5, 100));

@@ -185,7 +185,7 @@ impl AvifEncoder {
             native_preset: None,
             policy: None,
             effort: None,
-            reference: SvtReference::Mainline420,
+            reference: SvtReference::Mainline431,
             enhancements: ZenEnhancements::default(),
             bit_depth: 8,
             chroma_subsampling: ChromaSubsampling::Yuv420,
@@ -362,8 +362,8 @@ impl AvifEncoder {
         })
     }
 
-    /// Select a pinned C source. The default is Mainline420 (pristine v4.2.0).
-    /// Mainline420 uses pristine chroma ranking and refuses monochrome output.
+    /// Select a pinned C source. The default is Mainline431 (pristine v4.3.1).
+    /// Mainline431 uses pristine chroma ranking and refuses monochrome output.
     /// This selects decisions, not a certification of all-setting parity.
     pub fn with_reference(mut self, reference: SvtReference) -> Self {
         self.reference = reference;
@@ -688,13 +688,12 @@ impl AvifEncoder {
         hdr
     }
 
-    /// The HDR mode this facade's pipeline runs in. Ghost Robot has no
+    /// The HDR mode this facade's pipeline runs in. Ratchet has no
     /// mainline mode (`SvtReference::validate_hdr_config`), so that
-    /// reference implies `HdrFork`; every other reference keeps the
-    /// facade's historical mainline base.
+    /// reference implies `HdrFork`; Mainline431 keeps `Mainline`.
     fn implied_hdr_mode(&self) -> svtav1_encoder::hdr_mode::SvtHdrMode {
         match self.reference {
-            SvtReference::GhostRobot => svtav1_encoder::hdr_mode::SvtHdrMode::HdrFork,
+            SvtReference::Ratchet => svtav1_encoder::hdr_mode::SvtHdrMode::HdrFork,
             _ => svtav1_encoder::hdr_mode::SvtHdrMode::Mainline,
         }
     }

@@ -1036,31 +1036,19 @@ C-parity witness under `SVT_ORACLE=ghost-robot`.
   Each closed cell lands in a gate in the same change: the census itself
   is the ratchet `tools/video_census_gate.sh` (pins in
   `tools/pins/video_census.tsv`), TPL/CBR are `rc_tpl_gate.sh`.
-- [ ] 3.7 Retire `hybrid-3115*`: drop the registry rows, `SvtHdrMode`,
-  `Hybrid3115` (a queued break), the hybrid gates, and `3115c0c1b` as the
-  submodule pin.
-  - Measured 2026-09-25 (i265): the still ledger gates hold under the
-    mainline pairing (`SVT_ORACLE=mainline-4.2.0` drives both encoders):
-    `identity_full_8bit` 1100/1100, `bd10_photo_gate` 191/191,
-    `bd10_nonflat_gate` 309/309; the video byte gates too,
-    `bd10_video_gate` 24/24 and `real_video_inter_gate` 24/24, with their
-    pinned tables unchanged. `regression_spotcheck` is 137/147: its 10 mono
-    cells fail because `encode_frame_impl` refuses monochrome under
-    `Mainline420` ("pristine mainline SVT supports 4:2:0 only"), so a default
-    flip would break mono for default users.
-  - Done (this change, owner-approved): `Mainline420` accepts the Rust
-    extensions and only `SvtParity` refuses them; the constructors,
-    `AvifEncoder::new` and `tools/oracle`'s default are `Mainline420` /
-    `mainline-4.2.0` (`SVT_HDR_MODE=1` keeps the hybrid fork oracle). One pin
-    moved: mono under `Mainline420` now encodes instead of refusing. CI caches
-    the pinned oracle, and `tools/oracle` fetches the pin into a shallow
-    submodule. nextest 2764/2764, spotcheck 147/147, hdr_bd10_gate 64/64.
-  - Open: the cref C-parity suite still builds the hybrid by default (its
-    fork-feature tests need a fork oracle); moves to mainline + ghost-robot
-    once those tests run against Ghost Robot.
+- [x] 3.7 Retire `hybrid-3115*` and advance live targets to v4.3.1:
+  - Completed (2026-11-26, `i265`): `mainline-4.2.0`, `ghost-robot`, and
+    `hybrid-3115*` retired in favor of `mainline-4.3.1` (`reference/svt-av1` @
+    `462771f87`) and `ratchet` (`reference/svt-av1-hdr` @ `421c65909`,
+    SVT-AV1-HDR v4.3.1 "Ratchet"); `SvtReference::{Mainline431, Ratchet}`,
+    `Hybrid3115` and `SvtHdrMode` retired, shared `v4.3.0`-cycle fork arms
+    collapsed into baseline.
+  - Re-measured on `i265` (`2026-11-26`): `cparity-oracle mainline-4.3.1`
+    866/866; `cparity_ratchet.sh ratchet` 870/873; `still_grid_gate.sh`
+    `mainline-4.3.1` 288/288 and `ratchet` 70/288; `hdr_bd10_gate.sh` 64/64;
+    `video_census_gate.sh` 298/540 (`0 TU0`).
 
-Done when each gate reports a pinned count under both `mainline-4.2.0`
-and `ghost-robot`, and README states both.
+Done (`mainline-4.3.1` and `ratchet` both live in gates and README).
 
 ## Phase 4 — structure and deduplication (every step pinned)
 

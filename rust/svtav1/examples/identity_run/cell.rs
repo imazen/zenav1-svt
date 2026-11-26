@@ -88,8 +88,8 @@ pub struct CellSpec {
     pub mono: bool,
     /// `SVT_CHROMA`: 420 (default) or 444 — shared with the C driver, which
     /// encodes the same full-res-chroma .yuv as EB_YUV444/profile 1 on
-    /// oracles that accept it (ghost-robot only; mainline and the hybrid
-    /// refuse at `svt_av1_verify_settings`).
+    /// oracles that accept it (ratchet only; mainline refuses at
+    /// `svt_av1_verify_settings`).
     pub chroma: svtav1_types::chroma::ChromaFormat,
     /// `SVTAV1_TIMEOUT_MS`: a deadline over the whole run (exit 4 on expiry).
     pub timeout: Option<core::time::Duration>,
@@ -418,11 +418,9 @@ impl CellSpec {
                 eprintln!("SVTAV1_REFERENCE={}", r.id());
             }
             let mode = self.hdr_mode.unwrap_or(SvtHdrMode::Mainline);
-            // The legacy fork switch pairs with the hybrid-3115-hdr oracle
-            // (`tools/oracle`'s default for SVT_HDR_MODE=1), so without an
-            // explicit reference it means Hybrid3115, not the default.
+            // `SVT_HDR_MODE=1` pairs with the `ratchet` oracle.
             if mode == SvtHdrMode::HdrFork && self.reference.is_none() {
-                p.reference = SvtReference::Hybrid3115;
+                p.reference = SvtReference::Ratchet;
             }
             p.hdr = HdrForkConfig::from_env_for_reference(p.reference, mode);
             return;
@@ -452,9 +450,8 @@ impl CellSpec {
             other => panic!("oracles.tsv: unknown rust_hdr_mode {other}"),
         };
         let reference = match row[col("rust_reference")] {
-            "Mainline420" => SvtReference::Mainline420,
-            "Hybrid3115" => SvtReference::Hybrid3115,
-            "GhostRobot" => SvtReference::GhostRobot,
+            "Mainline431" => SvtReference::Mainline431,
+            "Ratchet" => SvtReference::Ratchet,
             other => panic!("oracles.tsv: unknown rust_reference {other}"),
         };
         if let Some(legacy) = self.hdr_mode {

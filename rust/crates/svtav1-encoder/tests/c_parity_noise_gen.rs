@@ -55,6 +55,9 @@ fn flatten(fg: &noise_gen::FilmGrainParams) -> Vec<i32> {
 
 #[test]
 fn noise_table_matches_c() {
+    if !cref::fork_api_oracle_is_available() {
+        return;
+    }
     // EB_CR_STUDIO_RANGE = 0, EB_CR_FULL_RANGE = 1 (EbSvtAv1.h).
     let mut cells = 0usize;
     for (w, h) in [

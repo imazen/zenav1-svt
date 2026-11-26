@@ -949,10 +949,10 @@ enum {
     CM_I_REF_AVAIL, CM_I_REF_MIN_SQ_SIZE,
     /* get_max_block_size_{allintra,rtc} read these three. */
     CM_I_SB_VARIANCE, CM_I_CAP_QP_SCALING, CM_I_STATIC_QP,
-    /* Ghost Robot reads: pcs->mimic_only_tx_4x4 (a74cfb9ec, lossless must not
-       re-enable light PD1) and ctx->subsampling_x (f67a0f747, a field only
-       the fork carries — under other oracles the C body reads neither, so
-       the inputs are inert there). */
+    /* Ratchet reads: pcs->mimic_only_tx_4x4 (coded lossless must not
+       re-enable light PD1) and ctx->subsampling_x (a field only the fork
+       carries — under mainline the C body reads neither, so the inputs are
+       inert there). */
     CM_I_MIMIC_TX_4X4, CM_I_SUBSAMP_X,
     CM_I_COUNT
 };
@@ -1031,11 +1031,10 @@ void ref_sig_deriv_enc_dec_common(const int32_t* in, int64_t* out) {
     ppcs->variance             = var_rows;
     ppcs->ref_list0_count_try  = 1;
     ppcs->ref_list1_count_try  = 1;
-    /* Ghost Robot's svt_aom_is_ref_same_size (507025f65) compares the
-       reference's reconstructed dims against ppcs->frame_width/height and
-       bails when reference_picture is NULL — both must be populated for the
-       depth-removal ref arm to reach its sb_min_sq_size read. Under the
-       other oracles is_not_scaled short-circuits before either is read. */
+    /* Ratchet's svt_aom_is_ref_same_size (507025f65, shared in v4.3.1 & Ratchet)
+       compares reference's reconstructed dims against ppcs->frame_width/height
+       and bails when reference_picture is NULL — both must be populated for
+       the depth-removal ref arm to reach its sb_min_sq_size read. */
     ppcs->frame_width          = 64;
     ppcs->frame_height         = 64;
     pic0->width                = 64;
@@ -1255,7 +1254,8 @@ void ref_sig_deriv_light_pd1_default(const int32_t* in, int64_t* out) {
 
     svt_aom_sig_deriv_enc_dec_light_pd1_default(pcs, ctx);
 
-    out[LP_O_GLOBALMV_TH] = ctx->lpd1_globalmv_bypass_th;
+    /* Removed from ModeDecisionContext in C v4.3.x; slot kept 0 to match Rust. */
+    out[LP_O_GLOBALMV_TH] = 0;
     out[LP_O_CR_RED_SCORE]    = ctx->cand_reduction_ctrls.redundant_cand_ctrls.score_th;
     out[LP_O_CR_RED_MAG]      = ctx->cand_reduction_ctrls.redundant_cand_ctrls.mag_th;
     out[LP_O_CR_NEAR_EN]      = ctx->cand_reduction_ctrls.near_count_ctrls.enabled;
@@ -1515,7 +1515,7 @@ void ref_sig_deriv_md_config_default(const int32_t* in, int64_t* out) {
     scs->static_config.extended_crf_qindex_offset = (uint8_t)in[MD_I_EXT_CRF_OFFSET];
     scs->static_config.encoder_color_format = (EbColorFormat)in[MD_I_COLOR_FORMAT];
 #ifndef ZEN_ORACLE_MAINLINE_API
-    /* f9100ab22/70877799 fork field — absent on mainline-4.2.0's config. */
+    /* f9100ab22/70877799 fork field — absent on mainline-4.3.1's config. */
     scs->static_config.complex_hvs = (uint8_t)in[MD_I_COMPLEX_HVS];
 #endif
     scs->seq_qp_mod            = (uint8_t)in[MD_I_SEQ_QP_MOD];
@@ -1680,7 +1680,7 @@ void ref_sig_deriv_md_config_allintra(const int32_t* in, int64_t* out) {
     scs->static_config.extended_crf_qindex_offset = (uint8_t)in[MD_I_EXT_CRF_OFFSET];
     scs->static_config.encoder_color_format = (EbColorFormat)in[MD_I_COLOR_FORMAT];
 #ifndef ZEN_ORACLE_MAINLINE_API
-    /* f9100ab22/70877799 fork field — absent on mainline-4.2.0's config. */
+    /* f9100ab22/70877799 fork field — absent on mainline-4.3.1's config. */
     scs->static_config.complex_hvs = (uint8_t)in[MD_I_COMPLEX_HVS];
 #endif
     scs->seq_qp_mod            = (uint8_t)in[MD_I_SEQ_QP_MOD];

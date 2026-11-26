@@ -1,7 +1,8 @@
 //! Explicit C source identity, separate from the HDR build mode and policy.
 //!
-//! Legacy encoder constructors retain the hybrid reference for compatibility.
-//! A strict mainline policy must select [`SvtReference::Mainline420`] explicitly.
+//! Legacy hybrid references are retired; constructors default to
+//! [`SvtReference::Mainline431`] (pristine SVT-AV1 v4.3.1), and
+//! [`SvtReference::Ratchet`] targets SVT-AV1-HDR v4.3.1 "Ratchet".
 //! Selecting a source controls reference-specific decisions; it does not certify
 //! parity for untested settings or replace the policy's full support checks.
 
@@ -16,59 +17,45 @@ use crate::hdr_mode::{HdrForkConfig, SvtHdrMode};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum SvtReference {
-    /// Pristine SVT-AV1 v4.2.0, without the hybrid's added behavior.
+    /// Pristine SVT-AV1 v4.3.1 (`462771f8`), without the HDR fork's added behavior.
     #[default]
-    Mainline420,
-    /// The in-tree hybrid source. Its HDR mode remains separately selectable.
-    /// Legacy: retires once `GhostRobot` and `Mainline420` are gated
-    /// (`rust/docs/PLAN-ORACLES-AND-CLEANUP.md`, phase 3.7).
-    Hybrid3115,
-    /// svt-av1-hdr 4.2 "Ghost Robot" (`9dabe3ca`): mainline v4.2.0 plus 144
-    /// unreleased mainline-master commits plus the fork's own. Fork semantics
-    /// always apply (the fork has no mainline mode), so it requires
-    /// [`SvtHdrMode::HdrFork`]. Until phase 3 of the plan lands, the port runs
-    /// the hybrid's Chromedome fork behavior under this reference: selecting it
-    /// names the TARGET, and the gates measure how far the port is from it.
-    GhostRobot,
+    Mainline431,
+    /// SVT-AV1-HDR v4.3.1 "Ratchet" (`421c6590`). Fork semantics always apply
+    /// (the fork has no mainline mode), so it requires [`SvtHdrMode::HdrFork`].
+    Ratchet,
 }
 
 impl SvtReference {
     /// Stable source identifier for configuration records and fingerprints.
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Mainline420 => "svt-mainline-4.2.0-9292ec8e32bce26f781f277ec8739b53426c4300",
-            Self::Hybrid3115 => "svt-hybrid-3115c0c1b23e860dfd75c94f6740e0298182dd13",
-            Self::GhostRobot => "svt-av1-hdr-ghost-robot-9dabe3ca04390e2e19267bf87a48c6cab44d6111",
+            Self::Mainline431 => "svt-mainline-4.3.1-462771f87694e959cc1d3f9addde23d7015662e3",
+            Self::Ratchet => "svt-av1-hdr-ratchet-421c65909eeb3703d5e8a7fda21a38374dc7565d",
         }
     }
 
     /// The oracle registry name (`rust/oracles/oracles.tsv`) this reference
-    /// pairs with. `Hybrid3115` pairs with two rows, one per HDR mode.
-    pub const fn oracle_name(self, mode: SvtHdrMode) -> &'static str {
-        match (self, mode) {
-            (Self::Mainline420, _) => "mainline-4.2.0",
-            (Self::Hybrid3115, SvtHdrMode::Mainline) => "hybrid-3115",
-            (Self::Hybrid3115, SvtHdrMode::HdrFork) => "hybrid-3115-hdr",
-            (Self::GhostRobot, _) => "ghost-robot",
+    /// pairs with.
+    pub const fn oracle_name(self, _mode: SvtHdrMode) -> &'static str {
+        match self {
+            Self::Mainline431 => "mainline-4.3.1",
+            Self::Ratchet => "ratchet",
         }
     }
 
     /// The reference paired with an `oracles.tsv` registry name — the inverse
     /// of [`Self::oracle_name`]'s target half. `c_parity_*` tests call this on
     /// `svtav1_cref::ORACLE_NAME` so the port arm and the linked C library can
-    /// never silently disagree about the target. Anything the registry does
-    /// not name — the legacy default, a caller's `SVT_CREF_LIB_DIR` artifact —
-    /// is the hybrid, whose `Bin/Release` build is what an unnamed link
-    /// resolves to.
+    /// never silently disagree about the target. Anything unrecognized resolves
+    /// to [`Self::Mainline431`].
     pub fn for_oracle_name(name: &str) -> Self {
         match name {
-            "mainline-4.2.0" => Self::Mainline420,
-            "ghost-robot" => Self::GhostRobot,
-            _ => Self::Hybrid3115,
+            "ratchet" => Self::Ratchet,
+            _ => Self::Mainline431,
         }
     }
 
-    /// Reject controls that cannot belong to the selected mainline source.
+    /// Reject controls that cannot belong to the selected source.
     /// Mainline-owned tuning, QM, variance boost and grain remain available.
     pub fn validate_hdr_config(self, hdr: &HdrForkConfig) -> Result<(), &'static str> {
         hdr.validate_ranges()?;
@@ -93,31 +80,30 @@ impl SvtReference {
                  [C: accepts 0, 1, 2]",
             );
         }
-        if self == Self::GhostRobot {
-            if hdr.enable_qmpsnr == 1 {
-                return Err("enable_qmpsnr = 1 (QM-weighted PSNR) is not ported [C: accepts]");
-            }
-            if hdr.max_hierarchical_levels != 0 {
-                return Err(
-                    "max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not \
-                     ported [C: accepts]",
-                );
-            }
-        } else if hdr.enable_qmpsnr != -1 || hdr.max_hierarchical_levels != 0 {
-            return Err("enable_qmpsnr and max_hierarchical_levels are Ghost Robot options");
+        if hdr.max_hierarchical_levels != 0 {
+            return Err(
+                "max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not \
+                 ported [C: accepts]",
+            );
         }
         match self {
-            Self::Hybrid3115 => return Ok(()),
-            Self::GhostRobot => {
+            Self::Ratchet => {
+                if hdr.enable_qmpsnr == 1 {
+                    return Err("enable_qmpsnr = 1 (QM-weighted PSNR) is not ported [C: accepts]");
+                }
                 if hdr.mode != SvtHdrMode::HdrFork {
                     return Err(
-                        "Ghost Robot has no mainline mode: select SvtHdrMode::HdrFork, or \
-                         SvtReference::Mainline420 for pristine mainline",
+                        "Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or \
+                         SvtReference::Mainline431 for pristine mainline",
                     );
                 }
                 return Ok(());
             }
-            Self::Mainline420 => {}
+            Self::Mainline431 => {
+                if hdr.enable_qmpsnr != -1 {
+                    return Err("enable_qmpsnr is a Ratchet option");
+                }
+            }
         }
         if hdr.mode != SvtHdrMode::Mainline {
             return Err("pristine mainline reference cannot use hybrid HDR mode");
@@ -158,7 +144,7 @@ impl core::str::FromStr for SvtReference {
     type Err = &'static str;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        [Self::Mainline420, Self::Hybrid3115, Self::GhostRobot]
+        [Self::Mainline431, Self::Ratchet]
             .into_iter()
             .find(|reference| reference.id() == value)
             .ok_or("unrecognized pinned SVT reference identity")
@@ -171,11 +157,7 @@ mod tests {
 
     #[test]
     fn source_identity_roundtrip_and_mainline_envelope() {
-        for reference in [
-            SvtReference::Mainline420,
-            SvtReference::Hybrid3115,
-            SvtReference::GhostRobot,
-        ] {
+        for reference in [SvtReference::Mainline431, SvtReference::Ratchet] {
             assert_eq!(reference.id().parse(), Ok(reference));
         }
         assert!("mainline".parse::<SvtReference>().is_err());
@@ -185,17 +167,16 @@ mod tests {
         hdr.ac_bias = 1.0;
         hdr.variance_boost_curve = 2;
         hdr.qp_scale_compress_strength = 3.0;
-        assert!(SvtReference::Mainline420.validate_hdr_config(&hdr).is_ok());
+        assert!(SvtReference::Mainline431.validate_hdr_config(&hdr).is_ok());
         for value in [0.5, 4.0, f64::NAN, f64::INFINITY] {
             hdr.qp_scale_compress_strength = value;
-            assert!(SvtReference::Mainline420.validate_hdr_config(&hdr).is_err());
+            assert!(SvtReference::Mainline431.validate_hdr_config(&hdr).is_err());
         }
         hdr.qp_scale_compress_strength = 0.0;
         hdr.tx_bias = 1;
-        assert!(SvtReference::Mainline420.validate_hdr_config(&hdr).is_err());
-        assert!(SvtReference::Hybrid3115.validate_hdr_config(&hdr).is_ok());
+        assert!(SvtReference::Mainline431.validate_hdr_config(&hdr).is_err());
         assert!(
-            SvtReference::Mainline420
+            SvtReference::Mainline431
                 .validate_hdr_config(&HdrForkConfig::hdr_fork_c_mode1())
                 .is_err()
         );
@@ -206,83 +187,71 @@ mod tests {
     /// reference.
     #[test]
     fn unported_c_options_are_refused_not_ignored() {
-        let gr = HdrForkConfig::ghost_robot();
-        for reference in [SvtReference::GhostRobot, SvtReference::Hybrid3115] {
-            let base = if reference == SvtReference::GhostRobot {
-                gr.clone()
-            } else {
-                HdrForkConfig::hdr_fork_c_mode1()
-            };
-            assert!(
-                reference.validate_hdr_config(&base).is_ok(),
-                "{reference:?} defaults"
-            );
+        let base = HdrForkConfig::ratchet();
+        assert!(SvtReference::Ratchet.validate_hdr_config(&base).is_ok());
+        let mut h = base.clone();
+        h.luminance_qp_bias = 10;
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_err());
+        for v in [0i8, 1, 2] {
             let mut h = base.clone();
-            h.luminance_qp_bias = 10;
-            assert!(reference.validate_hdr_config(&h).is_err());
-            for v in [0i8, 1, 2] {
-                let mut h = base.clone();
-                h.hbd_mds = v;
-                assert!(reference.validate_hdr_config(&h).is_err(), "hbd_mds {v}");
-            }
+            h.hbd_mds = v;
+            assert!(
+                SvtReference::Ratchet.validate_hdr_config(&h).is_err(),
+                "hbd_mds {v}"
+            );
         }
         assert!(
-            SvtReference::Mainline420
+            SvtReference::Mainline431
                 .validate_hdr_config(&HdrForkConfig::mainline())
                 .is_ok()
         );
-        // Ghost Robot: QM-PSNR on and mini-GOP resizing are refused; PSNR
+        // Ratchet: QM-PSNR on and mini-GOP resizing are refused; PSNR
         // (0) and auto (-1) are accepted.
-        let mut h = gr.clone();
+        let mut h = base.clone();
         h.enable_qmpsnr = 1;
-        assert!(SvtReference::GhostRobot.validate_hdr_config(&h).is_err());
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_err());
         h.enable_qmpsnr = 0;
-        assert!(SvtReference::GhostRobot.validate_hdr_config(&h).is_ok());
-        let mut h = gr.clone();
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_ok());
+        let mut h = base.clone();
         h.max_hierarchical_levels = 1;
-        assert!(SvtReference::GhostRobot.validate_hdr_config(&h).is_err());
-        // The Ghost Robot-only options have no meaning for the other references.
-        let mut h = HdrForkConfig::hdr_fork_c_mode1();
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_err());
+        // enable_qmpsnr is Ratchet-only; max_hierarchical_levels is refused on Mainline431 too.
+        let mut h = HdrForkConfig::mainline();
         h.enable_qmpsnr = 0;
-        assert!(SvtReference::Hybrid3115.validate_hdr_config(&h).is_err());
+        assert!(SvtReference::Mainline431.validate_hdr_config(&h).is_err());
         let mut h = HdrForkConfig::mainline();
         h.max_hierarchical_levels = 1;
-        assert!(SvtReference::Mainline420.validate_hdr_config(&h).is_err());
+        assert!(SvtReference::Mainline431.validate_hdr_config(&h).is_err());
     }
 
     #[test]
-    fn ghost_robot_requires_fork_mode_and_tunes_follow_c_numbering() {
+    fn ratchet_requires_fork_mode_and_tunes_follow_c_numbering() {
         use crate::tune::{TUNE_FILM_GRAIN, TUNE_VMAF};
-        let fork = HdrForkConfig::hdr_fork_c_mode1();
-        assert!(SvtReference::GhostRobot.validate_hdr_config(&fork).is_ok());
+        let fork = HdrForkConfig::ratchet();
+        assert!(SvtReference::Ratchet.validate_hdr_config(&fork).is_ok());
         assert!(
-            SvtReference::GhostRobot
+            SvtReference::Ratchet
                 .validate_hdr_config(&HdrForkConfig::mainline())
                 .is_err()
         );
         let mut grain = fork.clone();
         grain.tune = TUNE_FILM_GRAIN;
-        assert!(SvtReference::GhostRobot.validate_hdr_config(&grain).is_ok());
-        assert!(SvtReference::Hybrid3115.validate_hdr_config(&grain).is_ok());
+        assert!(SvtReference::Ratchet.validate_hdr_config(&grain).is_ok());
         let mut vmaf = fork;
         vmaf.tune = TUNE_VMAF;
-        for r in [
-            SvtReference::Mainline420,
-            SvtReference::Hybrid3115,
-            SvtReference::GhostRobot,
-        ] {
+        for r in [SvtReference::Mainline431, SvtReference::Ratchet] {
             assert!(
                 r.validate_hdr_config(&vmaf).is_err(),
                 "{r:?} must refuse tune 5"
             );
         }
         assert_eq!(
-            SvtReference::GhostRobot.oracle_name(SvtHdrMode::HdrFork),
-            "ghost-robot"
+            SvtReference::Ratchet.oracle_name(SvtHdrMode::HdrFork),
+            "ratchet"
         );
         assert_eq!(
-            SvtReference::Hybrid3115.oracle_name(SvtHdrMode::Mainline),
-            "hybrid-3115"
+            SvtReference::Mainline431.oracle_name(SvtHdrMode::Mainline),
+            "mainline-4.3.1"
         );
     }
 }

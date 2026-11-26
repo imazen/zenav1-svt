@@ -422,10 +422,9 @@ pub(super) fn ifs_at_mds3(
             );
             // `model_rd_for_sb`'s `sse += get_svt_psy_full_dist(..., is_hbd)`
             // (enc_inter_prediction.c:2012-2022): u16 source vs the 10-bit
-            // inter prediction, `energy_gap << 2` scaled. GhostRobot-only at
-            // this scope (Hybrid3115 keeps its pinned surface).
+            // inter prediction, `energy_gap << 2` scaled (Ratchet only).
             if im.ifs.ac_bias_eff != 0.0
-                && fx.frame().reference == crate::reference::SvtReference::GhostRobot
+                && fx.frame().reference == crate::reference::SvtReference::Ratchet
             {
                 sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
                     &b.y_src10,

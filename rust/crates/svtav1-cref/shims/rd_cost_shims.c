@@ -322,12 +322,12 @@ uint64_t ref_rd_inter_fast_cost(const int32_t* i, const int32_t* above, const in
     rd_scene_init(&s, above, left, i[44], i[45]);
     rd_scatter_inter(s.rates, tables);
     memcpy(s.rates->nmv_vec_cost, nmv_vec_cost, sizeof(s.rates->nmv_vec_cost));
-    memcpy(s.rates->nmv_costs, nmv_costs2, sizeof(s.rates->nmv_costs));
+    memcpy(s.rates->mv_costs, nmv_costs2, sizeof(s.rates->mv_costs));
     /* `nmvcoststack` is what svt_av1_mv_bit_cost actually indexes, and it is
      * a POINTER pair into the context's own arrays (md_rate_estimation.c:479).
      * It must be re-pointed here or the MV rate reads a null. */
-    s.rates->nmvcoststack[0] = &s.rates->nmv_costs[0][MV_MAX];
-    s.rates->nmvcoststack[1] = &s.rates->nmv_costs[1][MV_MAX];
+    s.rates->nmvcoststack[0] = &s.rates->mv_costs[0][MV_MAX];
+    s.rates->nmvcoststack[1] = &s.rates->mv_costs[1][MV_MAX];
 
     rd_set_geom(&s, i[0]);
     s.ppcs->frm_hdr.interpolation_filter        = (InterpFilter)i[31];
@@ -425,7 +425,9 @@ static void rd_intra_scene(RdScene* s, const int32_t* i, const int32_t* above, c
     rd_scene_init(s, above, left, i[23], i[24]);
     rd_scatter_intra(s->rates, tables);
     memcpy(s->rates->dv_joint_cost, dv_joint, sizeof(s->rates->dv_joint_cost));
-    memcpy(s->rates->dv_cost, dv_cost2, sizeof(s->rates->dv_cost));
+    memcpy(s->rates->mv_costs, dv_cost2, sizeof(s->rates->mv_costs));
+    s->rates->nmvcoststack[0] = &s->rates->mv_costs[0][MV_MAX];
+    s->rates->nmvcoststack[1] = &s->rates->mv_costs[1][MV_MAX];
     rd_set_geom(s, i[0]);
     s->pcs->slice_type = i[11] ? I_SLICE : B_SLICE;
     s->ppcs->slice_type = s->pcs->slice_type;
@@ -573,6 +575,7 @@ uint64_t ref_rd_full_cost_pd0(uint64_t y_coeff_bits, uint64_t y_distortion, int3
     static const int32_t none_nb[RD_NB_FIELDS] = {0};
     RdScene s;
     rd_scene_init(&s, none_nb, none_nb, 0, 0);
+    rd_set_geom(&s, BLOCK_8X8); /* PD0 runs on >= 8x8; Ratchet 30e2e5efe zeros partition_rate on BLOCK_4X4 (0) */
     s.rates->skip_fac_bits[0][0] = skip_fac_bits_00;
     s.rates->partition_fac_bits[0][PARTITION_NONE] = partition_fac_bits_0_none;
     uint64_t yd[2] = {y_distortion, 0};

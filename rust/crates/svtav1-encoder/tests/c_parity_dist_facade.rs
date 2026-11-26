@@ -96,6 +96,9 @@ const DIMS: &[(usize, usize)] = &[(64, 64), (32, 32), (16, 8), (64, 32), (32, 64
 
 #[test]
 fn spatial_facade_matches_c_over_every_mode_pair() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut rng = Rng(0x5A17_C0DE);
     let mut cases = 0usize;
     for &(w, h) in DIMS {
@@ -167,6 +170,9 @@ fn spatial_facade_matches_c_over_every_mode_pair() {
 
 #[test]
 fn full_distortion32_facade_matches_c_over_every_mode_pair() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut rng = Rng(0x3A17_F00D);
     let mut cases = 0usize;
     for &(w, h) in DIMS {

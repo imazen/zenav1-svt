@@ -1,7 +1,8 @@
 [submodule "reference/svt-av1"]
 	path = reference/svt-av1
 	url = https://github.com/imazen/zenav1-svt-c.git
-	branch = imazen-parity
+	branch = mainline-v4.3.1
 [submodule "svt-av1-hdr"]
 	path = reference/svt-av1-hdr
-	url = https://github.com/juliobbv-p/svt-av1-hdr.git
+	url = https://github.com/imazen/zenav1-svt-c.git
+	branch = ratchet-v4.3.1

@@ -208,7 +208,7 @@ pub(super) fn eval_inter_chroma(
             cw,
             chh,
         );
-        let u_out = tx_unit(
+        let u_out = tx_unit_gated(
             fx.u_src,
             fx.c_stride,
             ccy * fx.c_stride + ccx,
@@ -221,7 +221,7 @@ pub(super) fn eval_inter_chroma(
             1,
             cb_tsc,
             cb_dsc,
-            0,
+            INTER_TXT_DIR,
             &qt_u,
             frame,
             rates,
@@ -230,8 +230,9 @@ pub(super) fn eval_inter_chroma(
             uv_crop,
             true,
             RateMode::Exact,
+            chroma_gate,
         );
-        let v_out = tx_unit(
+        let v_out = tx_unit_gated(
             fx.v_src,
             fx.c_stride,
             ccy * fx.c_stride + ccx,
@@ -244,7 +245,7 @@ pub(super) fn eval_inter_chroma(
             1,
             cr_tsc,
             cr_dsc,
-            0,
+            INTER_TXT_DIR,
             &qt_v,
             frame,
             rates,
@@ -253,6 +254,7 @@ pub(super) fn eval_inter_chroma(
             uv_crop,
             true,
             RateMode::Exact,
+            chroma_gate,
         );
         *ibc_uv_tt = Some(tt);
         (u_out, v_out)

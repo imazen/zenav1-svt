@@ -1277,6 +1277,7 @@ fn tier4_md_subpel_search_is_exact_on_an_identical_reference() {
         100,
         1 << 12,
         0,
+        false,
         None,
         &src,
         SUBPEL_BLK_BASE,
@@ -1311,6 +1312,7 @@ fn tier4_md_subpel_search_is_exact_on_an_identical_reference() {
         100,
         1 << 12,
         0,
+        false,
         None,
         &src,
         SUBPEL_BLK_BASE,
@@ -1358,6 +1360,7 @@ fn tier4_md_subpel_search_truncates_its_start_mv_to_full_pel() {
         100,
         1 << 12,
         0,
+        false,
         None,
         &src,
         SUBPEL_BLK_BASE,
@@ -1432,6 +1435,7 @@ fn tier4_every_mv_err_cost_spelling_is_the_one_body() {
                         } else {
                             0
                         },
+                        false,
                         (epb as u32) << 6,
                         Some(&tables),
                     );

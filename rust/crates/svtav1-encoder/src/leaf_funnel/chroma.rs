@@ -65,7 +65,7 @@ fn rd_args(cx: &ChromaCtx, frame: &FunnelFrame, plane_dir: usize) -> TxRdArgs {
         intra_dir: plane_dir,
         coeff_rate_est_lvl: frame.cfg.coeff_rate_est_lvl,
         tx_bias: frame.tx_bias,
-        ac_bias_eff: if frame.reference == crate::reference::SvtReference::GhostRobot {
+        ac_bias_eff: if frame.reference == crate::reference::SvtReference::Ratchet {
             frame.ac_bias_eff
         } else {
             0.0

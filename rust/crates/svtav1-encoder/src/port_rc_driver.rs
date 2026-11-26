@@ -284,6 +284,8 @@ pub fn apply_rc_init(
     rc.cur_avg_base_me_dist = out.cur_avg_base_me_dist;
     rc.prev_avg_base_me_dist = out.prev_avg_base_me_dist;
     rc.avg_frame_low_motion = out.avg_frame_low_motion;
+    rc.leaf_qindex_avg = 0.0;
+    rc.leaf_qindex_valid = false;
     // `svt_av1_new_framerate`'s `rc` half — after the seeds, exactly like C.
     rc.avg_frame_bandwidth = bw.avg_frame_bandwidth;
     rc.max_frame_bandwidth = bw.max_frame_bandwidth;
@@ -355,6 +357,11 @@ pub fn frame_rc(
         b64_total_count,
         r0: 0.0,
         rc_reset_flag: false,
+        is_highest_layer: pic.is_some_and(|p| {
+            crate::port_picstruct::is_highest_layer(p.temporal_layer_index, p.hierarchical_levels)
+        }),
+        is_b_slice: !is_key,
+        ref_intra_percentage: 0,
     }
 }
 

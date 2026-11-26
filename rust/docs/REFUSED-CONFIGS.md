@@ -138,8 +138,8 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/superres.rs` | superres is not wired for frames that run loop restoration (allintra preset <= 6, except small frames where restoration is disabled) — C runs LR on the UPSCALED frame; use preset >= 7 |
 | `crates/svtav1-encoder/src/pipeline/superres.rs` | superres is not wired for monochrome — the mono entry has no downscale arm and would code a left-cropped plane under an upscale header (C has no mono mode at any depth; this is a port-extension gap, not a C envelope) |
 | `crates/svtav1-encoder/src/pipeline/superres.rs` | superres supports 8/10-bit only — C v4.2.0 rejects every other depth at encoder init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no oracle exists outside that envelope |
-| `crates/svtav1-encoder/src/reference.rs` | Ghost Robot has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline420 for pristine mainline |
-| `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr and max_hierarchical_levels are Ghost Robot options |
+| `crates/svtav1-encoder/src/reference.rs` | Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline |
+| `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr is a Ratchet option |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline QP scale compression must be an integer from 0 through 3 |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference cannot use hybrid HDR mode |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference cannot use hybrid-only controls |

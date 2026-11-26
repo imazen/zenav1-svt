@@ -207,6 +207,9 @@ def run_c(row, d, timeout, bytes_only):
     nowrap = sel.exists() and sel.read_text().strip().endswith(".nowrap.bin")
     traced = not (bytes_only or nowrap)
     cenv = dict(env)
+    # main() already invoked capture_c_trace/build.sh once per oracle up front;
+    # keep parallel worker processes from racing cmake --build cbuild-static.
+    cenv["SVT_NO_AUTO_CMAKE"] = "1"
     cenv["SVT_TRACE_OUT"] = str(d / "c.trace") if traced else os.devnull
     w, h, qp, preset = row["w"], row["h"], row["qp"], row["preset"]
     with open(d / "c.stderr", "wb") as err:

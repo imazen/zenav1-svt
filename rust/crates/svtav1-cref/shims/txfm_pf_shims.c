@@ -196,11 +196,22 @@ void ref_fwd_txfm2d_default(int32_t tx_size, int16_t* input, int32_t* output, ui
 typedef uint64_t EbCpuFlags;
 EbCpuFlags svt_aom_get_cpu_flags_to_use(void);
 void       svt_aom_setup_rtcd_internal(EbCpuFlags flags);
+extern uint64_t (*svt_av1_fwd_txfm2d_64x64_energy)(int16_t* input, int32_t* output, uint32_t input_stride,
+                                                   TxType transform_type, uint8_t bit_depth);
+uint64_t svt_av1_fwd_txfm2d_64x64_energy_c(int16_t* input, int32_t* output, uint32_t input_stride,
+                                           TxType transform_type, uint8_t bit_depth);
 
 static int g_txfm_pf_rtcd_ready = 0;
 static void txfm_pf_ensure_rtcd(void) {
     if (!g_txfm_pf_rtcd_ready) {
         svt_aom_setup_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+        /* Fused SIMD 64x64 energy kernels (_avx512/_neon in mainline v4.3.1, plus
+         * _avx2 in Ratchet 4da79a7c4) write only the retained 32x32 packed prefix
+         * [0..1024] and leave dead coeff[1024..4096] untouched, whereas the port's
+         * fwd_txfm_pf::estimate_transform transcribes the _c two-step path. Pin
+         * this RTCD pointer to _c (same pattern as resize_rtcd_once) so
+         * c_parity_estimate_transform compares full 4096-slot buffers on every ISA. */
+        svt_av1_fwd_txfm2d_64x64_energy = svt_av1_fwd_txfm2d_64x64_energy_c;
         g_txfm_pf_rtcd_ready = 1;
     }
 }

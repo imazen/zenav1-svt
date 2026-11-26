@@ -378,7 +378,7 @@ fn the_ports_own_svt_motion_search_finds_cs_mv_on_the_reference_cell() {
                 safe_limit_nref: 0,
                 safe_limit_zz_th: 0,
             },
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         );
         let mut me = MeContext::default();
         apply_me_signals(&mut me, &signals);
@@ -474,8 +474,8 @@ fn the_real_pack_walk_writes_cs_inter_tile() {
         .expect("the video-mode key frame encodes");
     assert_eq!(
         f0.len(),
-        961,
-        "this is not the reference cell — frame 0 must be C's 961 bytes"
+        965,
+        "this is not the reference cell — frame 0 must be C mainline-4.3.1's 965 bytes"
     );
     let saved = pipeline
         .dpb
@@ -756,7 +756,7 @@ fn the_dpb_reference_carries_cs_replicated_margin() {
     let f0 = pipeline
         .try_encode_frame_420(&y, &uv, &uv, w)
         .expect("the video-mode key frame encodes");
-    assert_eq!(f0.len(), 961, "this is not the reference cell");
+    assert_eq!(f0.len(), 965, "this is not the reference cell");
 
     let slot = pipeline.dpb.get(0).expect("the key frame refreshed slot 0");
     let padded = slot

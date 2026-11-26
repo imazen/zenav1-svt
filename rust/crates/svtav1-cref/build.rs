@@ -1,23 +1,19 @@
 //! Build script: compiles the C shims and links the in-tree C SVT-AV1 static
 //! library so tests can compare Rust output against the reference bit-for-bit.
 //!
-//! The C reference is CARGO-DRIVEN (issue #4, invariant B): on a fresh clone
-//! `cargo test` configures and builds the C library itself — no manual cmake
-//! step — for BOTH oracles the differential tooling compares against:
+//! Two C submodules back the two oracle targets in `rust/oracles/oracles.tsv`:
 //!
-//! | variant  | cmake flag          | lib dir            | build dir           |
-//! |----------|---------------------|--------------------|---------------------|
-//! | mainline | `-DSVT_HDR_MODE=OFF`| `<repo>/Bin/Release`    | `<repo>/cbuild-static`     |
-//! | fork     | `-DSVT_HDR_MODE=ON` | `<repo>/Bin/ReleaseHdr` | `<repo>/cbuild-static-hdr` |
+//! | oracle         | source               | lib dir                 | build dir               |
+//! |----------------|----------------------|-------------------------|-------------------------|
+//! | mainline-4.3.1 | `reference/svt-av1`  | `<repo>/Bin/Release`    | `<repo>/cbuild-static`     |
+//! | ratchet        | `reference/svt-av1-hdr` | `<repo>/Bin/ReleaseHdr` | `<repo>/cbuild-static-hdr` |
 //!
-//! The shims link the MAINLINE lib (every `c_parity_*` test, fork features
-//! included — the fork's exported kernels are compiled into both variants).
-//! The fork lib is what `tools/capture_c_trace/build.sh` links under
-//! `SVT_HDR_MODE=1` for the byte-vs-fork gates (`tools/hdr_bd10_gate.sh`);
-//! building it here is what makes those gates work on a fresh box without a
-//! hand-typed cmake line. The dirs/flags above are the ones every shell tool
-//! already assumes (`capture_c_trace/build.sh`, `.github/workflows/rust-gates.yml`),
-//! so a build produced here and one produced by hand are interchangeable.
+//! By default (`SVT_ORACLE` unset), `cargo build`/`test` links `mainline-4.3.1`
+//! (`Bin/Release`) so every `c_parity_*` mainline test and shell gate sees a
+//! clean pristine v4.3.1 oracle, and also ensures `ratchet` (`Bin/ReleaseHdr`)
+//! is built unless `SVT_CREF_SKIP_HDR=1`. Setting `SVT_ORACLE=ratchet` links
+//! `Bin/ReleaseHdr` and enables `cfg(cref_fork_api)` for the 8 fork-only C-parity
+//! tests (`tools/cparity_ratchet.sh` enforces `SVT_CREF_REQUIRE_FORK_API=1`).
 //!
 //! Caching (invariant C): each lib dir carries a stamp file
 //! (`.zenav1-cref-stamp`) recording the C submodule's git SHA and the config
@@ -39,12 +35,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const STAMP_FILE: &str = ".zenav1-cref-stamp";
-/// Bump when the cmake flags below change so a stale build dir is rebuilt.
-const CONFIG_VERSION: &str = "v1";
+/// Bump when the cmake flags or source-tree wiring below change so a stale build dir is rebuilt.
+const CONFIG_VERSION: &str = "v3";
 
 struct Variant {
     name: &'static str,
-    hdr_mode: bool,
     build_apps: bool,
     build_dir: PathBuf,
     lib_dir: PathBuf,
@@ -53,8 +48,7 @@ struct Variant {
 impl Variant {
     fn config_key(&self) -> String {
         format!(
-            "{CONFIG_VERSION}:hdr={},apps={},lto=off,native=off,shared=off,testing=off,type=Release",
-            if self.hdr_mode { "on" } else { "off" },
+            "{CONFIG_VERSION}:apps={},lto=off,native=off,shared=off,testing=off,type=Release",
             if self.build_apps { "on" } else { "off" },
         )
     }
@@ -69,19 +63,12 @@ fn main() {
         .expect("svtav1-cref must live at <repo>/rust/crates/svtav1-cref")
         .to_path_buf();
 
-    // The C reference tree is the `reference/svt-av1` submodule
-    // (imazen/svt-av1-ref: SVT-AV1 v4.2.0 + gated SVT_HDR_MODE).
-    let mut c_root = repo_root.join("reference/svt-av1");
-    // `SVT_ORACLE=<pinned oracle>` (rust/oracles/oracles.tsv, docs/ORACLES.md)
-    // links the shims against that oracle instead of the live submodule, so
-    // the `c_parity_*` suites can run per target (plan 2.2). The oracle tool
-    // builds it if needed; its `driver_defs` bridge the API differences the
-    // shims see. Live oracles keep the legacy paths below.
+    // Resolve oracle registry metadata (`mainline-4.3.1` default, or `$SVT_ORACLE`).
     println!("cargo:rerun-if-env-changed=SVT_ORACLE");
+    println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_FORK_API");
+    println!("cargo:rustc-check-cfg=cfg(cref_fork_api)");
     // The registry row supplies the shims' `driver_defs`, so a changed row
-    // must recompile them: without these two lines a new define (e.g.
-    // ZEN_ORACLE_CTX_SUBSAMP, 2026-09-26) linked shims built without it until
-    // `cargo clean -p zenav1-svt-cref`.
+    // must recompile them.
     println!(
         "cargo:rerun-if-changed={}",
         repo_root.join("rust/oracles/oracles.tsv").display()
@@ -90,19 +77,14 @@ fn main() {
         "cargo:rerun-if-changed={}",
         repo_root.join("rust/tools/oracle").display()
     );
-    let pinned = pinned_oracle(&repo_root);
-    // Bake the oracle registry name into the crate so `c_parity_*` tests can
-    // select the matching `SvtReference` arm in the port (plan 3.3+). A live
-    // oracle or an `SVT_CREF_LIB_DIR` caller artifact links the hybrid's
-    // `Bin/Release` build, so both report `hybrid-3115`.
-    let oracle_name = pinned
-        .as_ref()
-        .map(|o| o.name.as_str())
-        .unwrap_or("hybrid-3115");
+    let oracle_meta = resolve_oracle_meta(&repo_root);
+    let oracle_name = oracle_meta.name.as_str();
     println!("cargo:rustc-env=ZEN_CREF_ORACLE={oracle_name}");
-    if let Some(o) = &pinned {
-        c_root = o.src.clone();
+    if oracle_meta.api == "fork" {
+        println!("cargo:rustc-cfg=cref_fork_api");
     }
+
+    let c_root = oracle_meta.src.clone();
     if !c_root.join("Source").exists() {
         panic!(
             "C reference submodule missing at {}.\n\
@@ -143,69 +125,68 @@ fn main() {
     println!("cargo:rerun-if-changed=shims/dlf_shims.c");
     println!("cargo:rerun-if-changed=shims/cdef_shims.c");
     println!("cargo:rerun-if-changed=shims/frame_cdf_shims.c");
-    // The submodule's checked-out commit: when it moves, the oracle must be
-    // rebuilt. (`reference/svt-av1/.git` is a gitdir pointer into the parent's
-    // `.git/modules/…`; HEAD there is the file that changes on checkout.)
-    let submodule_head = repo_root.join(".git/modules/reference/svt-av1/HEAD");
-    if submodule_head.exists() {
-        println!("cargo:rerun-if-changed={}", submodule_head.display());
+    // The submodules' checked-out commits: when either moves, rebuild.
+    for rel in [
+        ".git/modules/reference/svt-av1/HEAD",
+        ".git/modules/svt-av1-hdr/HEAD",
+        ".git/modules/reference/svt-av1-hdr/HEAD",
+    ] {
+        let p = repo_root.join(rel);
+        if p.exists() {
+            println!("cargo:rerun-if-changed={}", p.display());
+        }
     }
 
-    let build_dir = pinned
-        .as_ref()
-        .map(|o| o.build.clone())
-        .unwrap_or_else(|| repo_root.join("cbuild-static"));
-    let lib_dir = match (pinned.as_ref(), env::var_os("SVT_CREF_LIB_DIR")) {
-        (Some(o), _) => o.lib.clone(),
-        (None, dir) => match dir {
-            Some(dir) => {
-                // The caller's own artifact: link it, never build into it.
-                let dir = PathBuf::from(dir);
-                let archive = dir.join("libSvtAv1Enc.a");
-                if !archive.exists() {
-                    panic!(
-                        "SVT_CREF_LIB_DIR is set but {} does not exist. Unset it to let this \
-                     build script build the C reference, or point it at a directory that \
-                     holds libSvtAv1Enc.a.",
-                        archive.display()
-                    );
-                }
-                dir
-            }
-            None => {
-                let sha = submodule_sha(&c_root);
-                let mainline = Variant {
-                    name: "mainline (SVT_HDR_MODE=OFF)",
-                    hdr_mode: false,
-                    // The shell gates (`sb128_gate.sh`, `unaligned_identity_scan.sh`)
-                    // run SvtAv1EncApp from this dir, so build it with the lib —
-                    // the same config CI and the hand-typed line have always used.
-                    build_apps: true,
-                    build_dir: repo_root.join("cbuild-static"),
-                    lib_dir: repo_root.join("Bin/Release"),
-                };
-                ensure_variant(&c_root, &mainline, sha.as_deref());
-                if env::var("SVT_CREF_SKIP_HDR")
-                    .map(|v| v == "1")
-                    .unwrap_or(false)
-                {
-                    println!(
-                        "cargo:warning=SVT_CREF_SKIP_HDR=1: the fork oracle (Bin/ReleaseHdr) was not \
-                     built; tools/hdr_bd10_gate.sh will need it"
-                    );
-                } else {
-                    let fork = Variant {
-                        name: "fork (SVT_HDR_MODE=ON)",
-                        hdr_mode: true,
-                        build_apps: false,
-                        build_dir: repo_root.join("cbuild-static-hdr"),
-                        lib_dir: repo_root.join("Bin/ReleaseHdr"),
-                    };
-                    ensure_variant(&c_root, &fork, sha.as_deref());
-                }
-                mainline.lib_dir
-            }
-        },
+    let build_dir = oracle_meta.build.clone();
+    let lib_dir = if oracle_meta.mode == "pinned" {
+        PathBuf::from(run_oracle_tool(&repo_root, &["build", oracle_name]))
+    } else if let Some(dir) = env::var_os("SVT_CREF_LIB_DIR") {
+        // The caller's own artifact: link it, never build into it.
+        let dir = PathBuf::from(dir);
+        let archive = dir.join("libSvtAv1Enc.a");
+        if !archive.exists() {
+            panic!(
+                "SVT_CREF_LIB_DIR is set but {} does not exist. Unset it to let this \
+                 build script build the C reference, or point it at a directory that \
+                 holds libSvtAv1Enc.a.",
+                archive.display()
+            );
+        }
+        dir
+    } else {
+        let main_root = repo_root.join("reference/svt-av1");
+        let main_sha = submodule_sha(&main_root);
+        let mainline = Variant {
+            name: "mainline-4.3.1 (reference/svt-av1)",
+            // The shell gates (`sb128_gate.sh`, `unaligned_identity_scan.sh`)
+            // run SvtAv1EncApp from Bin/Release, so build it with the lib.
+            build_apps: true,
+            build_dir: repo_root.join("cbuild-static"),
+            lib_dir: repo_root.join("Bin/Release"),
+        };
+        if oracle_name == "mainline-4.3.1" || oracle_name == "ratchet" {
+            ensure_variant(&main_root, &mainline, main_sha.as_deref());
+        }
+        let skip_hdr = env::var("SVT_CREF_SKIP_HDR")
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        if oracle_name == "ratchet" || !skip_hdr {
+            let hdr_root = repo_root.join("reference/svt-av1-hdr");
+            let hdr_sha = submodule_sha(&hdr_root);
+            let fork = Variant {
+                name: "ratchet (reference/svt-av1-hdr)",
+                build_apps: false,
+                build_dir: repo_root.join("cbuild-static-hdr"),
+                lib_dir: repo_root.join("Bin/ReleaseHdr"),
+            };
+            ensure_variant(&hdr_root, &fork, hdr_sha.as_deref());
+        } else {
+            println!(
+                "cargo:warning=SVT_CREF_SKIP_HDR=1: the fork oracle (Bin/ReleaseHdr) was not \
+                 built; ratchet / tools/hdr_bd10_gate.sh will need it"
+            );
+        }
+        oracle_meta.lib.clone()
     };
 
     // Promote three `static` pd_process.c functions to linkable symbols so the
@@ -247,21 +228,19 @@ fn main() {
         "enc_dec_statics",
     );
     // Same mechanism for `motion_estimation.c`'s hme_level_2 / check_00_center,
-    // which ghost-robot's build inlines away entirely.
+    // which v4.3.1 made `static` and Release builds inline away.
     let me_statics = statics(
-        link_globalized_me_statics(&build_dir, &out_dir_path()),
+        link_globalized_me_statics(&c_root, &oracle_meta.defs, &out_dir_path()),
         "me_statics",
         "me_statics",
     );
 
     let mut shims = cc::Build::new();
-    if let Some(o) = &pinned {
-        for def in &o.defs {
-            match def.split_once('=') {
-                Some((k, v)) => shims.define(k, v),
-                None => shims.define(def, None),
-            };
-        }
+    for def in &oracle_meta.defs {
+        match def.split_once('=') {
+            Some((k, v)) => shims.define(k, v),
+            None => shims.define(def, None),
+        };
     }
     if picstruct_statics {
         shims.define("SVTAV1_CREF_PICSTRUCT_STATICS", "1");
@@ -788,29 +767,29 @@ fn link_globalized_enc_dec_statics(build_dir: &Path, out_dir: &Path) -> bool {
 /// Make `motion_estimation.c`'s `hme_level_2` and `check_00_center` linkable.
 ///
 /// Same mechanism as [`link_globalized_pd_statics`]; read its doc comment for
-/// the rationale, the archive-ordering argument and the failure modes. These
-/// two are EXPORTED in the hybrid and in mainline v4.2.0 (where the verify
-/// step is a no-op), but Ghost Robot made them `static` and its Release build
-/// inlined them away completely — the object then carries no symbol to
-/// promote at all, the [`globalized_symbols_present`] check reports exactly
-/// that, `me_statics` stays off and the tier-1 `ref_me_hme_level_2` /
-/// `ref_me_check_00_center` shims do not compile. Per the no-silent-skip rule
-/// the decision is the caller's: `SVT_CREF_REQUIRE_ME_STATICS=1` makes
+/// the rationale and failure modes. `bd7f52b28` (v4.3.1) made both functions
+/// `static`, and CMake's `-O3` Release build inlines them away completely from
+/// `motion_estimation.c.o`. Compiling `motion_estimation.c` here with
+/// `-fno-inline` / `-fno-ipa-*`, promoting the two symbols with
+/// `--globalize-symbol`, and localizing every other symbol via
+/// `--keep-global-symbol` keeps them linkable without colliding with
+/// `libSvtAv1Enc.a`. Per the no-silent-skip rule the decision stays the
+/// caller's: `SVT_CREF_REQUIRE_ME_STATICS=1` makes
 /// `me_statics_oracle_is_available` fail loudly instead.
 #[must_use]
-fn link_globalized_me_statics(build_dir: &Path, out_dir: &Path) -> bool {
+fn link_globalized_me_statics(c_root: &Path, defs: &[String], out_dir: &Path) -> bool {
     println!("cargo:rustc-check-cfg=cfg(me_statics)");
     println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_ME_STATICS");
 
     const SYMS: [&str; 2] = ["hme_level_2", "check_00_center"];
 
-    let src = build_dir.join("Source/Lib/Codec/CMakeFiles/CODEC.dir/motion_estimation.c.o");
-    println!("cargo:rerun-if-changed={}", src.display());
-    if !src.exists() {
+    let src_c = c_root.join("Source/Lib/Codec/motion_estimation.c");
+    println!("cargo:rerun-if-changed={}", src_c.display());
+    if !src_c.exists() {
         println!(
             "cargo:warning=me tier-1 statics unavailable: {} not found. \
              hme_level_2 / check_00_center stay at evidence tier 4.",
-            src.display()
+            src_c.display()
         );
         return false;
     }
@@ -823,22 +802,69 @@ fn link_globalized_me_statics(build_dir: &Path, out_dir: &Path) -> bool {
         return false;
     };
 
+    let mut build = cc::Build::new();
+    for def in defs {
+        match def.split_once('=') {
+            Some((k, v)) => build.define(k, v),
+            None => build.define(def, None),
+        };
+    }
+    build
+        .include(c_root.join("Source/Lib/Codec"))
+        .include(c_root.join("Source/API"))
+        .include(c_root.join("Source/Lib/Globals"))
+        .include(c_root.join("Source/Lib/C_DEFAULT"))
+        .warnings(false)
+        .opt_level(0)
+        .out_dir(out_dir)
+        .file(&src_c);
+    let intermediates = match build.try_compile_intermediates() {
+        Ok(v) if !v.is_empty() => v,
+        other => {
+            println!(
+                "cargo:warning=me tier-1 statics unavailable: compiling {} failed ({other:?})",
+                src_c.display()
+            );
+            return false;
+        }
+    };
+
     let dst = out_dir.join("motion_estimation_globalized.o");
-    if fs::copy(&src, &dst).is_err() {
+    if fs::copy(&intermediates[0], &dst).is_err() {
         println!("cargo:warning=me tier-1 statics unavailable: could not copy the object");
         return false;
     }
-    let mut cmd = Command::new(&objcopy);
+    // Two passes: GNU objcopy rejects `--globalize-symbol` and
+    // `--keep-global-symbol` in a single invocation. First localize every
+    // existing global symbol except our targets, then promote our two static
+    // targets so nothing collides with `libSvtAv1Enc.a`.
+    let mut keep_cmd = Command::new(&objcopy);
     for s in SYMS {
-        cmd.arg(format!("--globalize-symbol={s}"));
-        cmd.arg(format!("--globalize-symbol=_{s}"));
+        keep_cmd.arg(format!("--keep-global-symbol={s}"));
+        keep_cmd.arg(format!("--keep-global-symbol=_{s}"));
     }
-    cmd.arg(&dst);
-    match cmd.status() {
+    keep_cmd.arg(&dst);
+    match keep_cmd.status() {
         Ok(st) if st.success() => {}
         other => {
             println!(
-                "cargo:warning=me tier-1 statics unavailable: {} failed ({other:?})",
+                "cargo:warning=me tier-1 statics unavailable: {} --keep-global-symbol failed ({other:?})",
+                objcopy.display()
+            );
+            return false;
+        }
+    }
+    let mut glob_cmd = Command::new(&objcopy);
+    for s in SYMS {
+        glob_cmd.arg(format!("--globalize-symbol={s}"));
+        glob_cmd.arg(format!("--globalize-symbol=_{s}"));
+    }
+    glob_cmd.arg(&dst);
+    match glob_cmd.status() {
+        Ok(st) if st.success() => {}
+        other => {
+            println!(
+                "cargo:warning=me tier-1 statics unavailable: {} --globalize-symbol failed ({other:?})",
                 objcopy.display()
             );
             return false;
@@ -1041,6 +1067,22 @@ fn check_toolchain() {
 
 fn configure_and_build(c_root: &Path, v: &Variant) {
     let log_path = v.build_dir.join("zenav1-cref-build.log");
+    // If an older checkout configured this build dir against a different
+    // source tree (e.g. `reference/svt-av1` before `reference/svt-av1-hdr` was
+    // split out), `cmake -S` refuses or silently keeps the old tree unless the
+    // stale build directory is wiped first.
+    let cache_path = v.build_dir.join("CMakeCache.txt");
+    if let Ok(cache) = fs::read_to_string(&cache_path) {
+        let want = format!("CMAKE_HOME_DIRECTORY:INTERNAL={}", c_root.display());
+        if !cache.lines().any(|l| l.trim() == want) {
+            println!(
+                "cargo:warning=wiping stale CMake build dir {} (source tree moved to {})",
+                v.build_dir.display(),
+                c_root.display()
+            );
+            let _ = fs::remove_dir_all(&v.build_dir);
+        }
+    }
     fs::create_dir_all(&v.build_dir).unwrap_or_else(|e| {
         panic!("could not create {}: {e}", v.build_dir.display());
     });
@@ -1067,11 +1109,7 @@ fn configure_and_build(c_root: &Path, v: &Variant) {
             .arg("-DSVT_AV1_LTO=OFF")
             // -march=native would pin the ISA at compile time and defeat the
             // runtime RTCD dispatch the port is compared against.
-            .arg("-DNATIVE=OFF")
-            .arg(format!(
-                "-DSVT_HDR_MODE={}",
-                if v.hdr_mode { "ON" } else { "OFF" }
-            ));
+            .arg("-DNATIVE=OFF");
         if Command::new("ninja").arg("--version").output().is_ok() {
             cfg.args(["-G", "Ninja"]);
         }
@@ -1126,44 +1164,48 @@ fn run_logged(mut cmd: Command, log_path: &Path, what: &str, v: &Variant) {
     }
 }
 
-/// A `pinned` oracle selected by `SVT_ORACLE`, resolved through `tools/oracle`.
-struct PinnedOracle {
+/// Oracle metadata resolved through `tools/oracle` against `rust/oracles/oracles.tsv`.
+struct OracleMeta {
     name: String,
+    mode: String,
+    api: String,
     src: PathBuf,
     build: PathBuf,
     lib: PathBuf,
     defs: Vec<String>,
 }
 
-fn pinned_oracle(repo_root: &Path) -> Option<PinnedOracle> {
-    let name = env::var("SVT_ORACLE").ok().filter(|n| !n.is_empty())?;
+fn run_oracle_tool(repo_root: &Path, args: &[&str]) -> String {
     let tool = repo_root.join("rust/tools/oracle");
-    let run = |args: &[&str]| -> String {
-        let out = Command::new(&tool)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("run {}: {e}", tool.display()));
-        if !out.status.success() {
-            panic!(
-                "tools/oracle {} failed:\n{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
-    if run(&["field", &name, "mode"]) != "pinned" {
-        return None; // live oracles use the legacy paths
+    let out = Command::new(&tool)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("run {}: {e}", tool.display()));
+    if !out.status.success() {
+        panic!(
+            "tools/oracle {} failed:\n{}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
-    let lib = PathBuf::from(run(&["build", &name]));
-    Some(PinnedOracle {
-        name: name.clone(),
-        src: PathBuf::from(run(&["srcdir", &name])),
-        build: PathBuf::from(run(&["builddir", &name])),
-        lib,
-        defs: run(&["field", &name, "driver_defs"])
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn resolve_oracle_meta(repo_root: &Path) -> OracleMeta {
+    let name = env::var("SVT_ORACLE")
+        .ok()
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "mainline-4.3.1".to_string());
+    OracleMeta {
+        mode: run_oracle_tool(repo_root, &["field", &name, "mode"]),
+        api: run_oracle_tool(repo_root, &["field", &name, "api"]),
+        src: PathBuf::from(run_oracle_tool(repo_root, &["srcdir", &name])),
+        build: PathBuf::from(run_oracle_tool(repo_root, &["builddir", &name])),
+        lib: PathBuf::from(run_oracle_tool(repo_root, &["libdir", &name])),
+        defs: run_oracle_tool(repo_root, &["field", &name, "driver_defs"])
             .split_whitespace()
             .map(|d| d.trim_start_matches("-D").to_string())
             .collect(),
-    })
+        name,
+    }
 }

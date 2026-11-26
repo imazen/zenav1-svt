@@ -173,7 +173,7 @@ impl Cell {
             frames: 1,
             random_access: false,
             // Legacy constructors default to the hybrid; pin what users get.
-            reference: SvtReference::Hybrid3115,
+            reference: SvtReference::Mainline431,
             mode: SvtHdrMode::Mainline,
             tune: None,
             enhancement: None,
@@ -251,9 +251,9 @@ impl Cell {
         }
         p.reference = self.reference;
         // The (reference, mode) pair resolves the defaults its oracle's
-        // `svt_av1_set_default_params` loads: GhostRobot gets the fork's
-        // real defaults, Hybrid3115+HdrFork the hybrid MODE1 set. The
-        // (GhostRobot, Mainline) cell keeps mainline() so it stays the
+        // `svt_av1_set_default_params` loads: Ratchet gets the fork's
+        // real defaults, Mainline431 keeps mainline(). The
+        // (Ratchet, Mainline) cell keeps mainline() so it stays the
         // pinned REFUSED arm.
         p.hdr = HdrForkConfig::defaults_for(self.reference, self.mode);
         if let Some(t) = self.tune {
@@ -446,12 +446,10 @@ fn output_pins_stills_10bit_and_mono() {
 fn output_pins_references_and_tunes() {
     let mut cells = Vec::new();
     let targets = [
-        (SvtReference::Mainline420, SvtHdrMode::Mainline),
-        (SvtReference::Hybrid3115, SvtHdrMode::Mainline),
-        (SvtReference::Hybrid3115, SvtHdrMode::HdrFork),
-        (SvtReference::GhostRobot, SvtHdrMode::HdrFork),
-        // Refused: Ghost Robot has no mainline mode.
-        (SvtReference::GhostRobot, SvtHdrMode::Mainline),
+        (SvtReference::Mainline431, SvtHdrMode::Mainline),
+        (SvtReference::Ratchet, SvtHdrMode::HdrFork),
+        // Refused: Ratchet has no mainline mode.
+        (SvtReference::Ratchet, SvtHdrMode::Mainline),
     ];
     for (reference, mode) in targets {
         for content in [Content::Gradient, Content::Photo] {
@@ -469,7 +467,7 @@ fn output_pins_references_and_tunes() {
     // pins its refusal.
     for tune in 0u8..=6 {
         cells.push(Cell {
-            reference: SvtReference::Hybrid3115,
+            reference: SvtReference::Ratchet,
             mode: SvtHdrMode::HdrFork,
             tune: Some(tune),
             ..Cell::still(Content::Photo, 64, 64, 6, 30)
@@ -478,7 +476,7 @@ fn output_pins_references_and_tunes() {
     // Monochrome under pristine mainline: refused (C is 4:2:0 only).
     cells.push(Cell {
         mono: true,
-        reference: SvtReference::Mainline420,
+        reference: SvtReference::Mainline431,
         ..Cell::still(Content::Photo, 64, 64, 6, 30)
     });
     check_group("references_tunes", cells);
@@ -509,7 +507,7 @@ fn output_pins_fork_knobs_and_enhancements() {
     for (name, f) in knobs {
         for bd in [8u8, 10] {
             cells.push(Cell {
-                reference: SvtReference::Hybrid3115,
+                reference: SvtReference::Ratchet,
                 mode: SvtHdrMode::HdrFork,
                 bd,
                 knob: Some((name, f)),
@@ -563,7 +561,7 @@ fn output_pins_video() {
     });
     cells.push(Cell {
         frames: 3,
-        reference: SvtReference::Hybrid3115,
+        reference: SvtReference::Ratchet,
         mode: SvtHdrMode::HdrFork,
         ..Cell::still(Content::Photo, 64, 64, 8, 35)
     });
@@ -572,7 +570,7 @@ fn output_pins_video() {
     for (preset, qp) in [(5i8, 40u8), (8, 35)] {
         cells.push(Cell {
             frames: 4,
-            reference: SvtReference::Hybrid3115,
+            reference: SvtReference::Ratchet,
             mode: SvtHdrMode::HdrFork,
             knob: Some(("altssim", |h| h.alt_ssim_tuning = true)),
             ..Cell::still(Content::Gradient, 128, 128, preset, qp)

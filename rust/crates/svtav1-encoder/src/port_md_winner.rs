@@ -102,21 +102,17 @@ pub fn ssim_threshold_factor(input_resolution: u8) -> f64 {
     }
 }
 
-/// C `svt_av1_is_lossless_segment` (mode_decision.c:71, EXPORTED).
+/// C `svt_av1_is_lossless_segment` (mode_decision.c:71-82, EXPORTED).
 ///
-/// With segmentation off, EVERY segment reads `lossless[0]` — the
-/// `segment_id` is ignored, not clamped.
+/// Upstream `v4.3.1` simplified this to `return pcs->lossless[0];`, ignoring
+/// both `segmentation_enabled` and `segment_id`.
 #[inline]
 pub fn is_lossless_segment(
-    segmentation_enabled: bool,
+    _segmentation_enabled: bool,
     lossless: &[bool],
-    segment_id: usize,
+    _segment_id: usize,
 ) -> bool {
-    if segmentation_enabled {
-        lossless[segment_id]
-    } else {
-        lossless[0]
-    }
+    lossless[0]
 }
 
 /// One candidate as the winner selection sees it.

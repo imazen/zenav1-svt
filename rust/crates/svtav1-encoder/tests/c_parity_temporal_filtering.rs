@@ -80,6 +80,17 @@ fn noise_log1p_fp16_matches_c() {
     );
 }
 
+#[test]
+fn tf_n_decay_fp10_matches_c() {
+    for &dc in &[-10i32, 0, 1, 2, 3, 5, 16] {
+        for &n in &[i32::MIN, -65536, -32768, -1, 0, 1, 45875, 65536, 1 << 18] {
+            let c = cref::tf_n_decay_fp10(dc, n);
+            let r = port::tf_n_decay_fp10(dc, n);
+            assert_eq!(r, c, "tf_n_decay_fp10 mismatch at dc={dc} n={n}");
+        }
+    }
+}
+
 /// The port implements `OD_DIVU` as plain integer division. C routes
 /// denominators below 1024 through a reciprocal-multiply table
 /// (`svt_aom_od_divu_small_consts`). This gates the equivalence claim against

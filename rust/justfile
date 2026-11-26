@@ -204,10 +204,10 @@ pins:
 refactor-gate:
     tools/refactor_gate.sh
 
-# C-parity suite against a NAMED oracle (hybrid-3115, mainline-4.2.0,
-# ghost-robot — see oracles/oracles.tsv). Per-oracle tests of features the
-# oracle lacks are excluded by the CALLER via oracles/excludes/<name>.txt;
-# tests never skip themselves.
+# C-parity suite against a NAMED oracle (mainline-4.3.1, ratchet — see
+# oracles/oracles.tsv). Per-oracle tests of features the oracle lacks are
+# excluded by the CALLER via oracles/excludes/<name>.txt; tests never skip
+# themselves.
 cparity-oracle ORACLE:
     #!/usr/bin/env bash
     set -euo pipefail

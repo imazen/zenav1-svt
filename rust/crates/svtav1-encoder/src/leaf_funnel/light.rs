@@ -236,7 +236,7 @@ fn light_luma_tx(
     y_src_stride: usize,
     y_src_off: usize,
     cand: &mut Cand,
-    luma_fast_dist: u64,
+    _luma_fast_dist: u64,
     full_dist: u64,
     lvl: u8,
     l: &Lpd1Leaf,
@@ -248,7 +248,7 @@ fn light_luma_tx(
     let perform_tx = should_perform_tx(
         cand.is_inter(),
         &l.sig.lpd1_tx_skip_decision,
-        luma_fast_dist,
+        full_dist,
         w,
         h,
         l.qp_index,
@@ -433,16 +433,14 @@ fn light_chroma_tx(
         };
     // `COMPONENT_CHROMA` runs both; `_CB`/`_CR` run only theirs (C's
     // `component_type` dispatch at :2019/:2109).
+    let uv_dir = if cand.inter.is_some() {
+        INTER_TXT_DIR
+    } else {
+        cand.uv as usize
+    };
     let cb = if matches!(comp, ChromaComp::Chroma | ChromaComp::Cb) {
         let pred = mk_pred(&*cand, true);
-        let o = run(
-            fx.u_src,
-            cx.cb_tsc,
-            cx.cb_dsc,
-            &cx.qt_u,
-            &pred,
-            cand.uv as usize,
-        );
+        let o = run(fx.u_src, cx.cb_tsc, cx.cb_dsc, &cx.qt_u, &pred, uv_dir);
         cand.u_eob = o.eob;
         cand.u_recon = o.recon;
         cand.u_q = o.qcoeff;
@@ -453,14 +451,7 @@ fn light_chroma_tx(
     };
     let cr = if matches!(comp, ChromaComp::Chroma | ChromaComp::Cr) {
         let pred = mk_pred(&*cand, false);
-        let o = run(
-            fx.v_src,
-            cx.cr_tsc,
-            cx.cr_dsc,
-            &cx.qt_v,
-            &pred,
-            cand.uv as usize,
-        );
+        let o = run(fx.v_src, cx.cr_tsc, cx.cr_dsc, &cx.qt_v, &pred, uv_dir);
         cand.v_eob = o.eob;
         cand.v_recon = o.recon;
         cand.v_q = o.qcoeff;

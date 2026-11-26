@@ -587,7 +587,7 @@ pub struct FrameMeParams {
     pub frame_is_leaf: bool,
     /// The `SvtReference` the pipeline is encoding against — selects the
     /// `85842c43c` research-preset arms inside `sig_deriv_me` /
-    /// `set_hme_search_params` under `GhostRobot`.
+    /// `set_hme_search_params` under `Ratchet`.
     pub reference: crate::reference::SvtReference,
 }
 
@@ -1160,7 +1160,7 @@ mod recycle_tests {
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         };
         let f0 = PaPicture::from_source(&ramp(w, h, 1), w, w, h, 0);
         let f1 = PaPicture::from_source(&ramp(w, h, 5), w, w, h, 1);
@@ -1274,7 +1274,7 @@ mod recycle_tests {
             safe_limit_zz_th: 60_000,
             similar_brightness_refs: false,
             frame_is_leaf: false,
-            reference: crate::reference::SvtReference::Hybrid3115,
+            reference: crate::reference::SvtReference::Mainline431,
         };
         let f0 = PaPicture::from_source(&ramp(w, h, 1), w, w, h, 0);
         let f1 = PaPicture::from_source(&ramp(w, h, 5), w, w, h, 1);

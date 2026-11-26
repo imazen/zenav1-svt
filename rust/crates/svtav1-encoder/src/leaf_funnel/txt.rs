@@ -424,7 +424,7 @@ pub(super) fn txt_search(
                                 coeff_rate_est_lvl: frame.cfg.coeff_rate_est_lvl,
                                 tx_bias: frame.tx_bias,
                                 ac_bias_eff: if frame.reference
-                                    == crate::reference::SvtReference::GhostRobot
+                                    == crate::reference::SvtReference::Ratchet
                                 {
                                     frame.ac_bias_eff
                                 } else {

@@ -176,12 +176,19 @@ impl CdefPick {
 ///   quadratic terms take over. MEASURED: the two arms disagree at 252/256
 ///   bd8 qindexes and 251/256 bd10 qindexes, so this flag is a real
 ///   frame-header byte divergence, not a rounding nicety.
-pub fn pick_cdef_params_key_frame(
+/// C-exact port of `svt_pick_cdef_from_qp` (`enc_cdef.c:837-886`) across all
+/// three arms (`is_screen_content`, `!is_intra` inter, `is_intra`), plus the
+/// `CDEF_DAMPING_FROM_QP` damping derivation (`enc_cdef.c:909`).
+///
+/// `is_screen_content` is `allintra ? ppcs->sc_class5 : ppcs->sc_class1`
+/// (`enc_cdef.c:930`, `enc_cdef.c:952`).
+pub fn pick_cdef_params_from_qp(
     qindex: u8,
     bit_depth: u8,
     is_screen_content: bool,
+    is_intra: bool,
 ) -> CdefFrameParams {
-    // C `q = ac_quant_qtx(qindex, 0, bd) >> (bd - 8)` (enc_cdef.c:829-830) —
+    // C `q = ac_quant_qtx(qindex, 0, bd) >> (bd - 8)` (enc_cdef.c:843-844) --
     // the per-bd AC step normalized back to the 8-bit scale, so the fit
     // constants below stay bit-depth-independent. bd8: AC_QLOOKUP_8 >> 0.
     let q_raw = match bit_depth {
@@ -192,9 +199,9 @@ pub fn pick_cdef_params_key_frame(
     let q_i = q_raw >> (bit_depth - 8);
 
     let (y_f1, y_f2, uv_f1, uv_f2) = if is_screen_content {
-        // enc_cdef.c:837-844 (screen-content branch), verbatim constants.
-        // NOTE the double-precision evaluation and the TRUNCATING cast —
-        // C has no `roundf` on this arm, unlike the intra one below. The
+        // enc_cdef.c:851-858 (screen-content branch), verbatim constants.
+        // NOTE the double-precision evaluation and the TRUNCATING cast --
+        // C has no `roundf` on this arm, unlike the other two branches. The
         // expression order is C's: `k * q * q` (left-associated) then
         // `+ k2 * q` then `+ k3`.
         let q = q_i as f64;
@@ -203,8 +210,21 @@ pub fn pick_cdef_params_key_frame(
         let uv_f1 = (-6.79500136e-06 * q * q + 1.02695586e-02 * q + 1.36126802e-01) as i32;
         let uv_f2 = (-9.99613695e-08 * q * q - 1.79361339e-05 * q + 1.17022324e+0) as i32;
         (y_f1, y_f2, uv_f1, uv_f2)
+    } else if !is_intra {
+        // enc_cdef.c:859-866 (Inter branch), verbatim constants. `q * q * k`
+        // order, f32 + `roundf`.
+        let q = q_i as f32;
+        let y_f1 = (q * q * -0.000_002_359_394_6_f32 + q * 0.006_861_518_6_f32 + 0.027_098_86_f32)
+            .round() as i32;
+        let y_f2 = (q * q * -0.000_000_576_297_34_f32 + q * 0.001_399_334_5_f32 + 0.038_310_67_f32)
+            .round() as i32;
+        let uv_f1 = (q * q * -0.000_000_709_506_9_f32 + q * 0.003_462_884_6_f32 + 0.008_870_99_f32)
+            .round() as i32;
+        let uv_f2 = (q * q * 0.000_000_238_740_85_f32 + q * 0.000_282_235_85_f32 + 0.055_763_07_f32)
+            .round() as i32;
+        (y_f1, y_f2, uv_f1, uv_f2)
     } else {
-        // enc_cdef.c:853-861 (Intra branch), verbatim constants. Here C's
+        // enc_cdef.c:867-875 (Intra branch), verbatim constants. Here C's
         // expression order is `q * q * k` (note: the multiplicand comes
         // LAST, unlike the screen arm) and the literals are `f`-suffixed,
         // so the whole fit is f32 + `roundf`.
@@ -220,7 +240,7 @@ pub fn pick_cdef_params_key_frame(
         (y_f1, y_f2, uv_f1, uv_f2)
     };
 
-    // "Clamp to AV1 limits" (enc_cdef.c:863-867).
+    // "Clamp to AV1 limits" (enc_cdef.c:878-881).
     let y_f1 = y_f1.clamp(0, 15);
     let y_f2 = y_f2.clamp(0, 3);
     let uv_f1 = uv_f1.clamp(0, 15);
@@ -231,6 +251,14 @@ pub fn pick_cdef_params_key_frame(
         y_strength: (y_f1 * 4 + y_f2) as u8,
         uv_strength: (uv_f1 * 4 + uv_f2) as u8,
     }
+}
+
+pub fn pick_cdef_params_key_frame(
+    qindex: u8,
+    bit_depth: u8,
+    is_screen_content: bool,
+) -> CdefFrameParams {
+    pick_cdef_params_from_qp(qindex, bit_depth, is_screen_content, true)
 }
 
 /// Whether C's allintra path runs the CDEF RDO *search* (vs the

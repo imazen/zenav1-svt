@@ -19,7 +19,7 @@
 //! reachable qindex.
 
 use svtav1_cref as cref;
-use svtav1_encoder::cdef::pick_cdef_params_key_frame;
+use svtav1_encoder::cdef::{pick_cdef_params_from_qp, pick_cdef_params_key_frame};
 
 #[test]
 fn qp_strength_picker_matches_c_for_all_qindexes() {
@@ -153,6 +153,22 @@ fn screen_arm_structural_signature_matches_c() {
 /// path). Pin the shim's inter arm as genuinely distinct so a future
 /// inter port has a live oracle, and so this file documents WHY the port
 /// only has two arms.
+#[test]
+fn qp_strength_picker_inter_arm_matches_c_for_all_qindexes() {
+    for bit_depth in [8u8, 10] {
+        for qindex in 0..=255u8 {
+            let ours = pick_cdef_params_from_qp(qindex, bit_depth, false, false);
+            let (cy, cuv) = cref::pick_cdef_from_qp(qindex, bit_depth, false, false);
+            assert_eq!(
+                (ours.y_strength as i32, ours.uv_strength as i32),
+                (cy, cuv),
+                "inter-arm picker diverges from C at qindex {qindex} bd{bit_depth}"
+            );
+        }
+    }
+}
+
+/// Pin C's inter arm (`enc_cdef.c:859-866`) as genuinely distinct from the intra arm.
 #[test]
 fn inter_arm_is_distinct_and_unported() {
     let mut differs = 0usize;

@@ -35,7 +35,7 @@ pub enum EncodingPolicy {
 impl EncodingPolicy {
     /// New parity requests default to the explicitly pinned pristine source.
     pub const fn svt_parity() -> Self {
-        Self::SvtParity(SvtReference::Mainline420)
+        Self::SvtParity(SvtReference::Mainline431)
     }
 }
 

@@ -32,8 +32,9 @@ env:
   CARGO_TERM_COLOR: always
   # The ME C-parity and traced tests return early when the cref build could
   # not link motion_estimation.c's hme_level_2 / check_00_center statics
-  # (build.rs warns). This makes that a failure here instead of a silent pass;
-  # all 40 pass with it set on the default oracle (2026-09-25).
+  # (build.rs warns). build.rs compiles motion_estimation.c at -O0 and
+  # promotes those two statics with two-pass objcopy so this stays strict on
+  # v4.3.1 (2026-11-26).
   SVT_CREF_REQUIRE_ME_STATICS: "1"
   # NOTE (2026-09-05): `ZENAV1_SKIP_CORPUS_TESTS` used to live HERE, at workflow
   # scope, on the premise that "no CI runner has the image corpora". That premise
@@ -182,13 +183,14 @@ jobs:
         with:
           tool: nextest
 
-      - name: C oracle cache key (submodule SHA + build.rs)
+      - name: C oracle cache key (submodule SHAs + build.rs + oracles.tsv)
         id: cref-key
         # Issue #4 invariant C: "CI caches keyed on the same SHA" as the
         # build.rs stamp. The stamp is `<submodule HEAD> <config key>`, so a
-        # cache entry is valid for exactly one submodule commit and one
-        # build.rs (whose CONFIG_VERSION / cmake flags define the config key).
-        run: echo "sha=$(git -C reference/svt-av1 rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        # cache entry is valid for specific submodule commits, build.rs
+        # (whose CONFIG_VERSION / cmake flags define the config key), and
+        # oracles.tsv (whose oracle definitions capture_c_trace links).
+        run: echo "sha=$(git -C reference/svt-av1 rev-parse HEAD)-$(git -C reference/svt-av1-hdr rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the cargo-built C oracle (both variants)
         # restore + an explicit save after the build: actions/cache saves in
@@ -208,37 +210,7 @@ jobs:
           path: |
             Bin/Release
             Bin/ReleaseHdr
-          key: cref-v1-${{ runner.os }}-${{ steps.cref-key.outputs.sha }}-${{ hashFiles('rust/crates/svtav1-cref/build.rs') }}
-
-      - name: Cache the pinned mainline-4.2.0 oracle (the default C oracle since plan 3.7)
-        # capture_c_trace builds a pinned oracle on first use (tools/oracle
-        # build), which would cost every shard a C build. Its directory carries
-        # its own STAMP (commit + flags), so a restored entry is only reused
-        # for the registry row it was built from.
-        # The key names the SET of oracles the build step below produces
-        # (v2 = mainline-4.2.0 + ghost-robot): an exact hit skips the save,
-        # so adding an oracle without bumping it left the new one unsaved.
-        id: oracles-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/zenav1-oracles
-          key: oracles-v2-${{ runner.os }}-${{ hashFiles('rust/oracles/oracles.tsv', 'rust/tools/oracle') }}
-
-      - name: Build the pinned oracles (mainline-4.2.0, ghost-robot)
-        # Here rather than lazily in the first gate that needs them, so the
-        # save below runs before any gate. A no-op when the restored stamps
-        # match.
-        working-directory: rust
-        run: |
-          tools/oracle build mainline-4.2.0
-          tools/oracle build ghost-robot
-
-      - name: Save the pinned-oracle cache
-        if: steps.oracles-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/zenav1-oracles
-          key: ${{ steps.oracles-cache.outputs.cache-primary-key }}
+          key: cref-v2-${{ runner.os }}-${{ steps.cref-key.outputs.sha }}-${{ hashFiles('rust/crates/svtav1-cref/build.rs', 'rust/oracles/oracles.tsv') }}
 
       - name: Build C reference (static, the differential oracle) — cargo-driven
         working-directory: rust
@@ -289,25 +261,25 @@ jobs:
           path: aom-build/aomdec
           key: ${{ steps.aom-cache.outputs.cache-primary-key }}
 
-      - name: Ghost Robot C-parity ratchet (function level)
+      - name: Ratchet (SVT-AV1-HDR v4.3.1) C-parity ratchet (function level)
         if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
-        # The Ghost Robot port is in progress (plan phase 3), so "all green"
-        # is not yet reachable; this pins the open divergences instead
-        # (oracles/divergent/ghost-robot.txt). A new failure is a regression,
-        # and a listed test that passes must leave the list, so the list only
-        # shrinks. 869/873 at 2026-09-26 on i265 (4 divergent).
-        run: tools/cparity_ratchet.sh ghost-robot
+        # The Ratchet (SVT-AV1-HDR v4.3.1) port is in progress (plan phase 3),
+        # so "all green" is not yet reachable; this pins the open divergences
+        # instead (oracles/divergent/ratchet.txt). A new failure is a
+        # regression, and a listed test that passes must leave the list, so the
+        # list only shrinks. 870/873 at 2026-11-26 on i265 (3 divergent).
+        run: tools/cparity_ratchet.sh ratchet
 
-      - name: still-grid ratchets (Ghost Robot 41/288, mainline 288/288)
+      - name: still-grid ratchets (Ratchet 70/288, mainline 288/288)
         if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # The oracle still grid per cell, pinned in tools/pins/still_grid.*.tsv:
         # an IDENTICAL cell that differs fails as regressed, a DIFFERS cell that
         # matches fails as promoted until the pin moves. ~30 s each on i265.
         run: |
-          tools/still_grid_gate.sh ghost-robot
-          tools/still_grid_gate.sh mainline-4.2.0
+          tools/still_grid_gate.sh ratchet
+          tools/still_grid_gate.sh mainline-4.3.1
 
       - name: Workspace tests (differential parity suites vs C)
         if: ${{ !cancelled() && matrix.shard == 3 }}
@@ -1433,9 +1405,9 @@ jobs:
         run: cargo build --workspace --exclude zenav1-svt-cref
       - name: Facade tests (e2e, golden parity, SIMD tier invariance, issue repros)
         working-directory: rust
-        # `config_surface` parses Ghost Robot's C header from the
-        # reference/svt-av1-hdr submodule, which this job does not check out;
-        # the x86-64 shards (submodules: recursive) run it.
+        # `config_surface` parses Ratchet's (SVT-AV1-HDR v4.3.1) C header from
+        # the reference/svt-av1-hdr submodule, which this job does not check
+        # out; the x86-64 shards (submodules: recursive) run it.
         run: |
           cargo test -p zenav1-svt --no-fail-fast -- --skip config_surface::
           cargo test -p zenav1-svt --doc

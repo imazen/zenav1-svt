@@ -11,7 +11,8 @@ The workspace also contains the dev-only `zenav1-svt-cref` oracle and
 ## Layout
 
 ```
-reference/svt-av1/  the SVT-AV1 v4.2.0 C fork (git SUBMODULE) — READ-ONLY reference + differential oracle
+reference/svt-av1/      the SVT-AV1 v4.3.1 C reference (git SUBMODULE) — READ-ONLY mainline oracle
+reference/svt-av1-hdr/  the SVT-AV1-HDR v4.3.1 ("Ratchet") C fork (git SUBMODULE) — READ-ONLY HDR oracle
   Source/Lib/Codec/       encoder core (the bulk of what is ported)
   Source/Lib/C_DEFAULT/   scalar reference kernels (what the port's DSP is compared against)
   Source/API/             EbSvtAv1Enc.h — the config surface the coverage gate tracks

@@ -1,12 +1,7 @@
-//! Long-term reference management (`Codec/pd_process.c:1162-1478`) against the
+//! Long-term reference management (`Codec/pd_process.c`) against the
 //! REAL exported C symbols — evidence **tier 1**
-//! (`docs/WORKING-ON-THIS.md` §4) for the two functions that have one, plus
+//! (`docs/WORKING-ON-THIS.md` §4) for the two exported functions, plus
 //! the traced coverage for the `static` dispatcher around them.
-//!
-//! `svt_aom_ref_mgmt_storeable_slots_mask` is the interesting one: it calls
-//! the FILE-STATIC `exclusive_write_slots_mask_ld_cbr`, so driving the
-//! exported wrapper exhaustively over its whole input domain drives that
-//! helper too — the static gets tier-1 coverage without a symbol of its own.
 
 use core::num::NonZeroU32;
 
@@ -71,12 +66,12 @@ fn c_parity_storeable_slots_mask_full_domain() {
         }
     }
     assert_eq!(cells, 2 * 7 * 3 * 256);
-    // Anti-vacuity: a stub returning one constant would pass a comparison that
-    // never varies.
-    assert!(
-        distinct.len() >= 4,
-        "only {} distinct masks over the whole domain",
-        distinct.len()
+    // Anti-vacuity: `9cc815cbd` limits anchors to the top 4 DPB slots (0xF0)
+    // whenever `ld_reduce_ref_buffs >= 1`, and rejects storage (0) otherwise.
+    assert_eq!(
+        distinct,
+        std::collections::HashSet::from([0u8, 0xF0]),
+        "unexpected storeable_slots_mask value set across the domain: {distinct:?}"
     );
 }
 
@@ -182,24 +177,24 @@ fn traced_phase3_reports_a_collapsed_mask() {
     assert!(report.diagnostics.is_empty());
 }
 
-/// Phase order (`pd_process.c:1424-1470`): CLEAR frees a slot before STORE
-/// looks for one, so a picture may release and re-claim the same slot.
+/// Phase order (`pd_process.c`): CLEAR frees a slot before STORE looks for one,
+/// so a picture may release and re-claim the same slot.
 ///
-/// Derivation: low delay, `hierarchical_levels = 2`, `ld_reduce = 0`. The
-/// exclusive mask is `0x07 | (1<<3 | 1<<4) | (1<<5)` = `0x3F`, so the
-/// storeable pool is `0xC0` — slots 6 and 7. With slot 6 held by id 1 and slot
-/// 7 held by id 2, a STORE would find no free slot; CLEARing id 1 first frees
-/// slot 6, and `trailing_zeros` picks the LOWEST free slot, which is 6 again.
+/// Derivation under `9cc815cbd`: with `ld_reduce = 1`, `storeable_slots_mask`
+/// is `0xF0` (slots `4..=7`). Holding all four (`4, 5, 6, 7`), CLEARing slot 6's
+/// `id(1)` first frees slot `6`, and `trailing_zeros` picks slot `6` again.
 #[test]
 fn traced_clear_runs_before_store() {
-    let s = seq(false, 2, pp::PredStructure::LowDelay, 0);
+    let s = seq(true, 0, pp::PredStructure::LowDelay, 1);
     assert_eq!(
         rm::storeable_slots_mask(&s),
-        0xC0,
+        0xF0,
         "the derivation's premise"
     );
 
     let mut ctx = pp::PicDecisionCtx::new();
+    ctx.pic_id_per_dpb_slot[4] = Some(id(10));
+    ctx.pic_id_per_dpb_slot[5] = Some(id(11));
     ctx.pic_id_per_dpb_slot[6] = Some(id(1));
     ctx.pic_id_per_dpb_slot[7] = Some(id(2));
     let mut pic = base_pic();
@@ -213,17 +208,16 @@ fn traced_clear_runs_before_store() {
     assert_eq!(report.new_store_slot, Some(6));
     assert_eq!(ctx.pic_id_per_dpb_slot[6], Some(id(3)));
     assert_eq!(ctx.pic_id_per_dpb_slot[7], Some(id(2)));
-    // The STORE force-refreshes its own slot; slot 7 stays preserved.
+    // The STORE force-refreshes its own slot; slots 4, 5, 7 stay preserved.
     assert_eq!(pic.rps.refresh_frame_mask, 0x42);
     assert!(report.diagnostics.is_empty());
 }
 
-/// A failed STORE scrubs `store_id` (`pd_process.c:1430-1434`), so
-/// packetization does not stamp the "reference stored" flag for an anchor that
-/// does not exist. Three ways to fail, each also a no-op.
+/// A failed STORE scrubs `store_id` (`pd_process.c`), so packetization does not
+/// stamp the "reference stored" flag for an anchor that does not exist.
 #[test]
 fn traced_failed_store_is_a_noop_and_scrubs_the_id() {
-    let s = seq(false, 2, pp::PredStructure::LowDelay, 0);
+    let s = seq(true, 0, pp::PredStructure::LowDelay, 1);
 
     // (a) duplicate id.
     let mut ctx = pp::PicDecisionCtx::new();
@@ -240,26 +234,43 @@ fn traced_failed_store_is_a_noop_and_scrubs_the_id() {
             .contains(rm::RefMgmtDiag::StoreIdAlreadyHeld(id(1)))
     );
 
-    // (b) the pool is full — both storeable slots are held.
+    // (b) the pool is full — all four top slots (0xF0) are held with room under cap.
+    let mut s_full = s;
+    s_full.max_managed_refs = 8;
     let mut ctx = pp::PicDecisionCtx::new();
+    ctx.pic_id_per_dpb_slot[4] = Some(id(10));
+    ctx.pic_id_per_dpb_slot[5] = Some(id(11));
     ctx.pic_id_per_dpb_slot[6] = Some(id(1));
     ctx.pic_id_per_dpb_slot[7] = Some(id(2));
     let mut pic = base_pic();
     pic.ref_mgmt.store_id = Some(id(3));
-    let report = rm::apply_events(&mut pic, &s, &mut ctx);
+    let report = rm::apply_events(&mut pic, &s_full, &mut ctx);
     assert_eq!(report.new_store_slot, None);
     assert!(report.diagnostics.contains(rm::RefMgmtDiag::StorePoolFull {
-        storeable_mask: 0xC0
+        storeable_mask: 0xF0
     }));
 
-    // (c) the simultaneous-hold cap. Random access makes every slot storeable,
-    // so the pool is not the limit; `max_managed_refs = 2` is.
-    let mut s2 = seq(false, 2, pp::PredStructure::RandomAccess, 0);
-    s2.max_managed_refs = 2;
-    assert_eq!(rm::storeable_slots_mask(&s2), 0xFF);
+    // (b2) `ld_reduce = 0` offers no storeable slots (mask = 0).
+    let s_zero = seq(true, 0, pp::PredStructure::LowDelay, 0);
     let mut ctx = pp::PicDecisionCtx::new();
-    ctx.pic_id_per_dpb_slot[0] = Some(id(1));
-    ctx.pic_id_per_dpb_slot[1] = Some(id(2));
+    let mut pic = base_pic();
+    pic.ref_mgmt.store_id = Some(id(3));
+    let report = rm::apply_events(&mut pic, &s_zero, &mut ctx);
+    assert_eq!(report.new_store_slot, None);
+    assert_eq!(pic.ref_mgmt.store_id, None);
+    assert!(
+        report
+            .diagnostics
+            .contains(rm::RefMgmtDiag::StorePoolFull { storeable_mask: 0 })
+    );
+
+    // (c) the simultaneous-hold cap (`max_managed_refs = 2` with `0xF0` pool).
+    let mut s2 = seq(true, 0, pp::PredStructure::LowDelay, 1);
+    s2.max_managed_refs = 2;
+    assert_eq!(rm::storeable_slots_mask(&s2), 0xF0);
+    let mut ctx = pp::PicDecisionCtx::new();
+    ctx.pic_id_per_dpb_slot[4] = Some(id(1));
+    ctx.pic_id_per_dpb_slot[5] = Some(id(2));
     let mut pic = base_pic();
     pic.ref_mgmt.store_id = Some(id(3));
     let report = rm::apply_events(&mut pic, &s2, &mut ctx);
@@ -271,16 +282,16 @@ fn traced_failed_store_is_a_noop_and_scrubs_the_id() {
     );
 }
 
-/// USE (`pd_process.c:1336-1356` + `:1464-1477`): all seven reference
-/// positions point at the anchor, the list counts clamp to (1, 0), and the
-/// refresh mask becomes every NON-held slot — a recovery point.
+/// USE (`pd_process.c`): all seven reference positions point at the anchor,
+/// the list counts clamp to (1, 0), and the refresh mask becomes every
+/// NON-held slot — a recovery point.
 ///
 /// Derivation with slot 6 holding id 1 and slot 7 holding id 2: the anchor is
 /// slot 6, `ref_dpb_index` is `[6; 7]`, `ref_poc_array` is the POC the shadow
 /// DPB records for slot 6, and the mask is `0xFF & ~0xC0` = `0x3F`.
 #[test]
 fn traced_use_redirects_and_sets_a_recovery_point() {
-    let s = seq(false, 2, pp::PredStructure::LowDelay, 0);
+    let s = seq(true, 0, pp::PredStructure::LowDelay, 1);
     let mut ctx = pp::PicDecisionCtx::new();
     ctx.pic_id_per_dpb_slot[6] = Some(id(1));
     ctx.pic_id_per_dpb_slot[7] = Some(id(2));
@@ -313,12 +324,12 @@ fn traced_use_redirects_and_sets_a_recovery_point() {
     );
 }
 
-/// The three gates that reject a whole event set (`pd_process.c:1383-1417`):
+/// The three gates that reject a whole event set (`pd_process.c`):
 /// an overlay frame, a non-base frame, and a `pic_id` reused across two events
 /// of the same picture. Each scrubs all three ids.
 #[test]
 fn traced_event_gates_reject_the_whole_set() {
-    let s = seq(false, 2, pp::PredStructure::LowDelay, 0);
+    let s = seq(true, 0, pp::PredStructure::LowDelay, 1);
     let events = rm::RefMgmtEvents {
         store_id: Some(id(3)),
         clear_id: None,
@@ -363,25 +374,29 @@ fn traced_event_gates_reject_the_whole_set() {
     );
     assert_eq!(ctx.pic_id_per_dpb_slot, [None; 8]);
 
-    // Control: the same STORE on a legal frame succeeds, so the gates are
-    // rejecting the frame and not the event.
+    // Control: the same STORE on a legal frame succeeds, claiming the lowest
+    // bit of 0xF0 (slot 4).
     let mut ctx = pp::PicDecisionCtx::new();
     let mut pic = base_pic();
     pic.ref_mgmt = events;
     let report = rm::apply_events(&mut pic, &s, &mut ctx);
-    assert_eq!(report.new_store_slot, Some(6));
+    assert_eq!(report.new_store_slot, Some(4));
 }
 
 /// A key frame destroys every anchor (`set_key_frame_rps` ->
-/// `ref_mgmt_reset_state`, `pd_process.c:1483`), and the port's
-/// `generate_rps_info` runs the dispatcher on that path too, so a STORE queued
-/// on the key frame still lands.
+/// `ref_mgmt_reset_state`, `pd_process.c`), and the port's `generate_rps_info`
+/// runs the dispatcher on that path too, so a STORE queued on the key frame
+/// still lands (in slot 4, the lowest bit of `0xF0`, when `ld_reduce = 1`).
 #[test]
 fn traced_key_frame_resets_state_then_still_stores() {
     let s = pp::SeqPicParams {
         pred_structure: pp::PredStructure::RandomAccess,
         hierarchical_levels: 4,
         max_managed_refs: 4,
+        mrp_ctrls: pp::MrpCtrls {
+            ld_reduce_ref_buffs: 1,
+            ..pp::MrpCtrls::default()
+        },
         ..pp::SeqPicParams::default()
     };
     let mut ctx = pp::PicDecisionCtx::new();
@@ -404,9 +419,9 @@ fn traced_key_frame_resets_state_then_still_stores() {
     assert_eq!(ctx.lay0_toggle, 0, "the key frame resets the toggles");
     assert_eq!(ctx.pic_id_per_dpb_slot[3], None, "the old anchor is gone");
     assert_eq!(
-        ctx.pic_id_per_dpb_slot[0],
+        ctx.pic_id_per_dpb_slot[4],
         Some(id(5)),
-        "the new one landed"
+        "the new one landed in the lowest bit of 0xF0"
     );
     // A key frame already refreshes all eight slots, so the forced STORE bit
     // changes nothing and the guard preserves only the slot it just claimed.

@@ -600,7 +600,7 @@ pub(super) fn encode_one_tile_body(
                 sites: crate::intrabc::init_search_sites(w),
                 search_tables: crate::intrabc::build_nmv_cost_table(
                     &crate::entropy::mv_coding::NmvContext::default(),
-                    crate::entropy::mv_coding::MvSubpelPrecision::Low,
+                    crate::entropy::mv_coding::MvSubpelPrecision::None,
                 ),
                 sad_per_bit,
                 error_per_bit,
@@ -849,7 +849,7 @@ pub(super) fn encode_one_tile_body(
     // rows otherwise (`unpack_plane` clears `bit_inc`, so C's
     // `input_frame16bit` holds the same MSB<<2 image there), with the
     // bottom margin replicated to the SB extent like the padded plane.
-    let pd0_hbd_active = reference == crate::reference::SvtReference::GhostRobot
+    let pd0_hbd_active = reference == crate::reference::SvtReference::Ratchet
         && bit_depth == 10
         && matches!(sc_arm, crate::sc_detect::ScArm::Allintra);
     let pd0_src16_owned = pd0_hbd_active.then(|| {
@@ -1348,7 +1348,7 @@ pub(super) fn encode_one_tile_body(
                     // I-slice — a bd10 non-I frame at M6..M9 also runs
                     // PD0_LVL_0 there.
                     bit_depth == 10
-                        && if reference == crate::reference::SvtReference::GhostRobot {
+                        && if reference == crate::reference::SvtReference::Ratchet {
                             inter_md.is_none()
                                 || md_eff_mode <= 5
                                 || (md_eff_mode <= 8 && temporal_layer <= 2)

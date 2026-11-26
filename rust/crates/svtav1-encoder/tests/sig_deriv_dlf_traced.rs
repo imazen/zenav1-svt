@@ -32,7 +32,7 @@ fn dlf_level_default_base_ladder_traced() {
             true,
             coeff,
             0,
-            svtav1_encoder::reference::SvtReference::Hybrid3115,
+            svtav1_encoder::reference::SvtReference::Mainline431,
         )
     };
     // <= M0: 1. <= M3: 2. <= M6: 3 / 6 by layer.
@@ -73,7 +73,7 @@ fn dlf_level_default_non_base_m10_m11_traced() {
             false,
             coeff,
             0,
-            svtav1_encoder::reference::SvtReference::Hybrid3115,
+            svtav1_encoder::reference::SvtReference::Mainline431,
         )
     };
     assert_eq!(
@@ -99,7 +99,7 @@ fn dlf_level_default_fast_decode_arm_traced() {
             true,
             InputCoeffLvl::Normal,
             0,
-            svtav1_encoder::reference::SvtReference::Hybrid3115,
+            svtav1_encoder::reference::SvtReference::Mainline431,
         )
     };
     assert_eq!(fd2(0, 1, ResolutionRange::R1080p), 4, "<= M6 is a flat 4");
@@ -130,7 +130,7 @@ fn dlf_level_modulation_traced() {
                     lvl,
                     0,
                     perc,
-                    svtav1_encoder::reference::SvtReference::Hybrid3115
+                    svtav1_encoder::reference::SvtReference::Mainline431
                 ),
                 lvl
             );
@@ -143,7 +143,7 @@ fn dlf_level_modulation_traced() {
             0,
             1,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6
     );
@@ -152,7 +152,7 @@ fn dlf_level_modulation_traced() {
             6,
             1,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         5
     );
@@ -161,7 +161,7 @@ fn dlf_level_modulation_traced() {
             7,
             1,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         5
     );
@@ -170,7 +170,7 @@ fn dlf_level_modulation_traced() {
             5,
             1,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         5
     );
@@ -179,7 +179,7 @@ fn dlf_level_modulation_traced() {
             3,
             1,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         3
     );
@@ -189,7 +189,7 @@ fn dlf_level_modulation_traced() {
             0,
             1,
             25,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -198,7 +198,7 @@ fn dlf_level_modulation_traced() {
             0,
             1,
             49,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -207,7 +207,7 @@ fn dlf_level_modulation_traced() {
             7,
             1,
             30,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6
     );
@@ -216,7 +216,7 @@ fn dlf_level_modulation_traced() {
             6,
             1,
             30,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         5
     );
@@ -225,7 +225,7 @@ fn dlf_level_modulation_traced() {
             5,
             1,
             30,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         5
     );
@@ -235,7 +235,7 @@ fn dlf_level_modulation_traced() {
             0,
             1,
             50,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0
     );
@@ -244,7 +244,7 @@ fn dlf_level_modulation_traced() {
             7,
             1,
             50,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -255,7 +255,7 @@ fn dlf_level_modulation_traced() {
             4,
             3,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         4,
         "level 4 is untouched"
@@ -265,7 +265,7 @@ fn dlf_level_modulation_traced() {
             5,
             3,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7,
         "> 95: +2 below 6"
@@ -275,7 +275,7 @@ fn dlf_level_modulation_traced() {
             6,
             3,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0,
         ">= 6 goes to 0"
@@ -285,7 +285,7 @@ fn dlf_level_modulation_traced() {
             7,
             3,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0
     );
@@ -294,7 +294,7 @@ fn dlf_level_modulation_traced() {
             5,
             3,
             76,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6,
         "> 75: +1"
@@ -304,7 +304,7 @@ fn dlf_level_modulation_traced() {
             6,
             3,
             76,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -313,7 +313,7 @@ fn dlf_level_modulation_traced() {
             7,
             3,
             76,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0,
         "7 goes to 0"
@@ -323,7 +323,7 @@ fn dlf_level_modulation_traced() {
             7,
             3,
             75,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7,
         "75 is not > 75"
@@ -337,7 +337,7 @@ fn dlf_level_modulation_traced() {
             0,
             2,
             24,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6
     );
@@ -347,7 +347,7 @@ fn dlf_level_modulation_traced() {
             5,
             2,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -356,7 +356,7 @@ fn dlf_level_modulation_traced() {
             6,
             2,
             96,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0
     );
@@ -378,7 +378,7 @@ fn dlf_level_allintra_differs_from_default_at_most_presets() {
             true,
             InputCoeffLvl::Normal,
             0,
-            svtav1_encoder::reference::SvtReference::Hybrid3115,
+            svtav1_encoder::reference::SvtReference::Mainline431,
         );
         if ai != df {
             differing += 1;
@@ -426,7 +426,7 @@ fn dlf_level_rtc_traced() {
             true,
             0,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         3
     );
@@ -436,7 +436,7 @@ fn dlf_level_rtc_traced() {
             true,
             0,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6
     );
@@ -446,7 +446,7 @@ fn dlf_level_rtc_traced() {
             true,
             0,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -456,7 +456,7 @@ fn dlf_level_rtc_traced() {
             true,
             0,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0
     );
@@ -468,7 +468,7 @@ fn dlf_level_rtc_traced() {
             false,
             10,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         3
     );
@@ -479,7 +479,7 @@ fn dlf_level_rtc_traced() {
             false,
             96,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         0
     );
@@ -489,7 +489,7 @@ fn dlf_level_rtc_traced() {
             false,
             76,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         7
     );
@@ -499,7 +499,7 @@ fn dlf_level_rtc_traced() {
             false,
             10,
             4,
-            svtav1_encoder::reference::SvtReference::Hybrid3115
+            svtav1_encoder::reference::SvtReference::Mainline431
         ),
         6
     );

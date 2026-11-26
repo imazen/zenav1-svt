@@ -37,7 +37,11 @@ if [[ -f "$excl" ]]; then
 fi
 LOG="${TMPDIR:-$HOME/tmp}/cparity_ratchet.$ORACLE.$$.log"
 mkdir -p "$(dirname "$LOG")"
-SVT_ORACLE=$ORACLE CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/oracle-$ORACLE}" \
+api=$(tools/oracle field "$ORACLE" api)
+require_fork=0
+[[ "$api" == "fork" ]] && require_fork=1
+SVT_ORACLE=$ORACLE SVT_CREF_REQUIRE_FORK_API=$require_fork \
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/oracle-$ORACLE}" \
     cargo nextest run --no-fail-fast --color never -p zenav1-svt-encoder -p zenav1-svt-dsp \
     -E "$filt" >"$LOG" 2>&1
 rc=$?

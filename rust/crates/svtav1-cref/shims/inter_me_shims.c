@@ -66,12 +66,12 @@ void     svt_sad_loop_kernel_c(uint8_t* src, uint32_t src_stride, uint8_t* ref, 
 uint16_t svt_aom_get_scaled_picture_distance(uint16_t dist);
 
 #ifdef SVTAV1_CREF_ME_STATICS
-/* Exported in hybrid and mainline v4.2.0; Ghost Robot made them `static`,
-   so there they resolve through build.rs's globalized object. */
+/* Static in v4.3.1 (and Ghost Robot); resolves only through build.rs's
+   globalized object if the compiler didn't inline it. */
 void hme_level_2(MeContext* me_ctx, int16_t org_x, int16_t org_y, uint32_t block_width, uint32_t block_height,
                  EbPictureBufferDesc* ref_pic_ptr, int16_t sa_width, int16_t sa_height, int16_t hme_l1_sc_x,
                  int16_t hme_l1_sc_y, uint64_t* best_sad, int16_t* hme_l2_sc_x, int16_t* hme_l2_sc_y);
-uint32_t check_00_center(EbPictureBufferDesc* ref_pic_ptr, MeContext* me_ctx, uint32_t sb_origin_x,
+uint64_t check_00_center(EbPictureBufferDesc* ref_pic_ptr, MeContext* me_ctx, uint32_t sb_origin_x,
                          uint32_t sb_origin_y, uint32_t sb_width, uint32_t sb_height, int16_t* x_search_center,
                          int16_t* y_search_center, uint32_t zz_sad);
 #endif
@@ -227,7 +227,7 @@ uint32_t ref_me_check_00_center(const uint8_t* b64_src, uint32_t b64_src_stride,
     ctx->b64_src_stride      = b64_src_stride;
     ctx->me_early_exit_th    = me_early_exit_th;
     EbPictureBufferDesc* pic = me_make_pic(ref_alloc, ref_org, ref_stride, ref_w, ref_h, 0);
-    uint32_t r = check_00_center(pic, ctx, sb_origin_x, sb_origin_y, sb_width, sb_height, x_sc, y_sc, zz_sad);
+    uint32_t r = (uint32_t)check_00_center(pic, ctx, sb_origin_x, sb_origin_y, sb_width, sb_height, x_sc, y_sc, zz_sad);
     free(pic);
     free(ctx);
     return r;

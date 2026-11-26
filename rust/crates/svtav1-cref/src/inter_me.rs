@@ -421,6 +421,7 @@ pub fn me_statics_oracle_is_available() -> bool {
 /// C `hme_level_2` (motion_estimation.c:971). `ref_alloc` is the whole padded
 /// allocation and `ref_org` the index of pixel (0,0) inside it.
 /// `None` when the oracle cannot supply the symbol on this host.
+#[cfg_attr(not(me_statics), allow(unused_variables, unused_mut))]
 #[allow(clippy::too_many_arguments)]
 pub fn hme_level_2(
     b64_src: &[u8],
@@ -480,6 +481,7 @@ pub fn hme_level_2(
 /// C `check_00_center` (motion_estimation.c:1060). Returns
 /// `(hme_mv_sad, x_search_center, y_search_center)` or `None` when the
 /// oracle cannot supply the symbol on this host.
+#[cfg_attr(not(me_statics), allow(unused_variables, unused_mut))]
 #[allow(clippy::too_many_arguments)]
 pub fn check_00_center(
     b64_src: &[u8],

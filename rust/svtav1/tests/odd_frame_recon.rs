@@ -18,121 +18,105 @@ fn pristine_and_hybrid_chroma_reference_matches_c() {
         .chunks_exact(2)
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
         .collect();
-    let cases: [(u8, i8, &[u8], &[u8]); 4] = [
+    let cases: [(u8, i8, &[u8]); 4] = [
         (
             8,
             -1,
             include_bytes!("fixtures/reference_chroma/diag64-8-p-1-mainline.obu"),
-            include_bytes!("fixtures/reference_chroma/diag64-8-p-1-hybrid.obu"),
         ),
         (
             8,
             0,
             include_bytes!("fixtures/reference_chroma/diag64-8-p0-mainline.obu"),
-            include_bytes!("fixtures/reference_chroma/diag64-8-p0-hybrid.obu"),
         ),
         (
             10,
             -1,
             include_bytes!("fixtures/reference_chroma/diag64-10-p-1-mainline.obu"),
-            include_bytes!("fixtures/reference_chroma/diag64-10-p-1-hybrid.obu"),
         ),
         (
             10,
             0,
             include_bytes!("fixtures/reference_chroma/diag64-10-p0-mainline.obu"),
-            include_bytes!("fixtures/reference_chroma/diag64-10-p0-hybrid.obu"),
         ),
     ];
-    for (depth, preset, pristine, hybrid) in cases {
-        if preset == 0 {
-            assert_ne!(pristine, hybrid, "enabled metric witness at depth {depth}");
-        }
-        for (reference, golden) in [
-            (SvtReference::Mainline420, pristine),
-            (SvtReference::Hybrid3115, hybrid),
-        ] {
-            let mut p = EncodePipeline::new_with_preset(
-                64,
-                64,
-                NativePreset::new(preset).unwrap(),
-                RcConfig {
-                    mode: RcMode::Cqp,
-                    qp: 48,
-                    ..RcConfig::default()
-                },
-                0,
-                1,
-            )
-            .with_chroma_420(true)
-            .with_bit_depth(depth)
-            .with_recon_output(true);
-            p.reference = reference;
-            let (obu, expected) = if depth == 8 {
-                let obu = p
-                    .try_encode_frame_420(&raw8[..4096], &raw8[4096..5120], &raw8[5120..], 64)
-                    .unwrap();
-                (obu, crop(p.last_recon.as_ref().unwrap(), 64, 64, 64))
-            } else {
-                let obu = p
-                    .try_encode_frame_420_hbd(
-                        &raw10[..4096],
-                        &raw10[4096..5120],
-                        &raw10[5120..],
-                        64,
-                    )
-                    .unwrap();
-                let recon = crop(p.last_recon10_final.as_ref().unwrap(), 64, 64, 64)
-                    .into_iter()
-                    .flat_map(u16::to_le_bytes)
-                    .collect();
-                (obu, recon)
-            };
-            assert_eq!(obu, golden, "{reference:?} depth{depth} preset{preset}");
-            decode_eq(
-                &format!("reference-{reference:?}-{depth}-{preset}"),
-                &obu,
-                &expected,
+    for (depth, preset, golden) in cases {
+        let reference = SvtReference::Mainline431;
+        let mut p = EncodePipeline::new_with_preset(
+            64,
+            64,
+            NativePreset::new(preset).unwrap(),
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 48,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_chroma_420(true)
+        .with_bit_depth(depth)
+        .with_recon_output(true);
+        p.reference = reference;
+        let (obu, expected) = if depth == 8 {
+            let obu = p
+                .try_encode_frame_420(&raw8[..4096], &raw8[4096..5120], &raw8[5120..], 64)
+                .unwrap();
+            (obu, crop(p.last_recon.as_ref().unwrap(), 64, 64, 64))
+        } else {
+            let obu = p
+                .try_encode_frame_420_hbd(&raw10[..4096], &raw10[4096..5120], &raw10[5120..], 64)
+                .unwrap();
+            let recon = crop(p.last_recon10_final.as_ref().unwrap(), 64, 64, 64)
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            (obu, recon)
+        };
+        assert_eq!(obu, golden, "{reference:?} depth{depth} preset{preset}");
+        decode_eq(
+            &format!("reference-{reference:?}-{depth}-{preset}"),
+            &obu,
+            &expected,
+        );
+        if depth == 8 {
+            let encoder = AvifEncoder::new()
+                .with_quality(24.57)
+                .with_native_preset(NativePreset::new(preset).unwrap())
+                .with_reference(reference)
+                .with_color_space(2, 2, 2, false);
+            assert_eq!(AvifEncoder::quality_to_qp_static(24.57), 48);
+            assert_eq!(encoder.reference(), reference);
+            assert_eq!(
+                encoder
+                    .encode_yuv420(&raw8[..4096], &raw8[4096..5120], &raw8[5120..], 64, 64, 64)
+                    .unwrap()
+                    .data,
+                golden
             );
-            if depth == 8 {
-                let encoder = AvifEncoder::new()
-                    .with_quality(24.57)
-                    .with_native_preset(NativePreset::new(preset).unwrap())
-                    .with_reference(reference)
-                    .with_color_space(2, 2, 2, false);
-                assert_eq!(AvifEncoder::quality_to_qp_static(24.57), 48);
-                assert_eq!(encoder.reference(), reference);
-                assert_eq!(
-                    encoder
-                        .encode_yuv420(&raw8[..4096], &raw8[4096..5120], &raw8[5120..], 64, 64, 64)
-                        .unwrap()
-                        .data,
-                    golden
-                );
-            }
         }
     }
     // Monochrome is a Rust extension: the parity policy refuses it, while
-    // Mainline420 under the default policy encodes it (plan 3.7, owner-approved
+    // Mainline431 under the default policy encodes it (owner-approved
     // 2026-09-25).
     let gray = [128u8; 64 * 64];
     assert!(
         AvifEncoder::new()
             .with_policy(svtav1::avif::EncodingPolicy::SvtParity(
-                SvtReference::Mainline420
+                SvtReference::Mainline431
             ))
-            .with_reference(SvtReference::Mainline420)
+            .with_reference(SvtReference::Mainline431)
             .encode_y8(&gray, 64, 64, 64)
             .is_err()
     );
     assert!(
         AvifEncoder::new()
-            .with_reference(SvtReference::Mainline420)
+            .with_reference(SvtReference::Mainline431)
             .encode_y8(&gray, 64, 64, 64)
             .is_ok()
     );
     let mut incompatible = pipeline(64, 64, 0, 24.57, 8);
-    incompatible.reference = SvtReference::Mainline420;
+    incompatible.reference = SvtReference::Mainline431;
     incompatible.hdr.tx_bias = 1;
     assert!(
         incompatible

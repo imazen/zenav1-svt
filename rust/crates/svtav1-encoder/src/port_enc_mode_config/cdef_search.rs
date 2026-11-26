@@ -33,12 +33,14 @@ pub const TOTAL_STRENGTHS: usize = 64;
 /// i.e. `pri_strength_index * CDEF_SEC_STRENGTHS` (sec code 0).
 pub const PF_GI: [u8; 16] = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60];
 
+/// C `CDEF_QP_STRENGTH_OFF` — no QP-based strength derivation (`e6ff85f0d`, `pcs.h:555`).
+pub(crate) const CDEF_QP_STRENGTH_OFF: u8 = 0;
 /// C `CDEF_QP_STRENGTH_UV` — chroma takes the qp-derived strength while luma
-/// is searched (Ghost Robot `e6ff85f0d`, `pcs.h:556`).
-const CDEF_QP_STRENGTH_UV: u8 = 1;
+/// is searched (`e6ff85f0d`, `pcs.h:556`).
+pub(crate) const CDEF_QP_STRENGTH_UV: u8 = 1;
 /// C `CDEF_QP_STRENGTH_YUV` — luma and chroma both take the qp-derived
 /// strength (the `use_qp_strength` bool's equivalent).
-const CDEF_QP_STRENGTH_YUV: u8 = 2;
+pub(crate) const CDEF_QP_STRENGTH_YUV: u8 = 2;
 
 /// C `DEFAULT` — the `static_config` "not overridden, derive it" sentinel.
 pub const CONFIG_DEFAULT: i32 = -1;
@@ -146,7 +148,7 @@ pub fn set_cdef_search_controls(
     is_not_highest_layer: bool,
     reference: crate::reference::SvtReference,
 ) -> Option<CdefSearchControls> {
-    let gr = reference == crate::reference::SvtReference::GhostRobot;
+    let _ = reference;
     let mut c = CdefSearchControls::default();
     // C's shared tail for levels 1..=9: build the second-pass list by walking
     // the first-pass list outer and the deltas inner, mirror the first-pass
@@ -276,14 +278,10 @@ pub fn set_cdef_search_controls(
             c.use_reference_cdef_fs = i8::from(!is_not_highest_layer);
             c.search_best_ref_fs = u8::from(!is_base);
             c.subsampling_factor = 4;
-            // Ghost Robot e6ff85f0d: UV qp strength, skip_th flat 0.
-            c.skip_th = if gr || is_base { 0 } else { 80 };
+            // `e6ff85f0d` (shared in v4.3.1 & Ratchet): UV qp strength, skip_th flat 0.
+            c.skip_th = 0;
             c.uv_from_y = false;
-            if gr {
-                c.qp_strength_level = CDEF_QP_STRENGTH_UV;
-            } else {
-                c.use_qp_strength = false;
-            }
+            c.qp_strength_level = CDEF_QP_STRENGTH_UV;
         }
         // pf {0,15}, sf {+2}, chroma copied from luma.
         8 => {
@@ -292,13 +290,9 @@ pub fn set_cdef_search_controls(
             c.use_reference_cdef_fs = i8::from(!is_base);
             c.search_best_ref_fs = u8::from(!is_base);
             c.subsampling_factor = 4;
-            c.skip_th = if gr || is_base { 0 } else { 80 };
+            c.skip_th = 0;
             c.uv_from_y = true;
-            if gr {
-                c.qp_strength_level = CDEF_QP_STRENGTH_UV;
-            } else {
-                c.use_qp_strength = false;
-            }
+            c.qp_strength_level = CDEF_QP_STRENGTH_UV;
         }
         // Primary-only: no secondary candidates at all.
         9 => {
@@ -309,52 +303,29 @@ pub fn set_cdef_search_controls(
             c.use_reference_cdef_fs = i8::from(!is_base);
             c.search_best_ref_fs = u8::from(!is_base);
             c.subsampling_factor = 4;
-            c.skip_th = if gr || is_base { 0 } else { 80 };
+            c.skip_th = 0;
             c.uv_from_y = true;
-            if gr {
-                c.qp_strength_level = CDEF_QP_STRENGTH_UV;
-            } else {
-                c.use_qp_strength = false;
-            }
+            c.qp_strength_level = CDEF_QP_STRENGTH_UV;
         }
         // The qp fast path (`svt_pick_cdef_from_qp`): no candidate arrays are
         // written at all, so they keep the control set's prior contents.
         10 => {
             c.enabled = 1;
             c.use_reference_cdef_fs = 0;
-            c.skip_th = if gr || is_base { 0 } else { 80 };
-            if gr {
-                c.qp_strength_level = CDEF_QP_STRENGTH_YUV;
-            } else {
-                c.use_qp_strength = true;
-            }
+            c.skip_th = 0;
+            c.qp_strength_level = CDEF_QP_STRENGTH_YUV;
         }
         // C: `default: assert(0)`.
         _ => return None,
     }
 
-    // Normalize the two field spellings: Ghost Robot stores
-    // `qp_strength_level`; the older references store `use_qp_strength`.
-    if gr {
-        c.use_qp_strength = c.qp_strength_level == CDEF_QP_STRENGTH_YUV;
-    } else {
-        c.qp_strength_level = if c.use_qp_strength {
-            CDEF_QP_STRENGTH_YUV
-        } else {
-            0
-        };
-    }
+    c.use_qp_strength = c.qp_strength_level == CDEF_QP_STRENGTH_YUV;
 
     // "If chroma filters will be copied from luma, set chroma filters to -1 to
     // avoid testing" (enc_mode_config.c:1188-1196). Levels 8/9 already wrote
     // -1, so this is a no-op there; it exists for a config-forced level.
-    // Ghost Robot e6ff85f0d reads the LEVEL (`< YUV` — a UV-strength row
-    // still copies luma's list).
-    let below_yuv = if gr {
-        c.qp_strength_level < CDEF_QP_STRENGTH_YUV
-    } else {
-        !c.use_qp_strength
-    };
+    // `< CDEF_QP_STRENGTH_YUV` — a UV-strength row still copies luma's list.
+    let below_yuv = c.qp_strength_level < CDEF_QP_STRENGTH_YUV;
     if c.uv_from_y && below_yuv {
         for slot in 0..c.first_pass_fs_num as usize {
             c.default_first_pass_fs_uv[slot] = -1;
@@ -532,7 +503,7 @@ pub fn update_cdef_filters_on_ref_info(
         c.pred_uv_f = 0;
         c.first_pass_fs_num = 0;
         c.default_second_pass_fs_num = 0;
-        if c.pred_y_f == 0 && c.pred_uv_f == 0 {
+        if c.pred_y_f == 0 && c.pred_uv_f == 0 && c.qp_strength_level == CDEF_QP_STRENGTH_OFF {
             out.force_cdef_off = true;
         }
         return out;

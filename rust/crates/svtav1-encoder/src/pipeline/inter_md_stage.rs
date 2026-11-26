@@ -250,7 +250,7 @@ impl EncodePipeline {
                     // and masked-compound searches run at; the u16 arms are
                     // live wherever the ladder returns non-zero.
                     hbd_md: match bit_depth {
-                        10 if reference == crate::reference::SvtReference::GhostRobot => {
+                        10 if reference == crate::reference::SvtReference::Ratchet => {
                             let tl = pic_decision.as_ref().map_or(0, |p| p.temporal_layer_index);
                             if preset <= 5 {
                                 1

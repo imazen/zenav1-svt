@@ -20,33 +20,26 @@ two sides cannot silently disagree about the target.
 
 | name | C source | pairs with (Rust) | status |
 |---|---|---|---|
-| `hybrid-3115` | `reference/svt-av1` @ `3115c0c1b`, `SVT_HDR_MODE=OFF` | `Hybrid3115` + `SvtHdrMode::Mainline` | legacy (the default until 2026-09-25) |
-| `hybrid-3115-hdr` | same commit, `SVT_HDR_MODE=ON` | `Hybrid3115` + `SvtHdrMode::HdrFork` | legacy fork target (Chromedome only) |
-| `mainline-4.2.0` | `reference/svt-av1` @ `9292ec8e3` (upstream tag `v4.2.0`) | `Mainline420` | pristine mainline target |
-| `ghost-robot` | `reference/svt-av1-hdr` @ `9dabe3ca` (svt-av1-hdr 4.2 "Ghost Robot") | `GhostRobot` | fork target; replaces the hybrid |
+| `mainline-4.3.1` | `reference/svt-av1` @ `462771f87` (upstream tag `v4.3.1`) | `Mainline431` | pristine mainline target (default) |
+| `ratchet` | `reference/svt-av1-hdr` @ `421c65909` (SVT-AV1-HDR v4.3.1 "Ratchet", `pgo-build-2026-11-04-421c659`) | `Ratchet` | fork target (`HdrFork`) |
 
-The hybrid is **not** pristine mainline even with its HDR mode off: five of
-1,100 cells differ from v4.2.0 in independent-chroma ranking
-([PARITY-REFERENCE-AUDIT-2026-09-08.md](PARITY-REFERENCE-AUDIT-2026-09-08.md)).
-It stays only until the two real targets are gated, then retires with the
-in-house `SVT_HDR_MODE` patch it depends on.
+Historically the port also tracked `hybrid-3115*` (`3115c0c1b`), `mainline-4.2.0`
+(`9292ec8e3`), and `ghost-robot` (`9dabe3ca`); those rows are retired now that
+both live targets sit on `v4.3.1`.
 
 ## Switching
 
 ```sh
-SVT_ORACLE=ghost-robot tools/capture_c_trace/capture_c_trace ...   # C side
-SVT_ORACLE=ghost-robot target/release/examples/identity_run ...    # Rust side
+SVT_ORACLE=ratchet tools/capture_c_trace/capture_c_trace ...   # C side
+SVT_ORACLE=ratchet target/release/examples/identity_run ...    # Rust side
 tools/oracle list                   # names, pins, build state
-tools/oracle build ghost-robot      # materialise + build (idempotent)
-tools/oracle libdir ghost-robot     # where libSvtAv1Enc.a lives
+tools/oracle build ratchet          # ensure submodule build is current
+tools/oracle libdir ratchet         # where libSvtAv1Enc.a lives
 ```
 
-`SVT_ORACLE` unset means `mainline-4.2.0` (since 2026-09-25, plan 3.7), and
-the port defaults to `Mainline420` to match; `SVT_HDR_MODE=1` still means
-`hybrid-3115-hdr`, the fork oracle until Ghost Robot replaces it. The
-C-parity suite (`svtav1-cref`) still builds the hybrid by default, because its
-fork-feature tests need a fork oracle. A gate that pins byte-identity numbers
-must name its oracle explicitly in its header and its
+`SVT_ORACLE` unset means `mainline-4.3.1`, and the port defaults to
+`Mainline431` to match; `SVT_HDR_MODE=1` maps to `ratchet`. A gate that pins
+byte-identity numbers must name its oracle explicitly in its header and its
 output, the way refusal strings carry their date.
 
 `just cparity-oracle <name>` builds in `target/oracle-<name>` inside the
@@ -58,27 +51,25 @@ root, so one workspace silently runs the other's binaries (measured
 Under a `mainline`-API oracle the driver has no svt-av1-hdr config fields,
 so a fork knob such as `SVT_FORK_TX_BIAS` is refused (exit 2), never
 ignored. On the Rust side, `SvtReference::validate_hdr_config` refuses the
-same knobs for `Mainline420`, and `GhostRobot` refuses the mainline mode,
+same knobs for `Mainline431`, and `Ratchet` refuses the mainline mode,
 because the fork has none.
 
-Where each oracle stands (measured 2026-09-25, `i265`). Re-measure a row in
+Where each oracle stands (measured 2026-11-26, `i265`). Re-measure a row in
 the change that moves it.
 
 | oracle | still grid, 288 cells (`tools/oracle_still_grid.sh`) | function-level C parity (`just cparity-oracle`) |
 |---|---|---|
-| `mainline-4.2.0` | 288/288 (re-measured 2026-09-26); also `identity_full_8bit` 1100/1100, `bd10_photo_gate` 191/191, `bd10_nonflat_gate` 309/309 under `SVT_ORACLE=mainline-4.2.0` | 867/867, 8 fork-only tests excluded by the caller |
-| `ghost-robot` | 65/288 (2026-09-26, after noise normalization was confined to non-bypass presets; every cell's verdict pinned by `tools/still_grid_gate.sh` in CI shard 1) | 869/873 on main at `35252c34` (2026-09-26, re-measured in the main checkout); the 4 open divergences are pinned in `oracles/divergent/ghost-robot.txt` and checked by `tools/cparity_ratchet.sh` in CI shard 1 |
-| `hybrid-3115` | not run | 875/875 |
+| `mainline-4.3.1` | 288/288; also `identity_full_8bit` 1100/1100, `bd10_photo_gate` 191/191, `bd10_nonflat_gate` 309/309 under `SVT_ORACLE=mainline-4.3.1` | 866/866, 8 fork-only tests excluded by the caller |
+| `ratchet` | 70/288 (every cell's verdict pinned by `tools/still_grid_gate.sh` in CI shard 1) | 870/873 on main (`oracles/divergent/ratchet.txt`, checked by `tools/cparity_ratchet.sh` in CI shard 1) |
 
 ## How an oracle is built
 
-The two `hybrid-*` oracles build from the live `reference/svt-av1` working
-tree, because temporary C instrumentation is added there (and reverted
-before landing, per `AGENTS.md`). Every other oracle is **materialised** from
-its pinned commit with `git archive` into
-`$ZENAV1_ORACLE_CACHE/<name>-<commit>/` (default `~/.cache/zenav1-oracles`),
-built there, and stamped. A stamped build is reused. A changed pin is a new
-directory, so an old build can never answer for a new pin.
+Both live oracles (`mainline-4.3.1` in `reference/svt-av1` and `ratchet` in
+`reference/svt-av1-hdr`) build directly from their checked-out submodule trees
+into `Bin/Release/` and `Bin/ReleaseHdr/` (so `zenav1-svt-cref` and
+`tools/capture_c_trace` share the same CMake/Ninja artifacts). Temporary C
+instrumentation during debugging is allowed there and must be reverted before
+landing, per `AGENTS.md`.
 
 ## Bumping a pin
 

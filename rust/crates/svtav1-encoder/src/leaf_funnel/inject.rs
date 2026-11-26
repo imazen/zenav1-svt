@@ -347,7 +347,7 @@ pub(super) fn inject_candidates(
                         &mut v_pred10,
                         b.bd,
                     );
-                    if frame.reference == crate::reference::SvtReference::Mainline420 {
+                    if frame.reference == crate::reference::SvtReference::Mainline431 {
                         residual_variance_hbd(&b.u_src10, cw, 0, 0, &u_pred10, cw, chh)
                             + residual_variance_hbd(&b.v_src10, cw, 0, 0, &v_pred10, cw, chh)
                     } else {
@@ -388,7 +388,7 @@ pub(super) fn inject_candidates(
                         &mut nb_v,
                         &mut v_pred,
                     );
-                    if frame.reference == crate::reference::SvtReference::Mainline420 {
+                    if frame.reference == crate::reference::SvtReference::Mainline431 {
                         let offset = ccy * fx.c_stride + ccx;
                         u64::from(svtav1_dsp::variance::variance_diff(
                             &u_pred,
@@ -1150,7 +1150,7 @@ pub(super) fn inject_candidates(
                         h,
                     )
                 } else if mds0_use_hadamard {
-                    hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h, frame.reference)
+                    hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                 } else {
                     residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
                 };
@@ -1488,7 +1488,7 @@ pub(super) fn inject_candidates(
                         h,
                     )
                 } else if mds0_use_hadamard {
-                    hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h, frame.reference)
+                    hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                 } else {
                     residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
                 }
@@ -1933,7 +1933,7 @@ pub(super) fn inject_candidates(
                             h,
                         )
                     } else if mds0_use_hadamard {
-                        hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h, frame.reference)
+                        hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                     } else {
                         residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
                     }
@@ -2296,7 +2296,7 @@ pub(super) fn inject_candidates(
                         h,
                     )
                 } else if mds0_use_hadamard {
-                    hadamard_satd_hbd(blk_y_src10, w, 0, &c.y_pred10, w, h, frame.reference)
+                    hadamard_satd_hbd(blk_y_src10, w, 0, &c.y_pred10, w, h)
                 } else {
                     residual_variance_hbd(blk_y_src10, w, 0, 0, &c.y_pred10, w, h)
                 };

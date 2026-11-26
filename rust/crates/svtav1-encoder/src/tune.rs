@@ -307,18 +307,11 @@ pub fn lf_sharpness_for_tune(sharpness: u8, tune: u8, base_qindex: u8) -> u8 {
     }
 }
 
-/// Fork rc chroma-boost tune arms (rc_crf_cqp.c:565, SVT_HDR_MODE path) —
-/// the delta applied to `chroma_qindex` BEFORE the tune-independent
-/// boosts (which chroma_q.rs already carries). `adj` = the pre-adjustment
-/// chroma qindex (C `chroma_qindex_adjustment`).
+/// Ratchet rc chroma-boost tune arm (`reference/svt-av1-hdr` `rc_crf_cqp.c:550-558`) —
+/// for 4:2:0 only `TUNE_IQ` adjusts `chroma_qindex`/`chroma_ac_qindex` before the
+/// CICP rampdowns and plane offsets (`TUNE_SSIM` chroma boost was removed in Ratchet).
 pub fn tune_chroma_boost(tune: u8, adj: i32) -> i32 {
     match tune {
-        TUNE_SSIM => {
-            let t2 = (adj - 48).max(0) as f64;
-            // C: rint(pow(t2, 1.4) / 9.0) — round-half-to-even.
-            let v = (t2.powf(1.4) / 9.0).round_ties_even() as i32;
-            v.clamp(0, 12)
-        }
         TUNE_IQ => (adj / 2 - 14).clamp(0, 12),
         _ => 0,
     }
@@ -352,8 +345,7 @@ mod tests {
     fn chroma_boost_arms() {
         assert_eq!(tune_chroma_boost(TUNE_IQ, 60), 12); // 60/2-14=16 -> clip 12
         assert_eq!(tune_chroma_boost(TUNE_IQ, 20), 0); // 20/2-14=-4 -> 0
-        assert_eq!(tune_chroma_boost(TUNE_SSIM, 40), 0); // t2=0
-        assert!(tune_chroma_boost(TUNE_SSIM, 120) > 0);
+        assert_eq!(tune_chroma_boost(TUNE_SSIM, 120), 0);
         assert_eq!(tune_chroma_boost(TUNE_PSNR, 200), 0);
     }
 

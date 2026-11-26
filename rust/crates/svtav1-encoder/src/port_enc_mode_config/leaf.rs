@@ -68,8 +68,8 @@ pub fn get_gm_core_level(
     if !super_res_off {
         return 0;
     }
-    // Ghost Robot 85842c43c: `<= ENC_MRP -> 1` ahead of `<= ENC_MR -> 2`.
-    if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRP {
+    // Ratchet 85842c43c: `<= ENC_MRP -> 1` ahead of `<= ENC_MR -> 2`.
+    if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRP {
         return 1;
     }
     if enc_mode <= MR {
@@ -114,21 +114,22 @@ pub fn get_max_can_count(
     rtc: bool,
     reference: crate::reference::SvtReference,
 ) -> u16 {
-    // Ghost Robot 85842c43c: `<= ENC_MRS -> 2500` ahead of the rtc split.
-    if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
+    // Ratchet 85842c43c: `<= ENC_MRS -> 2500` ahead of the rtc split.
+    if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS {
         return 2500;
     }
     if rtc {
+        // C `#if RTC_INTRABC` adds `RTC_INTRABC_CAND_HEADROOM` (+8) to each tier.
         if enc_mode <= M7 {
-            150
+            158
         } else if enc_mode <= M8 {
-            75
+            83
         } else if enc_mode <= M10 {
-            65
+            73
         } else if enc_mode <= M11 {
-            15
+            23
         } else {
-            10
+            18
         }
     } else if enc_mode <= M1 {
         1225
@@ -231,7 +232,7 @@ pub fn get_nsq_geom_level_default(
     coeff_lvl: InputCoeffLvl,
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    if reference == crate::reference::SvtReference::GhostRobot {
+    if reference == crate::reference::SvtReference::Ratchet {
         if enc_mode <= MRP {
             return 1;
         }
@@ -320,7 +321,7 @@ pub fn get_nsq_search_level_default(
     // Ghost Robot's `85842c43c` (research presets -3/-2) prepends MRS/MRP
     // arms and re-bands M1 (6) and M2 (7 — mainline reached 7 via `<= M2`
     // without the M1 split).
-    let mut nsq_search_level: i32 = if reference == crate::reference::SvtReference::GhostRobot {
+    let mut nsq_search_level: i32 = if reference == crate::reference::SvtReference::Ratchet {
         if enc_mode <= MRS {
             1
         } else if enc_mode <= MRP {
@@ -570,8 +571,8 @@ pub fn get_nic_level_default(
     is_base: bool,
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    // Ghost Robot 85842c43c: `<= ENC_MRS -> 0`, `<= ENC_MRP -> 1`.
-    if reference == crate::reference::SvtReference::GhostRobot {
+    // Ratchet 85842c43c: `<= ENC_MRS -> 0`, `<= ENC_MRP -> 1`.
+    if reference == crate::reference::SvtReference::Ratchet {
         if enc_mode <= MRS {
             return 0;
         }
@@ -909,8 +910,8 @@ pub fn dlf_level_modulation(
     ref_skip_percentage: u8,
     reference: crate::reference::SvtReference,
 ) -> u8 {
+    let _ = reference;
     let mut dlf_level = default_dlf_level;
-    let gr = reference == crate::reference::SvtReference::GhostRobot;
 
     if modulation_mode == 1 || modulation_mode == 2 {
         if ref_skip_percentage < 25 {
@@ -934,21 +935,9 @@ pub fn dlf_level_modulation(
 
     if (modulation_mode == 2 || modulation_mode == 3) && dlf_level > 4 {
         if ref_skip_percentage > 95 {
-            dlf_level = if gr {
-                7
-            } else if dlf_level >= 6 {
-                0
-            } else {
-                dlf_level + 2
-            };
+            dlf_level = if dlf_level >= 6 { 0 } else { dlf_level + 2 };
         } else if ref_skip_percentage > 75 {
-            dlf_level = if gr {
-                7.min(dlf_level + 1)
-            } else if dlf_level == 7 {
-                0
-            } else {
-                dlf_level + 1
-            };
+            dlf_level = if dlf_level == 7 { 0 } else { dlf_level + 1 };
         }
     }
 
@@ -959,11 +948,9 @@ pub fn dlf_level_modulation(
 ///
 /// Differs from `get_dlf_level_allintra` at nearly every preset and feeds the
 /// frame header's `loop_filter_level` directly.
-/// Ghost Robot `b4c85f8f5` ("Fix severe blocking with >=P8 in high CRFs")
-/// rewrote the video ladder: `<= M2 -> 1` (was `<= M0`), a new
-/// `<= M5 -> 3` band, `<= M9`'s last-layer arm 0 -> 7, the `<= M11` arm's
-/// `coeff_lvl`/`is_not_last_layer` detail collapsed to `is_base ? 6 : 7`,
-/// and the > M11 tail 0 -> 7.
+/// Ratchet keeps `<= M2 -> 1` and `<= M5 -> 3` from the earlier fork ladder,
+/// while reverting `dlf_level_modulation`, `M8..M13`, and `get_dlf_level_rtc`
+/// back to mainline.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn get_dlf_level_default(
@@ -979,14 +966,14 @@ pub fn get_dlf_level_default(
     let mut dlf_level: u8;
     // 0: off, 1: only towards bd-rate, 2: both sides, 3: only towards speed.
     let mut modulation_mode: u8 = 0;
-    let gr = reference == crate::reference::SvtReference::GhostRobot;
+    let ratchet = reference == crate::reference::SvtReference::Ratchet;
 
     if fast_decode <= 1 || resolution <= ResolutionRange::R360p {
-        if (gr && enc_mode <= M2) || (!gr && enc_mode <= M0) {
+        if (ratchet && enc_mode <= M2) || (!ratchet && enc_mode <= M0) {
             dlf_level = 1;
         } else if enc_mode <= M3 {
             dlf_level = 2;
-        } else if gr && enc_mode <= M5 {
+        } else if ratchet && enc_mode <= M5 {
             dlf_level = 3;
         } else if enc_mode <= M6 {
             dlf_level = if is_not_last_layer != 0 { 3 } else { 6 };
@@ -994,20 +981,10 @@ pub fn get_dlf_level_default(
             dlf_level = if is_not_last_layer != 0 { 3 } else { 6 };
             modulation_mode = 3;
         } else if enc_mode <= M9 {
-            dlf_level = if is_not_last_layer != 0 {
-                6
-            } else if gr {
-                7
-            } else {
-                0
-            };
+            dlf_level = if is_not_last_layer != 0 { 6 } else { 0 };
             modulation_mode = 3;
         } else if enc_mode <= M11 {
-            dlf_level = if gr {
-                // b4c85f8f5 dropped the `coeff_lvl`/`is_not_last_layer`
-                // split: `is_base ? 6 : 7`.
-                if is_base { 6 } else { 7 }
-            } else if coeff_lvl == InputCoeffLvl::High {
+            dlf_level = if coeff_lvl == InputCoeffLvl::High {
                 if is_base { 6 } else { 0 }
             } else if is_base {
                 6
@@ -1018,7 +995,7 @@ pub fn get_dlf_level_default(
             };
             modulation_mode = 3;
         } else {
-            dlf_level = if gr { 7 } else { 0 };
+            dlf_level = 0;
             modulation_mode = 3;
         }
     } else if enc_mode <= M6 {
@@ -1050,6 +1027,7 @@ pub fn get_dlf_level_rtc(
     hierarchical_levels: u32,
     reference: crate::reference::SvtReference,
 ) -> u8 {
+    let _ = hierarchical_levels;
     let mut dlf_level: u8;
     let modulation_mode: u8;
     if enc_mode <= M7 {
@@ -1062,15 +1040,7 @@ pub fn get_dlf_level_rtc(
         dlf_level = 7;
         modulation_mode = 3;
     } else {
-        // Ghost Robot b4c85f8f5: a flat (hierarchical_levels == 0) GOP still
-        // kills DLF, but a real hierarchy takes 7 — mainline tails to 0.
-        dlf_level = if reference == crate::reference::SvtReference::GhostRobot
-            && hierarchical_levels != 0
-        {
-            7
-        } else {
-            0
-        };
+        dlf_level = 0;
         modulation_mode = 3;
     }
     if !is_base {
@@ -1347,8 +1317,8 @@ pub fn set_pic_pd0_lvl_allintra(enc_mode: i8, super_block_size: u16) -> u8 {
 /// (`svt_aom_sig_deriv_pre_analysis_scs`).
 #[must_use]
 pub fn get_inter_compound_level(enc_mode: i8, reference: crate::reference::SvtReference) -> u8 {
-    // Ghost Robot 85842c43c: `<= ENC_MRS -> 1` ahead of `<= M0 -> 3`.
-    if reference == crate::reference::SvtReference::GhostRobot && enc_mode <= MRS {
+    // Ratchet 85842c43c: `<= ENC_MRS -> 1` ahead of `<= M0 -> 3`.
+    if reference == crate::reference::SvtReference::Ratchet && enc_mode <= MRS {
         return 1;
     }
     if enc_mode <= M0 {
@@ -1508,17 +1478,6 @@ pub fn is_ref_same_size(
     frame_height: u16,
     reference: crate::reference::SvtReference,
 ) -> bool {
-    if reference == crate::reference::SvtReference::GhostRobot {
-        return is_b_slice && ref_present && ref_width == frame_width && ref_height == frame_height;
-    }
-    if is_not_scaled {
-        return true;
-    }
-    if !is_b_slice {
-        return false;
-    }
-    if !ref_present {
-        return false;
-    }
-    ref_width == frame_width && ref_height == frame_height
+    let _ = (is_not_scaled, reference);
+    is_b_slice && ref_present && ref_width == frame_width && ref_height == frame_height
 }

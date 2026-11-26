@@ -57,7 +57,7 @@ fn allintra_flattening_matches_the_ladder() {
             level,
             true,
             true,
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         )
         .unwrap();
         assert!(!ctrls.use_qp_strength, "preset {preset} level {level}");
@@ -87,7 +87,7 @@ fn allintra_flattening_matches_the_ladder() {
                 level,
                 true,
                 true,
-                crate::reference::SvtReference::Hybrid3115
+                crate::reference::SvtReference::Mainline431
             )
             .unwrap()
             .use_qp_strength
@@ -110,7 +110,7 @@ fn key_frame_ref_fields_are_inert() {
             level,
             true,
             true,
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         )
         .unwrap();
         assert_eq!(c.use_reference_cdef_fs, 0, "level {level}");

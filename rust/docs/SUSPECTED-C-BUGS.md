@@ -1194,10 +1194,7 @@ Do not "fix" (b) without re-measuring.
 
 ## 26. The AVX2 resize leaves emit a FIXED-WIDTH block, so they overrun the caller and disagree with their own `_c` twins below one block
 
-**Status: AVOIDED (the port ports the `_c` ladder; the cref shim pins C's
-resize dispatch to the `_c` tier so the differential compares like with like).
-The divergence itself is MEASURED and pinned by
-`c_parity_resize_avx2_divergence.rs`.**
+**Status: FIXED UPSTREAM in SVT-AV1 `v4.3.1` (`462771f87` + highbd `332ff9366`) for `svt_av1_down2_symeven_avx2` (re-measured 2026-11-26 on `i265`: exact `len / 2` write extent and exact value parity across `2..=128`, pinned in `c_parity_resize_avx2_divergence.rs`). `svt_av1_resize_plane_avx2` / `_c` RTCD pinning in `refmgmt_shims.c` remains in place until separately re-audited.**
 
 `ASM_AVX2/resize_avx2.c:822` `svt_av1_down2_symeven_avx2` opens with
 
@@ -1505,7 +1502,7 @@ sizes were probed against C at all.
 
 ## 31. Nonidentity quantization matrices at QP 0 disagree with lossless decoding
 
-**Status: AVOIDED in the production pipeline; raw matrix helpers stay C-exact.**
+**Status: FIXED upstream in v4.3.1 (`37ea0a71b`); AVOIDED in the production pipeline; raw matrix helpers stay C-exact.**
 
 `svt_aom_quantize_inv_quantize` (`full_loop.c:1660-1666`) selects matrix weights
 from `using_qmatrix` without excluding lossless segments. The corresponding

@@ -21,9 +21,9 @@ that has not moved its pin, so the gate is the current number:
 - Low delay, real video: `tools/video_census_gate.sh` — 6 public-domain
   derf clips x {128,256} x qp {20,40,55} x presets -1..13, 8 frames; each
   cell's first differing temporal unit is pinned in
-  `tools/pins/video_census.tsv`. 244/540 were identical at the census,
-  295/540 after the per-SB inter rate reseed (2026-09-29); the pins hold
-  the current count. The video arm's `chroma_level` on key frames
+  `tools/pins/video_census.tsv` (**298/540** byte-identical on `mainline-4.3.1`,
+  `0 TU0`, `2026-11-26` on `i265`; previously 244/540 at initial census and
+  295/540 on `mainline-4.2.0` after per-SB inter rate reseed). The video arm's `chroma_level` on key frames
   (`801d103f`), its preset -1 qp-scaler bits (`b0e7cbe5`), the p7 split
   walk's early exit (`aae52a01`) and the tx-size rate gated on
   `TX_MODE_SELECT` (`77d4d3ce`) made every KEY frame on the grid
@@ -32,16 +32,15 @@ that has not moved its pin, so the gate is the current number:
   which come first in the tile, so the upstream decision is not yet
   known); plan 3.8 (b).
 - TPL under random access (`aq_mode` 2) and low-delay CBR:
-  `tools/rc_tpl_gate.sh` — TPL 5/8 synthetic cells identical; CBR 0/8
-  (every cell differs from the key frame's qp, where C spends more bits).
+  `tools/rc_tpl_gate.sh` — TPL 6/17 byte-identical (`rc_tpl_gate.sh` 17/17); CBR
+  differs from the key frame's qp, where C spends more bits.
 - SB128 stills (C selects 128 above 240p at presets <= 1): 64/64 identical
   on 8 CID22 512x512 photos x qp {20,40,55,63} x presets {0,1}, with C's
   SB128 confirmed per cell — the port's forced SPLIT at the 128 level
   matches C there. Video at SB128 (MR, or <= M5 at qp > 57) is
   unmeasured: the clips stop at 256x256.
-- Ghost Robot: stills 65/288 after `eee60fd8` (`tools/still_grid_gate.sh ghost-robot`),
-  real video 0/36, every cell differing in the key frame
-  (`benchmarks/video_parity_census_gr_2026-09-26.meta`).
+- Ratchet (`SVT-AV1-HDR v4.3.1`): stills 70/288 (`tools/still_grid_gate.sh ratchet`),
+  C-parity 870/873 (`tools/cparity_ratchet.sh ratchet`), HDR bd10 64/64 (`tools/hdr_bd10_gate.sh`).
 
 ## Random-access stream bytes — 2026-09-24
 

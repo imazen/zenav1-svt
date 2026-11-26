@@ -247,7 +247,7 @@ pub(super) fn run_mds1(
                     intra_dir,
                     coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                     tx_bias: frame.tx_bias,
-                    ac_bias_eff: if frame.reference == crate::reference::SvtReference::GhostRobot {
+                    ac_bias_eff: if frame.reference == crate::reference::SvtReference::Ratchet {
                         frame.ac_bias_eff
                     } else {
                         0.0
@@ -670,7 +670,7 @@ fn lossless_mds1_txbs_hbd(
                 intra_dir,
                 coeff_rate_est_lvl: cfg.coeff_rate_est_lvl,
                 tx_bias: frame.tx_bias,
-                ac_bias_eff: if frame.reference == crate::reference::SvtReference::GhostRobot {
+                ac_bias_eff: if frame.reference == crate::reference::SvtReference::Ratchet {
                     frame.ac_bias_eff
                 } else {
                     0.0

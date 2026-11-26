@@ -885,6 +885,53 @@ pub fn rc_pick_q_and_bounds_no_stats_cbr(
     Some(q)
 }
 
+/// C `intermediate_layer_qindex` (rc_vbr_cbr.c:1131, `93165b52a`):
+/// VBR intermediate-layer qindex cascade starting from the reference qindex
+/// and stepping toward the recent leaf qindex once per temporal layer between
+/// the frame and its reference. Returns `None` if `refs` has no L0 slot 0.
+#[must_use]
+fn intermediate_layer_qindex(
+    rc: &RateControl,
+    scs: &SeqRc,
+    frame: &FrameRc,
+    refs: &RefLists<'_>,
+) -> Option<i32> {
+    let hl = usize::from(frame.hierarchical_levels);
+    let leaf_q = (rc.leaf_qindex_avg + 0.5) as i32;
+    let l0 = refs.get(RefList::List0 as usize, 0)?;
+    let mut ref_q = i32::from(l0.base_q_idx);
+    let mut ref_tl = l0.tmp_layer_idx;
+    if frame.is_b_slice
+        && refs.l1_count_try != 0
+        && let Some(l1) = refs.get(RefList::List1 as usize, 0)
+    {
+        ref_q = ref_q.max(i32::from(l1.base_q_idx));
+        ref_tl = ref_tl.max(l1.tmp_layer_idx);
+    }
+    let mut w1 = NON_BASE_QINDEX_WEIGHT_REF[hl];
+    let mut w2 = NON_BASE_QINDEX_WEIGHT_WQ[hl];
+    if scs.hierarchical_levels == 2 {
+        w2 /= 2;
+    }
+    if hl == 5 {
+        w1 += frame.ref_intra_percentage;
+    }
+    let mut q = ref_q;
+    let steps = i32::from(frame.temporal_layer_index) - i32::from(ref_tl);
+    for _ in 0..steps.max(0) {
+        q = (w1 * q + w2 * leaf_q + (w1 + w2) / 2) / (w1 + w2);
+    }
+    q = q.max(ref_q);
+    // C `clamp(q, rc->best_quality, rc->worst_quality)` == `CLIP3`.
+    Some(if q < rc.best_quality {
+        rc.best_quality
+    } else if q > rc.worst_quality {
+        rc.worst_quality
+    } else {
+        q
+    })
+}
+
 /// C `rc_pick_q_and_bounds` (rc_vbr_cbr.c:1187) — the VBR (second-pass) arm.
 ///
 /// Base-layer frames derive `active_best_quality` from `r0` through the qstep
@@ -968,7 +1015,7 @@ pub fn rc_pick_q_and_bounds(
     active_best_quality = adjusted.best;
     active_worst_quality = adjusted.worst;
 
-    let q = get_q(
+    let mut q = get_q(
         rc,
         cfg,
         scs,
@@ -977,6 +1024,19 @@ pub fn rc_pick_q_and_bounds(
         active_worst_quality,
         active_best_quality,
     );
+
+    // `93165b52a`: intermediate layers blend the rate-controlled qindex (3:5)
+    // with the CRF-style cascade anchored on the recent leaf qindex.
+    if frame.temporal_layer_index > 0
+        && !frame.is_highest_layer
+        && rc.leaf_qindex_valid
+        && !frame.is_intra_only()
+        && let Some(cascade_q) = intermediate_layer_qindex(rc, scs, frame, refs)
+    {
+        q = (5 * cascade_q + 3 * q + 4) / 8;
+        active_best_quality = q;
+        active_worst_quality = q;
+    }
 
     // Special case when we are targeting the max allowed rate.
     if frame.this_frame_target >= rc.max_frame_bandwidth && q > active_worst_quality {
@@ -1145,6 +1205,15 @@ pub fn rc_calc_qindex_rate_control(
 
     new_qindex = st::clamp_qindex(scs, new_qindex);
 
+    if cfg.mode == AomRcMode::Vbr && frame.temporal_layer_index > 0 && frame.is_highest_layer {
+        rc.leaf_qindex_avg = if rc.leaf_qindex_valid {
+            0.5 * rc.leaf_qindex_avg + 0.5 * f64::from(new_qindex)
+        } else {
+            f64::from(new_qindex)
+        };
+        rc.leaf_qindex_valid = true;
+    }
+
     if cfg.mode == AomRcMode::Cbr {
         // CR is not used in the qindex derivation, so compute it all here.
         cyclic_refresh_init(rc, scs, frame, slice_type, cr_sb_end, cr);
@@ -1165,4 +1234,176 @@ pub fn rc_calc_qindex_rate_control(
 
     frame.base_q_idx = new_qindex;
     Some(new_qindex)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::port_rc_process::FrameUpdateType;
+    use crate::port_rc_vbr_cbr_state::{CyclicRefresh, FrameType};
+
+    #[test]
+    fn vbr_intermediate_layer_cascade_tracks_leaf_qindex_and_blends() {
+        let mut rc = RateControl {
+            avg_frame_bandwidth: 83_333,
+            prev_avg_frame_bandwidth: 80_000,
+            max_frame_bandwidth: 833_330,
+            optimal_buffer_level: 625_000,
+            maximum_buffer_size: 900_000,
+            buffer_level: 625_000,
+            bits_off_target: 625_000,
+            rate_correction_factors: [1.0; 7],
+            avg_frame_qindex: [100, 120],
+            last_q: [40, 45],
+            worst_quality: 255,
+            best_quality: 0,
+            active_worst_quality: 180,
+            active_best_quality: [30, 40, 50, 60, 70, 80, 90],
+            last_boosted_qindex: 96,
+            kf_boost: 2300,
+            gfu_boost: 2000,
+            frames_to_key: 40,
+            frames_since_key: 30,
+            avg_frame_low_motion: 70,
+            ..Default::default()
+        };
+        let cfg = RateControlCfg {
+            mode: AomRcMode::Vbr,
+            ..Default::default()
+        };
+        let scs = SeqRc {
+            encoder_bit_depth: 8,
+            intra_period_length: 64,
+            hierarchical_levels: 3,
+            min_qp_allowed: 1,
+            max_qp_allowed: 63,
+            super_block_size: 64,
+            sb_total_count: 510,
+            passes: 1,
+            ..Default::default()
+        };
+        let twopass = TwoPassRc {
+            total_stats_count: 300,
+            ..Default::default()
+        };
+        let refs_l0 = [RefPicRc {
+            tmp_layer_idx: 0,
+            slice_type: SliceType::B,
+            pcs_slice_type: SliceType::B,
+            ref_poc: 0,
+            base_q_idx: 100,
+            pcs_r0: 0.3,
+            obj_r0: 0.3,
+        }];
+        let refs = RefLists {
+            l0: &refs_l0,
+            l1: &[],
+            l0_count_try: 1,
+            l1_count_try: 0,
+        };
+        let me_cur = [1000u32; 4];
+        let me_ref = [900u32; 4];
+        let me = MeDistortion {
+            ref_l0: &me_ref,
+            cur: &me_cur,
+        };
+
+        // Highest-layer leaf updates leaf_qindex_avg.
+        let mut leaf_frame = FrameRc {
+            picture_number: 1,
+            frame_offset: 1,
+            frame_type: FrameType::Inter,
+            showable_frame: true,
+            update_type: FrameUpdateType::Lf,
+            transition_present: -1,
+            temporal_layer_index: 3,
+            hierarchical_levels: 3,
+            is_highest_layer: true,
+            is_b_slice: true,
+            layer_depth: 4,
+            frame_width: 1920,
+            frame_height: 1080,
+            superres_upscaled_width: 1920,
+            this_frame_target: 83_333,
+            b64_total_count: 4,
+            r0: 0.25,
+            ..Default::default()
+        };
+        let mut cr_sb_end = 0u32;
+        let mut cr = CyclicRefresh::default();
+        let leaf_q = rc_calc_qindex_rate_control(
+            &mut rc,
+            &cfg,
+            &scs,
+            &twopass,
+            &mut leaf_frame,
+            &refs,
+            SliceType::B,
+            Some(me),
+            &mut cr_sb_end,
+            &mut cr,
+            |_| {},
+        )
+        .unwrap();
+        assert!(rc.leaf_qindex_valid);
+        assert_eq!(rc.leaf_qindex_avg, f64::from(leaf_q));
+
+        // Second leaf averages 50/50.
+        let leaf_q2 = rc_calc_qindex_rate_control(
+            &mut rc,
+            &cfg,
+            &scs,
+            &twopass,
+            &mut leaf_frame,
+            &refs,
+            SliceType::B,
+            Some(me),
+            &mut cr_sb_end,
+            &mut cr,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            rc.leaf_qindex_avg,
+            0.5 * f64::from(leaf_q) + 0.5 * f64::from(leaf_q2)
+        );
+
+        // Intermediate layer (tl=1, !is_highest_layer): blended 5:3 with cascade_q.
+        let mut mid_frame = FrameRc {
+            picture_number: 2,
+            frame_offset: 2,
+            frame_type: FrameType::Inter,
+            showable_frame: true,
+            update_type: FrameUpdateType::IntnlArf,
+            transition_present: -1,
+            temporal_layer_index: 1,
+            hierarchical_levels: 3,
+            is_highest_layer: false,
+            is_b_slice: true,
+            layer_depth: 2,
+            frame_width: 1920,
+            frame_height: 1080,
+            superres_upscaled_width: 1920,
+            this_frame_target: 83_333,
+            b64_total_count: 4,
+            r0: 0.25,
+            ..Default::default()
+        };
+        let mut rc_no_cascade = rc.clone();
+        rc_no_cascade.leaf_qindex_valid = false;
+        let mut mid_no_cascade = mid_frame;
+        let base_q = rc_pick_q_and_bounds(
+            &mut rc_no_cascade,
+            &cfg,
+            &scs,
+            &twopass,
+            &mut mid_no_cascade,
+            &refs,
+        );
+        let cascade_q = intermediate_layer_qindex(&rc, &scs, &mid_frame, &refs).unwrap();
+        let got_mid = rc_pick_q_and_bounds(&mut rc, &cfg, &scs, &twopass, &mut mid_frame, &refs);
+        assert_eq!(got_mid, (5 * cascade_q + 3 * base_q + 4) / 8);
+        assert_eq!(mid_frame.bottom_index, got_mid);
+        assert_eq!(mid_frame.top_index, got_mid);
+    }
 }

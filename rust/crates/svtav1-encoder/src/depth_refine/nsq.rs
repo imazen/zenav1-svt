@@ -165,7 +165,7 @@ impl NsqCfg {
             cli_qp,
             crate::quant::CoeffLvl::Normal,
             0,
-            crate::reference::SvtReference::Hybrid3115,
+            crate::reference::SvtReference::Mainline431,
         )
     }
 

@@ -1,9 +1,10 @@
 # Working in zenav1-svt
 
-A safe-Rust (`#![forbid(unsafe_code)]`) port of SVT-AV1 v4.2.0. The Rust
-workspace is `rust/`; the C reference is the `reference/svt-av1` submodule and
-is read-only except for temporary instrumentation, which must be reverted
-before the change lands.
+A safe-Rust (`#![forbid(unsafe_code)]`) port of SVT-AV1 v4.3.1 (plus opt-in
+SVT-AV1-HDR v4.3.1 "Ratchet"). The Rust workspace is `rust/`; the C reference
+submodules are `reference/svt-av1` and `reference/svt-av1-hdr` and are
+read-only except for temporary instrumentation, which must be reverted before
+the change lands.
 
 ## Read in this order
 

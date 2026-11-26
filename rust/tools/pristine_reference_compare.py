@@ -42,7 +42,7 @@ def main():
         "scope": "default still CQP 420; no unrecorded coding overrides",
         "timing_claim": False,
         "rust_runner": str(args.rust_runner.resolve(strict=True)) if args.rust_runner else None,
-        "rust_reference": "svt-mainline-4.2.0-9292ec8e32bce26f781f277ec8739b53426c4300" if args.rust_runner else None,
+        "rust_reference": "svt-mainline-4.3.1-462771f87694e959cc1d3f9addde23d7015662e3" if args.rust_runner else None,
     }
     (output / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     failures = 0
@@ -76,7 +76,7 @@ def main():
                 row["rust_argv"] = rust_argv
                 row["baseline_rust_sha256"] = row.pop("rust_sha256")
                 rust_env = dict(env, SVTAV1_BD=settings["bit_depth"],
-                                SVTAV1_REFERENCE="svt-mainline-4.2.0-9292ec8e32bce26f781f277ec8739b53426c4300")
+                                SVTAV1_REFERENCE="svt-mainline-4.3.1-462771f87694e959cc1d3f9addde23d7015662e3")
                 with (dest / "rust.log").open("wb") as log:
                     try:
                         result = subprocess.run(rust_argv, env=rust_env, cwd=runner.parent.parent,

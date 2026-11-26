@@ -112,6 +112,9 @@ fn get_perpixel_variance_matches_c() {
 
 #[test]
 fn get_mean_and_perpixel_variance_matches_c() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut cells = 0usize;
     let mut means: Vec<u32> = Vec::new();
     for &(bsize, bw, bh) in SIZES {
@@ -139,6 +142,9 @@ fn get_mean_and_perpixel_variance_matches_c() {
 
 #[test]
 fn get_perceptual_perpixel_variance_matches_c() {
+    if !svtav1_cref::fork_api_oracle_is_available() {
+        return;
+    }
     let mut cells = 0usize;
     let mut boosted = 0usize;
     for &(bsize, bw, bh) in SIZES {

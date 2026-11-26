@@ -11,12 +11,13 @@
 #   tools/oracle field  NAME COLUMN   one registry column
 #
 # NAME defaults to the active oracle: $SVT_ORACLE if set; otherwise the legacy
-# switch SVT_HDR_MODE=1 -> hybrid-3115-hdr (the fork oracle until Ghost Robot
-# replaces it), anything else -> mainline-4.2.0 (the default since plan 3.7).
+# switch SVT_HDR_MODE=1 -> ratchet (SVT-AV1-HDR v4.3.1), anything else ->
+# mainline-4.3.1 (pristine upstream v4.3.1).
 #
-# `live` oracles build the submodule's working tree into the legacy paths
-# (Bin/Release, Bin/ReleaseHdr), so every existing consumer keeps working, and
-# refuse if the submodule is not checked out at the registry pin. `pinned`
+# `live` oracles build the submodule's working tree into the standard paths
+# (Bin/Release for mainline-4.3.1, Bin/ReleaseHdr for ratchet), so every existing
+# consumer keeps working, and refuse if the submodule is not checked out at the
+# registry pin. `pinned`
 # oracles are materialised from their commit with `git archive` into
 # $ZENAV1_ORACLE_CACHE/<name>-<commit12>/ (default ~/.cache/zenav1-oracles) and
 # stamped; a changed pin is a new directory, so a stale build cannot answer for
@@ -62,16 +63,16 @@ resolve() {
         fi
         printf '%s\n' "$SVT_ORACLE"
     elif [[ "${SVT_HDR_MODE:-0}" == "1" ]]; then
-        printf 'hybrid-3115-hdr\n'
+        printf 'ratchet\n'
     else
-        printf 'mainline-4.2.0\n'
+        printf 'mainline-4.3.1\n'
     fi
 }
 
-# Legacy fixed paths for the live oracles (consumed by svtav1-cref/build.rs
-# and many gates). Kept exactly as they were.
-live_libdir() { case "$1" in hybrid-3115) echo "$ROOT/Bin/Release" ;; hybrid-3115-hdr) echo "$ROOT/Bin/ReleaseHdr" ;; *) die "no live paths for $1" ;; esac; }
-live_builddir() { case "$1" in hybrid-3115) echo "$ROOT/cbuild-static" ;; hybrid-3115-hdr) echo "$ROOT/cbuild-static-hdr" ;; *) die "no live paths for $1" ;; esac; }
+# Fixed paths for the live oracles (consumed by svtav1-cref/build.rs and many
+# gates).
+live_libdir() { case "$1" in mainline-4.3.1) echo "$ROOT/Bin/Release" ;; ratchet) echo "$ROOT/Bin/ReleaseHdr" ;; *) die "no live paths for $1" ;; esac; }
+live_builddir() { case "$1" in mainline-4.3.1) echo "$ROOT/cbuild-static" ;; ratchet) echo "$ROOT/cbuild-static-hdr" ;; *) die "no live paths for $1" ;; esac; }
 pinned_dir() { echo "$CACHE/$1-$(field "$1" commit | cut -c1-12)"; }
 
 srcdir() {
@@ -91,6 +92,14 @@ builddir() {
 cmake_build() { # cmake_build SRC BUILD LIB FLAGS...
     local src=$1 build=$2 lib=$3
     shift 3
+    if [[ -f "$build/CMakeCache.txt" ]]; then
+        local cached_home
+        cached_home=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build/CMakeCache.txt" | head -n1)
+        if [[ "$cached_home" != "$src" ]]; then
+            echo "oracle: wiping stale build dir $build ($cached_home -> $src)" >&2
+            rm -rf "$build"
+        fi
+    fi
     if [[ ! -f "$build/CMakeCache.txt" ]]; then
         cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF -DNATIVE=OFF \

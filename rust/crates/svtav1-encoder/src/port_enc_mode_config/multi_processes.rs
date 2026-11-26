@@ -312,7 +312,7 @@ pub fn sig_deriv_multi_processes_default(
         0
     } else if i.config_hbd_mds != CONFIG_DEFAULT {
         i.config_hbd_mds as u8
-    } else if reference == crate::reference::SvtReference::GhostRobot {
+    } else if reference == crate::reference::SvtReference::Ratchet {
         // Ghost Robot 7c4ada2e5: full 10-bit MD through M5, then a
         // temporal-layer ladder — the light PD0 pass keeps its 8-bit
         // buffers either way.

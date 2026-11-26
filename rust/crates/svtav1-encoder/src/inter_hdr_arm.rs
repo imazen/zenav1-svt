@@ -638,7 +638,7 @@ mod cand_reduction_tests {
             let Some(sigs) = md_config_inputs(mi.clone()).and_then(|i| {
                 crate::port_enc_mode_config::md_config::sig_deriv_mode_decision_config_default(
                     i,
-                    crate::reference::SvtReference::Hybrid3115,
+                    crate::reference::SvtReference::Mainline431,
                 )
             }) else {
                 continue;

@@ -7,7 +7,7 @@
 //! all `static` in that translation unit and export NO symbol — verified
 //! with `nm -gU Bin/Release/libSvtAv1Enc.a`, which lists
 //! `svt_aom_generate_av1_mvp_table`, `setup_ref_mv_list`,
-//! `svt_aom_gm_get_motion_vector_enc`, `svt_aom_compute_inter_mode_ctx_light`,
+//! `svt_aom_gm_get_motion_vector_enc`,
 //! `svt_aom_get_av1_mv_pred_drl` and `svt_av1_find_best_ref_mvs_from_stack`
 //! (all differentially gated in `c_parity_inter_mvp.rs`) but nothing from
 //! md_config_process.c. So there is no C function to drive; every expected

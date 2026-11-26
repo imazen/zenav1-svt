@@ -772,6 +772,8 @@ impl EncodePipeline {
         // the signalled strengths end all-zero. The second element carries
         // the pre-override value; the override is applied once below.
         let (cdef_params, cdef_dist_dev) = self.pick_cdef(
+            is_key,
+            is_single_frame,
             chroma,
             &hbd_source,
             &mut hbd_used,
