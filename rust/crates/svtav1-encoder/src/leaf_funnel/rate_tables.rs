@@ -1201,7 +1201,11 @@ impl FunnelCfg {
             // - nsq_search level 3 vs M1's 10 (NsqCfg::for_preset_qp).
             // pd0_lvl 0, txt_level 2, txs_level 2, intra_level 1, dr_level 6
             // are all shared with M1.
-            -1 | 0 => FunnelCfg {
+            // MRP is MR's row except for the txs/encdec pieces the arm
+            // applies restamp; MRS additionally restamps txt. Keeping the
+            // research presets out of this arm used to drop them into the
+            // eff-M9 catch-all below.
+            -3 | -2 | -1 | 0 => FunnelCfg {
                 mode_end: 12,
                 angular_level: 1,
                 nic_num: (20, 20, 20),
@@ -1575,13 +1579,16 @@ impl FunnelCfg {
         // (enc_mode_config.c:8156): `enc_mode <= ENC_M7 -> 1 else 2`, on
         // the still arm's M9-clamped enc_mode. The video arm's M1
         // boundary is stamped by `encdec_arm::apply`.
-        cfg.skip_sub_depth =
-            crate::port_enc_mode_config::encdec::set_skip_sub_depth_ctrls(if preset.min(9) <= 7 {
+        cfg.skip_sub_depth = crate::port_enc_mode_config::encdec::set_skip_sub_depth_ctrls(
+            if preset.min(9) <= crate::port_enc_mode_config::enc_mode::MRS {
+                0
+            } else if preset.min(9) <= 7 {
                 1
             } else {
                 2
-            })
-            .expect("levels 1/2 are in-domain");
+            },
+        )
+        .expect("levels 0..=2 are in-domain");
         // `svt_aom_sig_deriv_enc_dec_allintra`'s depth_early_exit_lvl
         // (enc_mode_config.c:8104-8108): `enc_mode <= ENC_M7 -> 1 else 2`,
         // same M9-clamped enc_mode as skip_sub_depth. The video arm's M6

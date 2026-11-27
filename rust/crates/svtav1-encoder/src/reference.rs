@@ -55,6 +55,35 @@ impl SvtReference {
         }
     }
 
+    /// Validate a signed native preset against this reference's own C validator.
+    ///
+    /// Ratchet accepts `ENC_MRS..ENC_M13` (-3..=13) after `0d5f33645`.
+    /// Mainline v4.3.1's header comment still says "Min value is -2", but its
+    /// compiled validator uses `MIN_ENC_PRESET == ENC_MR` and rejects -2:
+    /// measured with `capture_c_trace.bin` on 2026-11-27 (`EncoderMode must be
+    /// in the range of [-1-13]`). The validator, not the stale comment, is the
+    /// oracle.
+    pub(crate) fn validate_native_preset(
+        self,
+        preset: crate::speed_config::NativePreset,
+    ) -> Result<(), &'static str> {
+        let floor = match self {
+            Self::Mainline431 => crate::speed_config::NativePreset::RESEARCH.value(),
+            Self::Ratchet => crate::speed_config::NativePreset::RESEARCH_MRS.value(),
+        };
+        if preset.value() < floor {
+            return Err(match self {
+                Self::Mainline431 => {
+                    "native preset is outside Mainline431's validated range -1..=13                      [C: EncoderMode must be in the range of [-1-13]]"
+                }
+                Self::Ratchet => {
+                    "native preset is outside Ratchet's validated range -3..=13                      [C: EncoderMode must be in the range of [-3-13]]"
+                }
+            });
+        }
+        Ok(())
+    }
+
     /// Reject controls that cannot belong to the selected source.
     /// Mainline-owned tuning, QM, variance boost and grain remain available.
     pub fn validate_hdr_config(self, hdr: &HdrForkConfig) -> Result<(), &'static str> {
@@ -222,6 +251,30 @@ mod tests {
         let mut h = HdrForkConfig::mainline();
         h.max_hierarchical_levels = 1;
         assert!(SvtReference::Mainline431.validate_hdr_config(&h).is_err());
+    }
+
+    #[test]
+    fn native_preset_floor_is_reference_specific() {
+        for (reference, floor) in [(SvtReference::Mainline431, -1), (SvtReference::Ratchet, -3)] {
+            assert!(
+                reference
+                    .validate_native_preset(crate::speed_config::NativePreset::new(floor).unwrap())
+                    .is_ok()
+            );
+            if let Some(below) = crate::speed_config::NativePreset::new(floor - 1) {
+                assert!(reference.validate_native_preset(below).is_err());
+            }
+        }
+        assert!(
+            SvtReference::Mainline431
+                .validate_native_preset(crate::speed_config::NativePreset::new(-2).unwrap())
+                .is_err()
+        );
+        assert!(
+            SvtReference::Ratchet
+                .validate_native_preset(crate::speed_config::NativePreset::new(-2).unwrap())
+                .is_ok()
+        );
     }
 
     #[test]

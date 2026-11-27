@@ -59,7 +59,11 @@ pub(crate) fn txs_level(arm: ScArm, enc_mode: i8, is_base: bool, cli_qp: u32) ->
     match arm {
         // enc_mode_config.c:10017. No qp banding on this arm.
         ScArm::Allintra => {
-            if m <= 3 {
+            // Ratchet `0d5f33645`: MRS/MRP derive level 1. Mainline cannot
+            // validate either preset, so this arm needs no reference input.
+            if m <= crate::port_enc_mode_config::enc_mode::MRP {
+                1
+            } else if m <= 3 {
                 2
             } else if m <= 7 {
                 3

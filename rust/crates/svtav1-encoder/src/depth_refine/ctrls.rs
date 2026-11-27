@@ -25,7 +25,7 @@ impl DrCtrls {
     pub fn for_preset_sc(preset: i8, sc_class5: bool) -> Self {
         let level: u8 = if sc_class5 {
             match preset {
-                -1..=1 => 1,
+                -3..=1 => 1,
                 2 => 5,
                 3 | 4 => 6,
                 5 => 9,
@@ -33,7 +33,9 @@ impl DrCtrls {
             }
         } else {
             match preset {
-                -1 => 3,
+                // C compares `enc_mode <= ENC_MR`; MRP/MRS take the same
+                // research row as MR.
+                -3..=-1 => 3,
                 0..=4 => 6,
                 5 => 9,
                 _ => 10,
@@ -111,7 +113,7 @@ impl DrCtrls {
                 };
                 let level: u8 = if sc_class5 {
                     match preset {
-                        -1..=2 => 0,
+                        -3..=2 => 0,
                         3 => u8::from(!is_islice),
                         4 => 1,
                         5 => {

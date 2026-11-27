@@ -1155,7 +1155,7 @@ pub(super) fn encode_one_tile_body(
             // recursion — the code every video-KEY chunk of this campaign
             // was built to replace. They are gone; the funnel's inter
             // candidate (item 1b) is what makes taking them off pay.
-            let use_pd0 = md_preset >= 6 || (matches!(md_preset, -1..=5) && use_funnel);
+            let use_pd0 = md_preset >= 6 || (matches!(md_preset, -3..=5) && use_funnel);
             // CLI-qp-calibrated lambda via the exact inverse mapping
             // (see qp_to_lambda's domain note). On the PD0 fixed-tree
             // path the leaf funnel must be preset-INDEPENDENT like

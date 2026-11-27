@@ -975,6 +975,13 @@ impl AvifEncoder {
         self.reference
             .validate_hdr_config(&self.resolved_hdr())
             .map_err(EncodeError::UnsupportedConfig)?;
+        if self.reference == SvtReference::Mainline431 && self.resolved_native_preset().value() < -1
+        {
+            return Err(EncodeError::UnsupportedConfig(
+                "native preset is outside Mainline431's validated range -1..=13 \
+                 [C: EncoderMode must be in -1..=13]",
+            ));
+        }
         self.enhancements
             .validate(
                 self.resolved_native_preset().value(),

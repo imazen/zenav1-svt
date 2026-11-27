@@ -61,7 +61,7 @@ fn main() {
     let preset = svtav1_encoder::speed_config::NativePreset::new(
         args[5].parse::<i8>().expect("signed preset"),
     )
-    .expect("native preset must be -1..=13");
+    .expect("native preset must be -3..=13");
     let prefix = &args[6];
     let spec = CellSpec::from_env();
     let timeout = spec.timeout;

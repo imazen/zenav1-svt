@@ -8,10 +8,11 @@
 //!
 //! Ported from SVT-AV1's enc_mode_config.c.
 
-/// A native preset accepted by the pinned mainline C validator.
+/// A native preset in the widest pinned-reference domain (`-3..=13`).
 ///
-/// Research mode is -1. C's named -2/-3 modes are outside that validator's
-/// supported range; Zen enhancements must use a separate policy coordinate.
+/// Research mode is -1; Ratchet's research presets are -3 (`ENC_MRS`) and
+/// -2 (`ENC_MRP`). The selected [`crate::reference::SvtReference`] applies
+/// its own floor at the encode choke point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NativePreset(i8);
 
@@ -22,11 +23,16 @@ impl core::fmt::Display for NativePreset {
 }
 
 impl NativePreset {
+    /// `ENC_MR` (-1), mainline's research mode.
     pub const RESEARCH: Self = Self(-1);
+    /// `ENC_MRP` (-2), Ratchet's v1.8-style research mode.
+    pub(crate) const RESEARCH_MRP: Self = Self(-2);
+    /// `ENC_MRS` (-3), Ratchet's highest-quality research mode.
+    pub(crate) const RESEARCH_MRS: Self = Self(-3);
 
-    /// Return `None` outside the reference range -1 through 13.
+    /// Return `None` outside the widest reference range -3 through 13.
     pub const fn new(value: i8) -> Option<Self> {
-        if value >= -1 && value <= 13 {
+        if value >= -3 && value <= 13 {
             Some(Self(value))
         } else {
             None
@@ -41,7 +47,7 @@ impl NativePreset {
 /// Speed configuration derived from a preset number.
 #[derive(Debug, Clone)]
 pub struct SpeedConfig {
-    /// Signed native preset (-1 through 13); -1 is research mode.
+    /// Signed native preset (-3 through 13); negative values are research modes.
     pub preset: i8,
     /// Maximum partition depth (0 = 128x128 only, 4 = down to 4x4).
     pub max_partition_depth: u8,
@@ -71,7 +77,7 @@ impl SpeedConfig {
         Self {
             preset: p,
             max_partition_depth: match p {
-                -1..=3 => 4, // Full depth
+                -3..=3 => 4, // Full depth
                 4..=6 => 3,  // Skip smallest
                 7..=9 => 2,  // Medium depth
                 _ => 1,      // Shallow
@@ -82,7 +88,7 @@ impl SpeedConfig {
             enable_temporal_filter: p <= 12,
             rdo_tx_decision: p <= 6,
             max_intra_candidates: match p {
-                -1..=3 => 13, // All modes
+                -3..=3 => 13, // All modes
                 4..=6 => 7,   // Non-directional + some directional
                 7..=9 => 4,   // DC, V, H, smooth
                 _ => 2,       // DC, V only
@@ -95,7 +101,7 @@ impl SpeedConfig {
     /// use higher lambda to favor rate over distortion.
     pub fn lambda_scale(&self) -> f64 {
         match self.preset {
-            -1..=3 => 1.0,
+            -3..=3 => 1.0,
             4..=6 => 1.1,
             7..=9 => 1.2,
             _ => 1.4,

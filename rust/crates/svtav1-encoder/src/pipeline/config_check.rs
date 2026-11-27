@@ -212,6 +212,15 @@ impl EncodePipeline {
     /// * `chroma_sample_position` must be 0 (unknown), 1 (vertical) or 2
     ///   (colocated) — 3 is reserved and rejected (:762-770).
     pub(super) fn knob_config_error(&self) -> Option<&'static str> {
+        if self.speed_config.preset <= crate::speed_config::NativePreset::RESEARCH_MRP.value()
+            && self.gop.intra_period != 1
+        {
+            return Some(
+                "native research presets -3/-2 (ENC_MRS/ENC_MRP) are verified only for \
+                 still/all-intra encodes; inter-video research presets are not ported \
+                 [C: accepts]",
+            );
+        }
         if !matches!(self.hdr.max_tx_size, 32 | 64) {
             return Some("max_tx_size must be 32 or 64 (C verify_settings, enc_settings.c:922)");
         }

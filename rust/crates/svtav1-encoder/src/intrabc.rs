@@ -349,7 +349,9 @@ pub fn allintra_intrabc_level(preset: i8, sc_class5: bool, enable_intrabc: bool)
         return 0;
     }
     match preset {
-        -1 => 1,
+        // C's research row is `enc_mode <= ENC_MR`, so MRP/MRS inherit the
+        // level-1 IntraBC row rather than falling through to off.
+        -3..=-1 => 1,
         0 => 3,
         1 => 4,
         2 => 5,

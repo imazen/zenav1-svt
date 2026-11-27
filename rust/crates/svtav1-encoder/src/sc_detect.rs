@@ -671,7 +671,7 @@ pub(crate) fn derive_sc_classes(arm: ScArm, preset: i8, classes: ScClasses) -> S
         ScArm::Allintra => {
             if classes.sc_class5 {
                 match preset {
-                    -1..=2 => 2,
+                    -3..=2 => 2,
                     3 => 3,
                     4..=5 => 4,
                     6 => 5,

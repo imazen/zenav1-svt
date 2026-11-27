@@ -154,7 +154,7 @@ fn main() {
         }
         dir
     } else {
-        let main_root = repo_root.join("reference/svt-av1");
+        let main_root = resolve_c_root(&repo_root.join("reference/svt-av1"));
         let main_sha = submodule_sha(&main_root);
         let mainline = Variant {
             name: "mainline-4.3.1 (reference/svt-av1)",
@@ -171,7 +171,7 @@ fn main() {
             .map(|v| v == "1")
             .unwrap_or(false);
         if oracle_name == "ratchet" || !skip_hdr {
-            let hdr_root = repo_root.join("reference/svt-av1-hdr");
+            let hdr_root = resolve_c_root(&repo_root.join("reference/svt-av1-hdr"));
             let hdr_sha = submodule_sha(&hdr_root);
             let fork = Variant {
                 name: "ratchet (reference/svt-av1-hdr)",
@@ -962,6 +962,22 @@ fn find_objcopy() -> Option<PathBuf> {
 
 /// The submodule's HEAD commit, or `None` when git is unavailable (then the
 /// stamp records "unknown" and only a missing archive triggers a build).
+/// Lane workspaces can carry a large reference checkout as a directory that
+/// holds a same-named symlink (`reference/svt-av1/svt-av1`) rather than as a
+/// direct submodule checkout. Resolve either shape; never write inside it.
+fn resolve_c_root(c_root: &Path) -> PathBuf {
+    if c_root.join("Source").exists() {
+        return c_root.to_path_buf();
+    }
+    if let Some(name) = c_root.file_name() {
+        let nested = c_root.join(name);
+        if nested.join("Source").exists() {
+            return nested;
+        }
+    }
+    c_root.to_path_buf()
+}
+
 fn submodule_sha(c_root: &Path) -> Option<String> {
     let out = Command::new("git")
         .args(["-C", &c_root.display().to_string(), "rev-parse", "HEAD"])

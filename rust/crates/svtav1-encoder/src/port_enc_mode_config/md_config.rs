@@ -116,7 +116,11 @@ pub fn txt_level_default(
 /// the two against each other.
 #[must_use]
 pub fn txt_level_allintra(enc_mode: i8) -> u8 {
-    if enc_mode <= M3 {
+    // Ratchet `0d5f33645`: MRS searches the full tx-type set. MRP keeps the
+    // MR/M0..M3 level-2 row, so no reference split is needed here.
+    if enc_mode <= MRS {
+        1
+    } else if enc_mode <= M3 {
         2
     } else if enc_mode <= M5 {
         3
