@@ -19,6 +19,9 @@ pub(super) struct RaBufferedFrame {
     /// `try_flush`. Feeds `check_window_availability`'s `eos_reached` and
     /// `svt_aom_is_delayed_intra`'s not-delayed-at-EOS arm.
     pub(super) is_eos: bool,
+    /// Per-input raw metadata OBU payloads snapshotted when queued, matching
+    /// C `pcs->ppcs->input_ptr->metadata`.
+    pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
 }
 
 /// C `ctx->prev_delayed_intra` (`pd_process.c:5103-5132`): an intra picture
@@ -70,6 +73,8 @@ pub(super) struct FrameDecision {
     /// This picture's TPL stage outputs; `None` on every path where C's
     /// `scs->tpl` is off (still, low delay, `aq_mode == 0`, tiny dims).
     pub(super) tpl: Option<crate::port_tpl::FrameTplIn>,
+    /// Per-input raw metadata snapshotted when queued for this picture.
+    pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
 }
 
 /// Encoder pipeline state.
@@ -86,6 +91,14 @@ pub struct EncodePipeline {
     pub hdr: crate::hdr_mode::HdrForkConfig,
     /// C denoiser, supplied table, and INTER grain reuse controls.
     pub film_grain: crate::film_grain_config::FilmGrainConfig,
+    /// Raw metadata OBU payloads attached to encoded frames.
+    ///
+    /// HDR CLL and HDR MDCV entries are emitted after the sequence header on a
+    /// key frame, in that order; ITU-T T.35 entries are emitted before the
+    /// frame header of a shown frame (or before the `show_existing_frame` OBU
+    /// that displays a hidden random-access frame). Other metadata types are
+    /// retained but not emitted, matching C's packetization policy.
+    pub metadata: Vec<crate::pipeline::OwnedMetadata>,
     /// `__expert`: fixed per-plane chroma delta-q that REPLACES the derived
     /// deltas on every frame with chroma planes (see
     /// [`crate::chroma_q::ChromaQOverride`]). `None`, the default, keeps the
@@ -102,6 +115,10 @@ pub struct EncodePipeline {
     pub(super) prepared_grain: Option<crate::entropy::obu::FilmGrainParams>,
     pub(super) grain_references: [Option<crate::entropy::obu::FilmGrainParams>; 8],
     pub(super) grain_sequence_present: Option<bool>,
+    /// Per-DPB-slot raw metadata retained for hidden random-access frames
+    /// until displayed by `show_existing_frame` or overwritten on slot refresh
+    /// (`packetization_process.c:832, 368-402`).
+    pub(super) metadata_references: [Vec<crate::pipeline::OwnedMetadata>; 8],
     /// Speed configuration.
     pub speed_config: SpeedConfig,
     /// Rate control configuration.
@@ -178,6 +195,8 @@ pub struct EncodePipeline {
     /// staged; `encode_delayed_intra` takes it so the intra's `initial_rc`
     /// results ride into its encode exactly like a window member's.
     pub(super) delayed_intra_tpl: Option<crate::port_tpl::FrameTplIn>,
+    /// Per-input raw metadata carried with `delayed_intra_out`.
+    pub(super) delayed_intra_metadata: Vec<crate::pipeline::OwnedMetadata>,
     /// The display-order POC the next accepted input takes under random
     /// access. `frame_count` stays the count of CODED frames (it increments
     /// inside `encode_frame_impl`); under RA the two orders differ inside a

@@ -94,11 +94,15 @@ const SURFACE: &[(&str, D)] = &[
     ("color_range", Api("EncodePipeline::with_color_description")),
     (
         "mastering_display",
-        NotApplicable("no metadata OBU; the AVIF animation facade carries mdcv as a container box"),
+        Api(
+            "AvifEncoder::with_metadata / EncodePipeline::metadata (raw metadata OBU; animated AVIF also writes mdcv container box)",
+        ),
     ),
     (
         "content_light_level",
-        NotApplicable("no metadata OBU; the AVIF animation facade carries clli as a container box"),
+        Api(
+            "AvifEncoder::with_metadata / EncodePipeline::metadata (raw metadata OBU; animated AVIF also writes clli container box)",
+        ),
     ),
     (
         "chroma_sample_position",

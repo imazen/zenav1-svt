@@ -78,6 +78,7 @@ impl EncodePipeline {
             reference: crate::reference::SvtReference::Mainline431,
             enhancements: crate::enhancements::ZenEnhancements::default(),
             film_grain: Default::default(),
+            metadata: Vec::new(),
             #[cfg(feature = "__expert")]
             chroma_q_override: None,
             #[cfg(feature = "__expert")]
@@ -85,6 +86,7 @@ impl EncodePipeline {
             prepared_grain: None,
             grain_references: core::array::from_fn(|_| None),
             grain_sequence_present: None,
+            metadata_references: core::array::from_fn(|_| Vec::new()),
             pd_ctx: crate::port_picstruct::PicDecisionCtx::new(),
             enc_pic: crate::port_picstruct::EncCtxPicParams::default(),
             mg_map: crate::port_picstruct::MiniGopMap::for_sequence(hierarchical_levels),
@@ -106,6 +108,7 @@ impl EncodePipeline {
             delayed_intra: None,
             delayed_intra_out: None,
             delayed_intra_tpl: None,
+            delayed_intra_metadata: Vec::new(),
             ra_display_next: 0,
             frame_count: 0,
             width: dims.aligned_w as u32,
