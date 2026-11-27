@@ -477,6 +477,9 @@ impl HdrForkConfig {
             "SVT_FORK_ENABLE_VARIANCE_BOOST",
             &mut c.enable_variance_boost,
         );
+        get("SVT_FORK_LUMINANCE_QP_BIAS", &mut c.luminance_qp_bias);
+        get("SVT_FORK_HBD_MDS", &mut c.hbd_mds);
+        get("SVT_FORK_ENABLE_QMPSNR", &mut c.enable_qmpsnr);
     }
 
     /// `no_std` has no process environment, so the `SVT_HDR_MODE` / `SVT_FORK_*`

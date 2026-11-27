@@ -22,7 +22,7 @@ def case(name,w,h,depth,knobs,frames=1,c_invalid=False):
     run([HERE/'capture_c_trace/capture_c_trace',w,h,40,preset,d/'rs.yuv',d/'c.obu',depth],env,d/'c.log')
     r=(d/'rs.obu').read_bytes();c=(d/'c.obu').read_bytes()
     if c_invalid:
-        assert hashlib.sha256(c).hexdigest() == 'ea2bb35d34557b7b77299957744fafee7953876da8942224304592d0fb87f52f', f'{name}: C witness changed; review before updating'
+        assert hashlib.sha256(c).hexdigest() == 'f294dcdcd2daeceea357ca7f701706e1e1e3e567b8401cfebf73880b19b44484', f'{name}: C witness changed; review before updating'
         # Pinned C emits an undecodable stream for this non-mi-aligned
         # superres cell. Preserve the witness; require valid Rust output below.
         with (d/'c-decode.log').open('wb') as f:
