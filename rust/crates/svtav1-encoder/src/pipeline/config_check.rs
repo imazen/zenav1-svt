@@ -88,10 +88,26 @@ impl EncodePipeline {
         if !chroma_420 {
             return true;
         }
+        // hbd_mds=0 has a consumer too: C's mode decision reads the
+        // MSB-truncated plane by design, then the encode pass quantizes the
+        // committed 10-bit residuals. It does not need the 10-bit MD funnel.
+        if self.hdr.hbd_mds == 0 {
+            return true;
+        }
         // A capability QUERY, not a per-frame decision: it answers "can this
         // configuration serve 10-bit at all", so it asks the I-slice arm --
         // which is the one an all-intra caller takes on every frame.
-        preset >= 9 || bd10_full_rd_supported(false, self.bit_depth, preset, chroma_420, true, w, h)
+        preset >= 9
+            || bd10_full_rd_supported(
+                false,
+                self.bit_depth,
+                preset,
+                self.hdr.hbd_mds,
+                chroma_420,
+                true,
+                w,
+                h,
+            )
     }
 
     /// C `scs->tpl` for THIS pipeline's configuration
@@ -324,7 +340,15 @@ impl EncodePipeline {
     ///    every preset; retain the defensive check for future configuration gaps.
     pub(super) fn bit_depth_config_error(&self, chroma_420: bool) -> Option<&'static str> {
         match self.bit_depth {
-            8 => return None,
+            8 => {
+                if matches!(self.hdr.hbd_mds, 1 | 2) {
+                    return Some(
+                        "hbd_mds 1 or 2 requires 10-bit input (8-bit encoding accepts -1 or 0) \
+                         [C: rejects]",
+                    );
+                }
+                return None;
+            }
             10 => {}
             _ => {
                 // WORDING IS LOAD-BEARING HERE. `tools/refusal_inventory.sh`

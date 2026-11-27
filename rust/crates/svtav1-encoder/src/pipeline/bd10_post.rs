@@ -4,6 +4,7 @@ impl EncodePipeline {
     #[inline(always)]
     pub(super) fn bd10_post_pass(
         bit_depth: u8,
+        hbd_mds: i8,
         preset: i8,
         sharpness: i8,
         tune: u8,
@@ -105,6 +106,7 @@ impl EncodePipeline {
                 coded_lossless,
                 bit_depth,
                 preset,
+                hbd_mds,
                 chroma.is_some(),
                 is_key,
                 w,
@@ -395,6 +397,12 @@ impl EncodePipeline {
             // the 16-bit pipeline then carries 0..255 values). Mark it consumed
             // so the no-silent-truncation guard does not fire on exactly the
             // frames where truncation is the C-faithful behavior.
+            //
+            // An explicit `hbd_mds == 0` KEY frame is intentionally NOT
+            // exempted when `!bd10_postpass_runs`: if a palette/IntraBC tree
+            // prevented `bd10_post_pass` from writing native 10-bit residuals,
+            // leave `hbd_used == false` so `pack_phase` refuses instead of
+            // silently shipping 8-bit levels under a 10-bit sequence header.
             if hbd_source.is_some() && !is_key && !bd10_full_rd {
                 *hbd_used = true;
             }

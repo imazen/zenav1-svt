@@ -19,6 +19,7 @@ mod config_surface;
 mod configuration_support;
 mod e2e_correctness;
 mod golden_parity;
+mod hbd_mds;
 mod hdr_fork_e2e;
 mod issue11_repro;
 mod issue13_repro;

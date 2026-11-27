@@ -5,6 +5,7 @@ impl EncodePipeline {
     pub(super) fn build_inter_md_frame<'a>(
         preset: i8,
         bit_depth: u8,
+        hbd_mds: i8,
         // `self.reference` on the pipeline — selects the Ghost Robot
         // `7c4ada2e5` `hbd_md` bands.
         reference: crate::reference::SvtReference,
@@ -245,27 +246,17 @@ impl EncodePipeline {
                     // 0 on an inter frame. Ghost Robot's `7c4ada2e5`
                     // re-banded it: full 10-bit MD through preset 5, then a
                     // temporal-layer ladder (<=M8 needs TL<=2, <=M9 needs
-                    // TL<=1). The `hbd_mds` CLI override has no port input —
-                    // it is DEFAULT here. This is the depth the inter-intra
-                    // and masked-compound searches run at; the u16 arms are
-                    // live wherever the ladder returns non-zero.
-                    hbd_md: match bit_depth {
-                        10 if reference == crate::reference::SvtReference::Ratchet => {
-                            let tl = pic_decision.as_ref().map_or(0, |p| p.temporal_layer_index);
-                            if preset <= 5 {
-                                1
-                            } else if preset <= 8 && tl <= 2 {
-                                1
-                            } else if preset <= 9 && tl <= 1 {
-                                1
-                            } else {
-                                0
-                            }
-                        }
-                        10 if preset <= -1 => 1,
-                        10 if preset <= 5 => 2,
-                        _ => 0,
-                    },
+                    // `hbd_mds` overrides the per-reference ladder before any
+                    // fallback, matching C `svt_aom_sig_deriv_multi_processes_default`.
+                    hbd_md: crate::port_enc_mode_config::multi_processes::resolve_hbd_md(
+                        bit_depth,
+                        hbd_mds,
+                        preset,
+                        false,
+                        true,
+                        pic_decision.as_ref().map_or(0, |p| p.temporal_layer_index),
+                        reference,
+                    ),
                     // The frame-owned mask tables C keeps file-scope
                     // (`init_ii_masks` / `svt_av1_init_wedge_masks`): the
                     // smooth inter-intra blends and the master wedge

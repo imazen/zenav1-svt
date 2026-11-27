@@ -919,6 +919,7 @@ pub(super) fn bd10_full_rd_supported(
     coded_lossless: bool,
     bit_depth: u8,
     preset: i8,
+    hbd_mds: i8,
     chroma_420: bool,
     // C `pcs->slice_type == I_SLICE`. It is the term this gate was MISSING,
     // and the reason 10-bit VIDEO diverged while 10-bit stills did not.
@@ -967,6 +968,50 @@ pub(super) fn bd10_full_rd_supported(
     // hierarchical GOP is refused (`gop_config_error`), so every picture is
     // temporal layer 0. When that refusal lifts, the `<= ENC_M5` arm needs the
     // real `is_base`.
-    let hbd_md_nonzero = preset <= 5 || is_islice;
-    bit_depth == 10 && (preset <= 8 || coded_lossless) && chroma_420 && hbd_md_nonzero
+    // C checks the user override before every preset/frame ladder
+    // (`enc_mode_config.c:2248-2252` / `:2448-2454`): `0` forces the whole mode
+    // decision into the MSB-truncated 8-bit domain (never full-RD10), while
+    // explicit `1` or `2` forces nonzero `hbd_md` at every preset (`M-3..M13`).
+    // Light-PD1 is disabled whenever `pic_hbd_md != 0` (`inter_hdr_arm`), so
+    // forced `1 | 2` at `preset >= 9` safely enters the full regular 10-bit
+    // funnel (`TileCanvas10`) instead of falling back to the M9+ MDS3 bump.
+    // The automatic default `-1` preserves the `preset <= 8 || coded_lossless`
+    // and `preset <= 5 || is_islice` envelope.
+    let derived_nonzero = preset <= 5 || is_islice;
+    bit_depth == 10
+        && chroma_420
+        && match hbd_mds {
+            0 => false,
+            1 | 2 => true,
+            _ => (preset <= 8 || coded_lossless) && derived_nonzero,
+        }
+}
+
+#[cfg(test)]
+mod hbd_mds_tests {
+    use super::bd10_full_rd_supported;
+
+    #[test]
+    fn explicit_nonzero_hbd_mds_enables_full_rd10_above_preset_8() {
+        for is_islice in [false, true] {
+            assert!(!bd10_full_rd_supported(
+                false, 10, 10, -1, true, is_islice, 64, 64
+            ));
+            assert!(!bd10_full_rd_supported(
+                false, 10, 10, 0, true, is_islice, 64, 64
+            ));
+            assert!(bd10_full_rd_supported(
+                false, 10, 10, 1, true, is_islice, 64, 64
+            ));
+            assert!(bd10_full_rd_supported(
+                false, 10, 10, 2, true, is_islice, 64, 64
+            ));
+        }
+        assert!(!bd10_full_rd_supported(
+            false, 8, 10, 1, true, false, 64, 64
+        ));
+        assert!(!bd10_full_rd_supported(
+            false, 10, 10, 1, false, false, 64, 64
+        ));
+    }
 }

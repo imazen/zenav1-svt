@@ -242,6 +242,7 @@ impl AvifEncoder {
         self
     }
 
+    #[cfg(feature = "avif-container")]
     pub(crate) fn clear_metadata(&mut self) {
         self.metadata.clear();
     }
