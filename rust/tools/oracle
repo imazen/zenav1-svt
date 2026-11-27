@@ -75,9 +75,24 @@ live_libdir() { case "$1" in mainline-4.3.1) echo "$ROOT/Bin/Release" ;; ratchet
 live_builddir() { case "$1" in mainline-4.3.1) echo "$ROOT/cbuild-static" ;; ratchet) echo "$ROOT/cbuild-static-hdr" ;; *) die "no live paths for $1" ;; esac; }
 pinned_dir() { echo "$CACHE/$1-$(field "$1" commit | cut -c1-12)"; }
 
+# The lane workspaces carry the large reference checkouts as a directory
+# holding a same-named symlink (`reference/svt-av1/svt-av1`) rather than as a
+# direct submodule checkout. Resolve either shape without ever writing inside
+# reference/.
+resolve_source_root() {
+    local rel="$ROOT/$(field "$1" source)"
+    if [[ -f "$rel/Source/API/EbSvtAv1.h" ]]; then
+        echo "$rel"
+    elif [[ -f "$rel/$(basename "$rel")/Source/API/EbSvtAv1.h" ]]; then
+        echo "$rel/$(basename "$rel")"
+    else
+        echo "$rel"
+    fi
+}
+
 srcdir() {
     if [[ "$(field "$1" mode)" == "live" ]]; then
-        echo "$ROOT/$(field "$1" source)"
+        resolve_source_root "$1"
     else
         echo "$(pinned_dir "$1")/src"
     fi
@@ -113,7 +128,7 @@ build() {
     local name=$1 src commit flags
     commit=$(field "$name" commit)
     read -r -a flags <<<"$(field "$name" cmake_flags)"
-    src="$ROOT/$(field "$name" source)"
+    src=$(resolve_source_root "$name")
     [[ -d "$src" ]] || die "$name: submodule $(field "$name" source) is not checked out (git submodule update --init)"
     if [[ "$(field "$name" mode)" == "live" ]]; then
         local head

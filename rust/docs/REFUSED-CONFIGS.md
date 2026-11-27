@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **121
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **124
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.2.0 actually encodes — the
 only ones a byte-parity gate could ever close — and **2** carry no
@@ -84,6 +84,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline.rs` | ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames at sb_size 64 without superres: the sb128 multi-cell chroma walk, 10-bit 444 planes, IntraBC chroma prediction and chroma superres are not yet ported (C itself refuses 444 at verify_settings, enc_settings.c:470 — no byte oracle) |
 | `crates/svtav1-encoder/src/pipeline.rs` | cand_reduction_level is outside C's set_cand_reduction_ctrls switch (crate::inter_hdr_arm::enc_dec_cand_reduction) |
 | `crates/svtav1-encoder/src/pipeline.rs` | chroma_q_override changed U/V separation after the key frame; the sequence header fixes separate_uv_delta_q until the next key frame |
+| `crates/svtav1-encoder/src/pipeline.rs` | speed_config.preset is outside the signed native preset range -3..=13 (SpeedConfig is caller-mutable) |
 | `crates/svtav1-encoder/src/pipeline.rs` | alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) |
 | `crates/svtav1-encoder/src/pipeline.rs` | chroma_q_override is set but this frame is monochrome: there is no U/V quantizer to override; clear the override for mono frames |
 | `crates/svtav1-encoder/src/pipeline/cbr.rs` | CBR rate control could not resolve this frame's qindex bounds: `rc_pick_q_and_bounds_no_stats_cbr` reads the LAST reference unconditionally and its DPB slot is empty |
@@ -100,6 +101,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tf_strength must be 0..=4 (C verify_settings, enc_settings.c:894) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tx_bias must be 0..=3 (C verify_settings, enc_settings.c:960) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | aq_mode must be 0 or 2: 2 is C's default TPL-gated per-SB deltaq (rc_aq.c:899), ported and live under random access; 1 (variance AQ) and 3 (complexity AQ) are different C derivations that are not ported |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | native research presets -3/-2 (ENC_MRS/ENC_MRP) are verified only for still/all-intra encodes; inter-video research presets are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hierarchical_levels > 5 is outside C's own supported range (enc_settings.c:275, \"Hierarchical Levels supported: [0-5]\") and the pred-struct tables end at level 5. Use hierarchical_levels <= 5 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | bit depth must be 8 or 10 — C v4.2.0 rejects every other depth at encoder init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no oracle exists at any other depth: this is C's envelope, not this port's backlog |
@@ -177,3 +179,4 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/avif.rs` | stride is smaller than the width (rows would overlap) |
 | `svtav1/src/avif.rs` | strided pixel buffer size overflows usize |
 | `svtav1/src/avif.rs` | width and height must both be non-zero |
+| `svtav1/src/avif.rs` | native preset is outside Mainline431's validated range -1..=13 |

@@ -74,6 +74,18 @@ impl EncodePipeline {
         self.reference
             .validate_hdr_config(&self.hdr)
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
+        let native_preset = match crate::speed_config::NativePreset::new(self.speed_config.preset) {
+            Some(preset) => preset,
+            None => {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "speed_config.preset is outside the signed native preset range -3..=13 \
+                     (SpeedConfig is caller-mutable) [C: EncoderMode range]",
+                )));
+            }
+        };
+        self.reference
+            .validate_native_preset(native_preset)
+            .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         #[cfg(feature = "__expert")]
         if self.chroma_q_override.is_some() && chroma.is_none() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(

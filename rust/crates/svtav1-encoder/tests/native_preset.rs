@@ -6,10 +6,12 @@ fn native_validator_retains_research_and_rejects_named_dead_modes() {
     for value in i8::MIN..=i8::MAX {
         assert_eq!(
             NativePreset::new(value).is_some(),
-            (-1..=13).contains(&value)
+            (-3..=13).contains(&value)
         );
     }
     assert_eq!(NativePreset::RESEARCH.value(), -1);
+    assert_eq!(NativePreset::new(-2).unwrap().value(), -2);
+    assert_eq!(NativePreset::new(-3).unwrap().value(), -3);
     let cfg = SpeedConfig::from_native_preset(NativePreset::RESEARCH);
     assert_eq!(cfg.preset, -1);
     assert_eq!(cfg.max_partition_depth, 4);

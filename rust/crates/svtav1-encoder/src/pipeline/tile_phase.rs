@@ -135,7 +135,9 @@ impl EncodePipeline {
             hdr.is_fork() && hdr.alt_lambda_factors,
             if hdr.tune == crate::tune::TUNE_IQ {
                 Some(crate::tune::iq_lambda_weight(picture_qp as u32))
-            } else if speed_config.preset == -1 {
+            } else if speed_config.preset <= -1 {
+                // C compares `enc_mode <= ENC_MR`: MRP/MRS skip the qp ladder
+                // exactly like MR (`enc_mode_config.c:9450,10101`).
                 Some(0)
             } else {
                 None

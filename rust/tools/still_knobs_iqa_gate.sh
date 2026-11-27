@@ -99,7 +99,9 @@ if want presets; then
     echo "== leg: research presets -3 / -2 (S4, 0d5f33645) =="
     check_pair ratchet "preset_mrs_b8" "gradient" 64 64 35 -3 8 1
     check_pair ratchet "preset_mrp_ratchet_b8" "gradient" 64 64 35 -2 8 1
-    check_pair mainline-4.3.1 "preset_mrp_mainline_b8" "gradient" 64 64 35 -2 8 1
+    # Mainline v4.3.1 rejects -2 despite its stale header comment: its compiled
+    # MIN_ENC_PRESET is ENC_MR (-1). That floor is covered by reference validation
+    # tests; expecting a C stream here would encode a config the oracle refuses.
 fi
 
 if want luma-hbd; then

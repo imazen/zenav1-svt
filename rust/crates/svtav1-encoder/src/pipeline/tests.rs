@@ -83,6 +83,48 @@ use crate::rate_control::RcMode;
 use alloc::vec;
 
 #[test]
+fn research_presets_below_mr_are_still_only_in_phase_one() {
+    let mk = |intra_period| {
+        EncodePipeline::new(64, 64, 8, RcConfig::default(), 0, intra_period).with_chroma_420(true)
+    };
+    let mut still = mk(1);
+    still.speed_config.preset = -2;
+    assert_eq!(still.knob_config_error(), None);
+    let mut video = mk(64);
+    video.speed_config.preset = -2;
+    assert!(
+        video
+            .knob_config_error()
+            .is_some_and(|why| why.contains("inter-video research presets")),
+        "video -2 must refuse until the inter ladders are proven"
+    );
+
+    let y = vec![128u8; 64 * 64];
+    let uv = vec![128u8; 32 * 32];
+    let mut ratchet_video = mk(64).with_reference(crate::reference::SvtReference::Ratchet);
+    ratchet_video.hdr = crate::hdr_mode::HdrForkConfig::ratchet();
+    ratchet_video.speed_config.preset = -2;
+    assert!(matches!(
+        ratchet_video
+            .try_encode_frame_420(&y, &uv, &uv, 64)
+            .expect_err("inter-video research preset must fail fallibly")
+            .error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+
+    for bad_preset in [-4i8, 14i8] {
+        let mut bad = mk(1);
+        bad.speed_config.preset = bad_preset;
+        assert!(matches!(
+            bad.try_encode_frame_420(&y, &uv, &uv, 64)
+                .expect_err("caller-mutated out-of-range preset must return UnsupportedConfig")
+                .error(),
+            EncodeError::UnsupportedConfig(_)
+        ));
+    }
+}
+
+#[test]
 fn invalid_builders_return_errors_instead_of_panicking() {
     let make = || {
         EncodePipeline::new(

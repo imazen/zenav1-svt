@@ -353,7 +353,12 @@ pub(super) fn txt_search(
                     // `lambda3`, so bd8 is byte-unchanged by construction.
                     let gate_lambda = bd10.map_or(lambda, |b| b.lambda);
                     let tx_type_rate = rates.txt_rate(c_tx, intra_dir, tx_type) as u64;
-                    if dct_cost != u64::MAX
+                    // C gates the whole prune on `txt_rate_cost_th` being
+                    // non-zero (product_coding_loop.c:4947). At research txt
+                    // level 1 the zero threshold means "full search", not
+                    // "reject every non-DCT type".
+                    if frame.cfg.txt_rate_th != 0
+                        && dct_cost != u64::MAX
                         && rdcost(gate_lambda, tx_type_rate, 0) * 1000
                             > dct_cost * frame.cfg.txt_rate_th
                     {

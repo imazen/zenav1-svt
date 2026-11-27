@@ -89,7 +89,7 @@
 //! the `true` that `FunnelCfg::for_preset` already defaults to.
 
 use crate::leaf_funnel::FunnelCfg;
-use crate::port_enc_mode_config::enc_mode::{M1, M2, M6, M7, M10};
+use crate::port_enc_mode_config::enc_mode::{M1, M2, M6, M7, M10, MRS};
 use crate::port_enc_mode_config::encdec::{
     self, DepthEarlyExitCtrls, SkipSubDepthCtrls, TxShortcutCtrls,
 };
@@ -120,10 +120,18 @@ pub(crate) fn mds0_use_hadamard_sb(arm: ScArm) -> bool {
 #[must_use]
 pub(crate) fn skip_sub_depth(arm: ScArm, enc_mode: i8) -> SkipSubDepthCtrls {
     let lvl = match arm {
-        ScArm::Allintra => u8::from(enc_mode > M7) + 1,
+        // Ratchet `0d5f33645`: MRS disables the sub-depth skip entirely;
+        // MRP keeps the MR/M0..M7 level-1 row.
+        ScArm::Allintra => {
+            if enc_mode <= MRS {
+                0
+            } else {
+                u8::from(enc_mode > M7) + 1
+            }
+        }
         ScArm::Video { .. } => u8::from(enc_mode > M1) + 1,
     };
-    encdec::set_skip_sub_depth_ctrls(lvl).expect("levels 1/2 are in-domain")
+    encdec::set_skip_sub_depth_ctrls(lvl).expect("levels 0..=2 are in-domain")
 }
 
 /// C `ctx->depth_early_exit_ctrls` for this arm + `enc_mode`, via
