@@ -216,6 +216,39 @@ pub fn qp_to_qindex_with_offset(qp: u8, extended_crf_qindex_offset: u8) -> u8 {
     q as u8
 }
 
+/// C's `luminance_qp_bias` adjustment (`rc_crf_cqp.c:515-523`), applied by
+/// the caller after the extended-CRF correction and before the S-frame and
+/// max-rate arms.
+///
+/// The subtraction is deliberately `u64::wrapping_sub`: C declares
+/// `ppcs->avg_luma` as `uint64_t`, so `255 - ppcs->avg_luma` is an unsigned
+/// subtraction in C, including the `INVALID_LUMA` case. `temporal_layer == 0`
+/// divides by zero in both languages: the denominator is infinite, the luma
+/// term is zero, and the base layer is unchanged.
+///
+/// The final clamp is C's `clamp_qindex` under the oracle configuration this
+/// port admits for the feature: a normal (not RTC/mobile/minimal) build has
+/// `CONFIG_ENABLE_LOSSLESS = 1`; CQP/CRF (`rate_control_mode == 0`) resolves
+/// `MIN_QP_AUTO` to `MIN_QP_VALUE == 0`, and `max_qp_allowed` defaults to 63.
+/// `quantizer_to_qindex[0] == 0` and `[63] == 255`, so the clamp is
+/// `0..=255`, not `1..=255` (`enc_handle.c:4748-4757`, `EbConfigMacros.h`).
+pub(crate) fn luminance_qp_bias_qindex(
+    base_qindex: u8,
+    avg_luma: u64,
+    temporal_layer: u8,
+    luminance_qp_bias: u8,
+) -> u8 {
+    if luminance_qp_bias == 0 {
+        return base_qindex;
+    }
+    let before = i32::from(base_qindex);
+    let bias = f64::from(luminance_qp_bias);
+    let denom = 1024.0 / (f64::from(temporal_layer) * 4.0 * (0.01 * bias));
+    let luma_term = 255u64.wrapping_sub(avg_luma) as f64 / denom;
+    let adjustment = (-luma_term.powf(0.5) * (before as f64 / 8.0)).round_ties_even() as i32;
+    (before + adjustment).clamp(0, 255) as u8
+}
+
 /// C `picture_qp` after rate control: `clamp_qp((base_q_idx + 2) >> 2)`
 /// (rc_process.c:861). For every qindex [`qp_to_qindex`] produces this is
 /// the exact inverse (`(4n + 2) >> 2 == n`, `251 >> 2 == 62`, `257 >> 2 ==
@@ -961,6 +994,31 @@ mod tests {
         for qp in 1..64usize {
             assert!(QUANTIZER_TO_QINDEX[qp] > QUANTIZER_TO_QINDEX[qp - 1]);
         }
+    }
+
+    /// Measured Ratchet oracle chain for the 64x64 gradient RA cell at qp35,
+    /// preset 6, bias 50: base layers do not move, temporal layer 1 drops
+    /// 120 -> 112, and layer 2 drops 140 -> 127. These are not algebraic
+    /// approximations; they are the values C's RCQ probe reported beside the
+    /// same `avg_luma` inputs on 2026-11-27.
+    #[test]
+    fn luminance_qp_bias_matches_ratchet_rcq_chain() {
+        assert_eq!(luminance_qp_bias_qindex(45, 115, 0, 50), 45);
+        assert_eq!(luminance_qp_bias_qindex(79, 112, 0, 50), 79);
+        assert_eq!(luminance_qp_bias_qindex(120, 109, 1, 50), 112);
+        assert_eq!(luminance_qp_bias_qindex(140, 110, 2, 50), 127);
+        assert_eq!(luminance_qp_bias_qindex(140, 111, 2, 50), 127);
+        assert_eq!(luminance_qp_bias_qindex(140, 111, 2, 0), 140);
+    }
+
+    /// The C clamp floor is qindex 0 in the admitted CQP/CRF lossless-enabled
+    /// envelope. Valid inputs reach 0 from small base qindexes, and Rust's
+    /// saturating float-to-int cast keeps `INVALID_LUMA` wrapped inputs
+    /// deterministic at 0 rather than overflowing.
+    #[test]
+    fn luminance_qp_bias_clamps_at_qindex_zero() {
+        assert_eq!(luminance_qp_bias_qindex(8, 0, 65, 100), 0);
+        assert_eq!(luminance_qp_bias_qindex(200, 256, 1, 100), 0);
     }
 
     #[test]

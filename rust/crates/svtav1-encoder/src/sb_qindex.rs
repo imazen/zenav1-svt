@@ -294,6 +294,19 @@ pub fn variance_adjust_qp(
     cli_qp: u8,
     bit_depth: u8,
 ) -> SbQindexPlan {
+    // Ratchet `47b7f021c` (rc_aq.c:224-231): qindex zero must remain
+    // lossless, including when variance boost is enabled. Leave the frame
+    // base and every SB at 0; the caller reads the absent plan as
+    // `delta_q_present = 0` rather than recentering the frame into a lossy
+    // one. The `[1, MAXQ]` clamps below are C's opposite guard for a lossy
+    // frame: variance boost must not introduce lossless superblocks there.
+    if base_qindex == 0 {
+        return SbQindexPlan {
+            base_qindex,
+            sb_qindex: alloc::vec![0; variances.len()],
+            delta_q_res: 1,
+        };
+    }
     let max_range = if curve == 3 {
         VAR_BOOST_MAX_PQ_DELTAQ_RANGE
     } else {

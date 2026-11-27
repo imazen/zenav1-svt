@@ -438,13 +438,14 @@ impl EncodePipeline {
         is_single_frame: bool,
         dlf_resolution: crate::port_enc_mode_config::ResolutionRange,
         dlf_is_base: bool,
+        seq_cdef_level: u8,
     ) -> u8 {
         let cdef_level = if is_single_frame {
             crate::port_enc_mode_config::cdef_search::cdef_search_level_allintra(
                 self.speed_config.preset as i8,
                 CDEF_FAST_DECODE,
                 dlf_resolution,
-                SEQ_CDEF_LEVEL,
+                seq_cdef_level,
                 sc_derivation.allow_intrabc,
                 crate::port_enc_mode_config::cdef_search::CONFIG_DEFAULT,
             )
@@ -455,7 +456,7 @@ impl EncodePipeline {
             crate::port_enc_mode_config::cdef_search::cdef_search_level_default(
                 self.speed_config.preset as i8,
                 dlf_is_base,
-                SEQ_CDEF_LEVEL,
+                seq_cdef_level,
                 sc_derivation.allow_intrabc,
                 crate::port_enc_mode_config::cdef_search::CONFIG_DEFAULT,
             )

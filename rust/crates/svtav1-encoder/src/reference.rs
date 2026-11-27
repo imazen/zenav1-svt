@@ -98,11 +98,6 @@ impl SvtReference {
         }
         // C options the port runs only at their defaults. A different value
         // would be silently ignored, so it is refused instead.
-        if hdr.luminance_qp_bias != 0 {
-            return Err(
-                "luminance_qp_bias is not ported: only 0 (off) is accepted [C: accepts 1..=100]",
-            );
-        }
         if hdr.hbd_mds != -1 {
             return Err(
                 "hbd_mds is not ported beyond -1 (preset-derived 8/10-bit mode decision) \
@@ -220,7 +215,7 @@ mod tests {
         assert!(SvtReference::Ratchet.validate_hdr_config(&base).is_ok());
         let mut h = base.clone();
         h.luminance_qp_bias = 10;
-        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_err());
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_ok());
         for v in [0i8, 1, 2] {
             let mut h = base.clone();
             h.hbd_mds = v;
@@ -251,6 +246,23 @@ mod tests {
         let mut h = HdrForkConfig::mainline();
         h.max_hierarchical_levels = 1;
         assert!(SvtReference::Mainline431.validate_hdr_config(&h).is_err());
+
+        for valid in [0u8, 100u8] {
+            let mut hr = base.clone();
+            hr.luminance_qp_bias = valid;
+            assert!(SvtReference::Ratchet.validate_hdr_config(&hr).is_ok());
+            let mut hm = HdrForkConfig::mainline();
+            hm.luminance_qp_bias = valid;
+            assert!(SvtReference::Mainline431.validate_hdr_config(&hm).is_ok());
+        }
+        for invalid in [101u8, 255u8] {
+            let mut hr = base.clone();
+            hr.luminance_qp_bias = invalid;
+            assert!(SvtReference::Ratchet.validate_hdr_config(&hr).is_err());
+            let mut hm = HdrForkConfig::mainline();
+            hm.luminance_qp_bias = invalid;
+            assert!(SvtReference::Mainline431.validate_hdr_config(&hm).is_err());
+        }
     }
 
     #[test]

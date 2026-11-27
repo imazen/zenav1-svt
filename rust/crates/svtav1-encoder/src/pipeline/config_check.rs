@@ -373,17 +373,12 @@ impl EncodePipeline {
     /// has byte-verified against the C oracle, as a refusal predicate for
     /// everything outside it. Each arm names the missing piece.
     pub(super) fn lossless_config_error(&self, is_key: bool) -> Option<&'static str> {
-        if self.hdr.is_fork() {
-            // The fork's chroma-q deltas (Cb +12) put every segment's chroma
-            // qindex above 0 while base_q_idx stays 0, so the frame is NOT
-            // CodedLossless yet quantizes luma at qindex 0 — and C's variance
-            // boost is internally inconsistent there (SUSPECTED-C-BUGS.md #1).
-            return Some(
-                "QP 0 (coded-lossless) in HDR-fork mode is not implemented: the fork's chroma-q \
-                 deltas leave the frame outside CodedLossless (spec 5.9.2) with base_q_idx 0 — \
-                 use mainline mode or QP >= 1",
-            );
-        }
+        // Ratchet `47b7f021c` makes fork QP 0 genuinely CodedLossless: the
+        // chroma deltas are forced to zero (`fork_chroma_q_deltas_for_format`),
+        // variance boost leaves base and per-SB qindexes at zero
+        // (`sb_qindex::variance_adjust_qp`), and the Light-PD1 ladder is held
+        // off (`resolve_sb_lpd1`). The remaining inter/superres envelope guards
+        // below apply to fork and mainline alike.
         if !is_key || self.gop.intra_period != 1 {
             // The encode can contain INTER frames. Coded-lossless inter is
             // decoder-verified only on the 8-bit 4:2:0 funnel arm: real

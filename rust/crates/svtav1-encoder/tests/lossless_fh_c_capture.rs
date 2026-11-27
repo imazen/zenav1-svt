@@ -82,6 +82,7 @@ fn port_frame_header(qindex: u8) -> Vec<u8> {
         lf.levels,
         0, // sharpness (mainline)
         &cdef_signal,
+        true, // fixture predates sequence-level CDEF gating
         &LrSignal::none(tools.enable_restoration),
         ScSignal::default(),
         None, // mainline chroma-q deltas

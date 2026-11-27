@@ -202,6 +202,7 @@ pub fn seq_tools_for_preset(
         separate_uv_delta_q: false, // mainline (fork wiring pending chroma-q quant threading)
         enable_filter_intra: filter_intra_level != 0,
         enable_intra_edge_filter,
+        enable_cdef: true,
         // SB size is NOT a speed feature: C derives it from frame area +
         // preset + the force-64 clauses (Globals/enc_handle.c:4071-4111),
         // SH `enable_restoration` (a SeqTools field, NOT the pruned
@@ -306,6 +307,7 @@ pub fn seq_tools_video(preset: i8, luma_pixels: usize) -> crate::entropy::obu::S
             crate::sc_detect::ScArm::Video { is_islice: true },
             preset,
         ),
+        enable_cdef: true,
         // `svt_aom_get_enable_restoration_default` (:2695) = sg > 0 || wn > 0.
         enable_restoration: wn_nonzero || sg_nonzero,
         // Overwritten by the pipeline from its own `sb_size`, as on the

@@ -152,6 +152,10 @@ pub struct SeqTools {
     /// in {2, 3}` — true ONLY at M5 (intra_level 2 -> angular_pred_level 2)
     /// among representable allintra presets.
     pub enable_intra_edge_filter: bool,
+    /// SH `enable_cdef` (spec 5.5.1). C derives this from the configured
+    /// CDEF level; tune Film Grain force-clears that level even though the
+    /// default is on.
+    pub enable_cdef: bool,
     /// SH `enable_restoration` (spec 5.5.1): gates the FH lr_params()
     /// fields (spec 5.9.20) — every frame header of the sequence must
     /// then carry per-plane `lr_type` bits.
@@ -241,6 +245,7 @@ impl Default for SeqTools {
             film_grain_params_present: false,
             enable_filter_intra: false,
             enable_intra_edge_filter: false,
+            enable_cdef: true,
             enable_restoration: false,
             use_128x128_superblock: false,
             enable_superres: false,
@@ -911,12 +916,10 @@ fn write_sequence_header_inner(
     // written bit is unchanged there. When true the frame header carries
     // `superres_params()` (spec 5.9.8) — see [`SuperresParams`].
     wb.write_bit(tools.enable_superres);
-    // enable_cdef = 1: matches C (scs->seq_header.cdef_level defaults on;
-    // the C SH golden below carries the same bit). Every frame header now
-    // carries cdef_params() (spec 5.9.19) — zero strengths when CDEF is off
-    // for the frame, which a conforming decoder treats as "no CDEF pass"
-    // (libaom do_cdef gate, decodeframe.c:5417).
-    wb.write_bit(true); // enable_cdef = 1
+    // enable_cdef: C derives the sequence bit from `seq_header.cdef_level`.
+    // It is on by default, but tune Film Grain clears the level even on a
+    // coded-lossless frame whose FH omits CDEF either way.
+    wb.write_bit(tools.enable_cdef);
     // enable_restoration: per-preset in C —
     // svt_aom_get_enable_restoration_allintra (enc_mode_config.c:3944,
     // wn>0 || sg>0 at DEFAULT config → on for <= M6) assigned at
@@ -1080,6 +1083,7 @@ pub fn write_key_frame_header_full(
             bits: 0,
             strengths: alloc::vec![(cdef[1], cdef[2])],
         },
+        true, // legacy wrapper: pre-tool-bit CDEF behavior
         &LrSignal::none(enable_restoration),
         ScSignal::default(),
         None, // chroma_q: mainline zero-delta bit pattern
@@ -1202,6 +1206,8 @@ pub fn write_frame_header_full_lr_sb(
     lf_levels: [u8; 4],
     lf_sharpness: u8,
     cdef: &CdefSignal,
+    // SH `enable_cdef`; legacy convenience wrappers pass true.
+    enable_cdef: bool,
     lr: &LrSignal,
     sc: ScSignal,
     chroma_q: Option<ChromaQSignal>,
@@ -1234,6 +1240,7 @@ pub fn write_frame_header_full_lr_sb(
         lf_levels,
         lf_sharpness,
         cdef,
+        enable_cdef,
         lr,
         sc,
         chroma_q,
@@ -1270,6 +1277,8 @@ pub fn write_key_frame_header_full_lr_sb(
     lf_levels: [u8; 4],
     lf_sharpness: u8,
     cdef: &CdefSignal,
+    // SH `enable_cdef`; legacy convenience wrappers pass true.
+    enable_cdef: bool,
     lr: &LrSignal,
     sc: ScSignal,
     chroma_q: Option<ChromaQSignal>,
@@ -1291,6 +1300,7 @@ pub fn write_key_frame_header_full_lr_sb(
         lf_levels,
         lf_sharpness,
         cdef,
+        enable_cdef,
         lr,
         sc,
         chroma_q,
@@ -1320,6 +1330,8 @@ pub fn write_key_frame_header_full_lr(
     lf_levels: [u8; 4],
     lf_sharpness: u8,
     cdef: &CdefSignal,
+    // SH `enable_cdef`; legacy convenience wrappers pass true.
+    enable_cdef: bool,
     lr: &LrSignal,
     sc: ScSignal,
     chroma_q: Option<ChromaQSignal>,
@@ -1339,6 +1351,7 @@ pub fn write_key_frame_header_full_lr(
         lf_levels,
         lf_sharpness,
         cdef,
+        enable_cdef,
         lr,
         sc,
         chroma_q,
@@ -1384,6 +1397,7 @@ fn key_frame_header_bits(
             bits: 0,
             strengths: alloc::vec![(cdef[1], cdef[2])],
         },
+        true, // test wrapper: pre-sequence-gate CDEF behavior
         &LrSignal::none(enable_restoration),
         ScSignal::default(),
         None,  // chroma_q: mainline zero-delta bit pattern

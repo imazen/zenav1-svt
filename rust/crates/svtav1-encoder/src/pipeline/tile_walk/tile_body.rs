@@ -793,21 +793,18 @@ pub(super) fn encode_one_tile_body(
     // builds.
     let bd10_luma_funnel =
         bd10_canvas_ok && (bd10_full_rd || (md_preset >= 9 && inter_md.is_none()));
-    // C's bypass-encdec MDS3 `hbd_md = 2` bump (product_coding_loop.c:9649):
-    // `encoder_bit_depth > 8 && bypass_encdec && !hbd_md &&
-    // pd_pass == PD_PASS_1 && perform_md_recon`. On a bd10 video frame the
-    // leaf funnel IS the PD1 pass and always runs the intra search, so
-    // `perform_md_recon` (`need_md_rec_for_intra_pred`, full_loop.c:2763)
-    // is true; `!hbd_md` is `!bd10_full_rd` (video `hbd_md` derives 0).
-    // The canvases must be LIVE so MDS3 can predict/quantize/reconstruct at
-    // 10 bits — while MDS0/MDS1 keep the u8 domain (see
-    // `FunnelCtx::mds3_hbd`). Coded-lossless is out: C clears
+    // Ratchet `9ff70375f`'s bypass-encdec MDS3 `hbd_md = 2` bump
+    // (product_coding_loop.c:9649): `encoder_bit_depth > 8 &&
+    // bypass_encdec && !hbd_md && pd_pass == PD_PASS_1` — no
+    // `perform_md_recon` term. Mainline v4.3.1 predates that commit, so the
+    // Mainline431 arm deliberately keeps the old inter/recon predicate.
+    // `!hbd_md` is `!bd10_full_rd`; coded-lossless is out because C clears
     // `bypass_encdec` there (md_config_process.c:1046).
     let bd10_mds3_bump = bd10_canvas_ok
         && !bd10_full_rd
-        && inter_md.is_some()
         && funnel_cfg.bypass_encdec
-        && !coded_lossless;
+        && !coded_lossless
+        && (reference == crate::reference::SvtReference::Ratchet || inter_md.is_some());
     // "Plumbing" — the 10-bit canvases/sources/pred buffers exist — is a
     // superset of the MDS0 decision funnel: the still arms decide at
     // 10 bits, the bump arm only hands MDS3 the same buffers.
@@ -980,12 +977,16 @@ pub(super) fn encode_one_tile_body(
                     |l| u64::from(l.full_8bit),
                 );
             // Ghost Robot `2c66d9ea` — `full_sb_lambda_md[EB_10_BIT_MD]`:
-            // the lambda the fork's 16-bit PD0 prices every block with.
-            // `av1_lambda_assign_md` at this SB's qindex — dc_qlookup_10
-            // rdmult, KF frame-type factor (alt row under
-            // `alt_lambda_factors`), the delta-q stats factor,
-            // `lambda_weight`, then `*16` (md_process.c:753).
-            let mut sb_md_full_lambda10: u64 = if pd0_hbd_src.is_some() {
+            // the lambda the fork's 16-bit PD0 (and Ratchet's `9ff70375f`
+            // bypass-EncDec MDS3 bump when `sb_inter_lambda` is absent) prices
+            // every block with: `av1_lambda_assign_md` at this SB's qindex —
+            // dc_qlookup_10 rdmult, KF frame-type factor, delta-q stats factor,
+            // `lambda_weight`, then `*16` (md_process.c:753 / product_coding_loop.c:9566).
+            let need_full_lambda10 = pd0_hbd_src.is_some()
+                || (reference == crate::reference::SvtReference::Ratchet
+                    && bd10_mds3_bump
+                    && sb_inter_lambda.is_none());
+            let mut sb_md_full_lambda10: u64 = if need_full_lambda10 {
                 u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
                     base_qindex,
                     u32::from(picture_qp),
@@ -1076,10 +1077,11 @@ pub(super) fn encode_one_tile_body(
                     // is the key/allintra-frame path.
                     if sb_inter_lambda.is_none() {
                         sb_md_full_lambda = sb_assigned;
-                        // Ghost Robot `2c66d9ea`: the SAME snapshot at
-                        // `EB_10_BIT_MD` for the 16-bit PD0 arm — the
-                        // bd10 twin chain at this SB's qindex.
-                        if pd0_hbd_src.is_some() {
+                        // Ghost Robot `2c66d9ea` / Ratchet `9ff70375f`: the
+                        // same per-SB snapshot at `EB_10_BIT_MD` whenever the
+                        // 16-bit PD0 arm or Ratchet bypass-EncDec MDS3 bump
+                        // consumes `full_sb_lambda_md[EB_10_BIT_MD]`.
+                        if need_full_lambda10 {
                             sb_md_full_lambda10 = u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
                                 sbq,
                                 u32::from(picture_qp),
@@ -1090,6 +1092,19 @@ pub(super) fn encode_one_tile_body(
                         }
                     }
                 }
+            }
+
+            // Ratchet `9ff70375f` on a still: the MDS3 bump reads
+            // `full_sb_lambda_md[EB_10_BIT_MD]` even though there is no inter
+            // lambda array. Publish the same per-SB bd10 snapshot derived
+            // above; Mainline431 never arms the still bump, so its zero/
+            // inter-only behavior is unchanged.
+            if reference == crate::reference::SvtReference::Ratchet
+                && bd10_mds3_bump
+                && sb_inter_lambda.is_none()
+                && let Some(f) = fun_frame.as_mut()
+            {
+                f.lambda10 = sb_md_full_lambda10;
             }
 
             let ref_ctx = ref_frame_data.map(|rf| crate::partition::RefFrameCtx {

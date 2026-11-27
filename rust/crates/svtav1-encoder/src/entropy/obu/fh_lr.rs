@@ -14,6 +14,10 @@ pub(super) fn frame_header_bits_lr(
     lf_levels: [u8; 4],
     lf_sharpness: u8,
     cdef: &CdefSignal,
+    // SH `enable_cdef` (spec 5.5.1). When false the decoder performs no
+    // cdef_params() read at all; writing even one bit here desynchronises
+    // the tile payload.
+    enable_cdef: bool,
     lr: &LrSignal,
     sc: ScSignal,
     chroma_q: Option<ChromaQSignal>,
@@ -250,11 +254,18 @@ pub(super) fn frame_header_bits_lr(
                 write_delta(&mut wb, dc);
                 write_delta(&mut wb, ac);
             }
-            // SH separate_uv_delta_q = 1 (fork): diff_uv_delta then all four.
+            // SH separate_uv_delta_q = 1 (fork): diff_uv_delta is DERIVED,
+            // not hardwired (entropy_coding.c:2344-2353). C writes the V
+            // deltas only when either U/V pair differs; at coded-lossless
+            // every delta is zero, so diff_uv_delta is 0 and no V bits exist.
             Some(ChromaQSignal::Separate([u_dc, u_ac, v_dc, v_ac])) => {
-                wb.write_bit(true); // diff_uv_delta
-                for d in [u_dc, u_ac, v_dc, v_ac] {
-                    write_delta(&mut wb, d);
+                let diff_uv = u_dc != v_dc || u_ac != v_ac;
+                wb.write_bit(diff_uv);
+                write_delta(&mut wb, u_dc);
+                write_delta(&mut wb, u_ac);
+                if diff_uv {
+                    write_delta(&mut wb, v_dc);
+                    write_delta(&mut wb, v_ac);
                 }
             }
         }
@@ -353,11 +364,12 @@ pub(super) fn frame_header_bits_lr(
 
     // ---- cdef_params() ----
     // Spec 5.9.19; C write path encode_cdef (entropy_coding.c:2398), read
-    // path libaom setup_cdef (decodeframe.c:1799). Present because the SH
+    // path libaom setup_cdef (decodeframe.c:1799). Present only when the SH
     // signals enable_cdef=1 and this header is neither CodedLossless nor
-    // allow_intrabc — either one means NO cdef bits (spec 5.9.19 early-out;
-    // C entropy_coding.c:3598-3600 under `!coded_lossless`).
-    if !sc.allow_intrabc && !coded_lossless {
+    // allow_intrabc — any of the three means NO cdef bits (spec 5.9.19
+    // early-out; C entropy_coding.c:3568-3572 gates the call on
+    // `seq_header.cdef_level` before the lossless/IntraBC gates).
+    if enable_cdef && !sc.allow_intrabc && !coded_lossless {
         // `damping == 0` is C's "the pick never ran" state, NOT an
         // out-of-range value — see `cdef::CdefFrameParams::never_picked`.
         debug_assert!(

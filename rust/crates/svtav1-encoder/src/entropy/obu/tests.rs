@@ -859,6 +859,81 @@ fn fh_loop_filter_level_bit_layout() {
 /// with real values: damping_minus_3 then cdef_bits=0 then one 6-bit
 /// strength per coded plane type — uv only for NumPlanes=3 (libaom
 /// setup_cdef reads uv iff num_planes > 1).
+
+/// SH `enable_cdef = 0` is a hard decoder-side gate: the frame header must
+/// contain ZERO cdef_params() bits, not zero-valued cdef fields. At
+/// cdef_bits = 0 the block is 10 bits for mono (2 damping + 2 cdef_bits + 6
+/// luma strength) and 16 bits for 4:2:0 (plus the chroma strength).
+#[test]
+fn fh_cdef_params_absent_when_sequence_disables_cdef() {
+    let q = 30;
+    for monochrome in [false, true] {
+        let on = frame_header_bits_lr(
+            64,
+            64,
+            q,
+            true,
+            monochrome,
+            [0; 4],
+            0,
+            &CdefSignal {
+                damping: 3,
+                bits: 0,
+                strengths: vec![(6, 7)],
+            },
+            true,
+            &LrSignal::none(false),
+            ScSignal::default(),
+            None,
+            None,
+            false,
+            None,
+            None,
+            0,
+            0,
+            0,
+            64,
+            true,
+            None,
+        );
+        // Deliberately nonzero: even a real strength must vanish with the block.
+        let off_cdef = CdefSignal {
+            damping: 3,
+            bits: 0,
+            strengths: vec![(63, 63)],
+        };
+        let off = frame_header_bits_lr(
+            64,
+            64,
+            q,
+            true,
+            monochrome,
+            [0; 4],
+            0,
+            &off_cdef,
+            false,
+            &LrSignal::none(false),
+            ScSignal::default(),
+            None,
+            None,
+            false,
+            None,
+            None,
+            0,
+            0,
+            0,
+            64,
+            true,
+            None,
+        );
+        assert_eq!(
+            on.bit_offset - off.bit_offset,
+            if monochrome { 10 } else { 16 },
+            "sequence-level CDEF disable must remove the whole cdef_params block"
+        );
+    }
+}
+
 #[test]
 fn fh_cdef_params_bit_layout() {
     let base = key_frame_header_bits(64, 64, 220, true, true, [0; 4], [3, 0, 0], false).bit_offset;

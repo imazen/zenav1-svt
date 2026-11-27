@@ -464,19 +464,25 @@ fn qp0_420_encodes_losslessly_and_out_of_envelope_arms_refuse() {
     );
     assert_eq!(p10.last_recon10_final.as_ref().unwrap(), &(y10, u10, v10));
 
-    // Out-of-envelope arms refuse with the typed error.
-    // Fork mode WITHOUT variance boost keeps base_q_idx at 0 while the
-    // fork's chroma-q deltas leave the frame outside CodedLossless: that
-    // is the refused arm. (With variance boost ON the fork re-signals the
-    // frame base above 0 — C rc_aq.c:226 `readjust_base_q_idx` — so the
-    // encode is an ordinary lossy one and never reaches the lossless path.)
-    let mut fork = mk(0);
-    fork.hdr = crate::hdr_mode::HdrForkConfig::hdr_fork();
+    // Ratchet's QP0 fixes apply even when variance boost is disabled: the
+    // fork chroma deltas collapse to zero, so the frame is genuinely
+    // CodedLossless rather than the old half-lossless configuration the
+    // refusal used to protect against.
+    let mut fork = mk(0)
+        .with_reference(crate::reference::SvtReference::Ratchet)
+        .with_recon_output(true);
+    fork.hdr = crate::hdr_mode::HdrForkConfig::ratchet();
     fork.hdr.enable_variance_boost = false;
-    let err = fork
-        .try_encode_frame_420(&y, &u, &v, 64)
-        .expect_err("QP 0 in fork mode (base_q_idx 0, chroma deltas) is not CodedLossless");
-    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+    assert!(
+        !fork
+            .try_encode_frame_420(&y, &u, &v, 64)
+            .expect("QP 0 in fork mode is coded-lossless")
+            .is_empty()
+    );
+    let (fy, fu, fv) = fork.last_recon.as_ref().unwrap();
+    assert_eq!(&fy[..], &y[..]);
+    assert_eq!(&fu[..], &u[..]);
+    assert_eq!(&fv[..], &v[..]);
 }
 
 /// bd10 + superres on a still: the native u16 entry stages the full-width

@@ -282,6 +282,25 @@ pub fn effective_ac_bias(ac_bias: f64, is_islice: bool, temporal_layer_index: u8
     }
 }
 
+/// Ratchet `587e76f27`, C `get_effective_ac_bias_mds0` (ac_bias.c:197).
+///
+/// MDS0 deliberately uses a much weaker psy term than the full loop. On an
+/// I-slice the strength is the constant 0.05 — notably NOT scaled by the
+/// configured `ac_bias` — while inter frames use a reduced temporal-layer
+/// ladder.
+pub fn effective_ac_bias_mds0(ac_bias: f64, is_islice: bool, temporal_layer_index: u8) -> f64 {
+    if is_islice {
+        return 0.05;
+    }
+    match temporal_layer_index {
+        0 => ac_bias * 0.1,
+        1 => ac_bias * 0.2,
+        2 => ac_bias * 0.3,
+        3 => ac_bias * 0.5,
+        _ => ac_bias * 0.7,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

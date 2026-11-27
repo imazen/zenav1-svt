@@ -125,12 +125,11 @@ pub struct HdrForkConfig {
     /// Temporal-filter strength (fork default 1, mainline 3).
     pub tf_strength: u8,
     /// C `luminance_qp_bias` (hybrid and Ghost Robot): 0 off, 1..=100 biases
-    /// the frame QP by average luminance. Not ported: only 0 is accepted.
+    /// the frame QP by average luminance on the random-access path.
     pub luminance_qp_bias: u8,
     /// C `hbd_mds` (hybrid and Ghost Robot): -1 derives the 8/10-bit mode
-    /// decision from the preset, which is what the port implements
-    /// (`LeafBd10::mds3_hbd`); 0 (full 8-bit), 1 (full 10-bit) and 2 (hybrid)
-    /// force it and are not ported.
+    /// decision from the preset; 0 (full 8-bit), 1 (full 10-bit) and 2
+    /// (hybrid) force it.
     pub hbd_mds: i8,
     /// C `enable_qmpsnr` (Ghost Robot only): -1 auto (on at tune IQ), 0 PSNR,
     /// 1 QM-weighted PSNR. QM-PSNR is not ported (plan 3.5), so 1 is refused;
@@ -519,6 +518,15 @@ impl HdrForkConfig {
             self.max_tx_size = if qp <= 45 { 32 } else { 64 };
             self.screen_content_mode = Some(3);
         }
+        // Ratchet `enc_handle.c:5108-5119`: tune Film Grain is opinionated.
+        // TF/CDEF/restoration are already inert on the coded-lossless still
+        // path; the mode-decision knobs are not, and QP 0 still searches its
+        // lossless mode tree under them.
+        if self.tune == crate::tune::TUNE_FILM_GRAIN {
+            self.complex_hvs = 1;
+            self.ac_bias = 4.0;
+            self.tx_bias = 1;
+        }
     }
 
     pub fn is_fork(&self) -> bool {
@@ -605,6 +613,9 @@ impl HdrForkConfig {
             return Err(
                 "a minimum QM level must not exceed its maximum [C: svt_av1_verify_settings]",
             );
+        }
+        if self.luminance_qp_bias > 100 {
+            return Err("luminance_qp_bias must be between 0 and 100 [C: svt_av1_verify_settings]");
         }
         // C checks no upper bound; the port's matrices stop at level 15.
         if self.max_qm_level > 15 || self.max_chroma_qm_level > 15 {

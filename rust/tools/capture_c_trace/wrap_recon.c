@@ -3619,10 +3619,12 @@ void __wrap_svt_av1_rc_calc_qindex_crf_cqp(PictureControlSet* pcs, SequenceContr
         f = fopen(path, "a");
     if (f) {
         fprintf(f,
-                "RCQ pic=%u tl=%u islice=%d r0=%.10f adj=%.6f hl=%u tgs=%u utn=%u -> baseq=%u r0post=%.10f\n",
+                "RCQ pic=%u tl=%u islice=%d avg_luma=%lu bias=%u r0=%.10f adj=%.6f hl=%u tgs=%u utn=%u -> baseq=%u r0post=%.10f\n",
                 (unsigned)pcs->picture_number,
                 (unsigned)pcs->temporal_layer_index,
                 (int)pcs->slice_type,
+                (unsigned long)ppcs->avg_luma,
+                (unsigned)scs->static_config.luminance_qp_bias,
                 r0_in,
                 adj,
                 (unsigned)ppcs->hierarchical_levels,
