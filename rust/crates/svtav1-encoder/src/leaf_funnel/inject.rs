@@ -1021,6 +1021,25 @@ pub(super) fn inject_candidates(
                         sse += (d * d) as u64;
                     }
                 }
+                // Ratchet `587e76f27`/`68530f3b9`: the SSD MDS0 arm adds
+                // `get_svt_psy_full_dist` at the DAMPENED MDS0 strength
+                // before the fast-cost shift decision. On the still/I-slice
+                // arm `get_effective_ac_bias_mds0` is the constant 0.05 —
+                // intentionally not tune Film Grain's raw `ac_bias = 4`.
+                if frame.reference == crate::reference::SvtReference::Ratchet && !frame.non_i_slice
+                {
+                    sse += svtav1_dsp::ac_bias::psy_full_dist(
+                        y_src,
+                        y_src_off,
+                        y_src_stride,
+                        &pred,
+                        0,
+                        w,
+                        w,
+                        h,
+                        svtav1_dsp::ac_bias::effective_ac_bias_mds0(0.0, true, 0),
+                    );
+                }
                 sse
             } else if mds0_use_hadamard {
                 hadamard_satd(y_src, y_src_stride, y_src_off, &pred, w, h)
@@ -1139,7 +1158,7 @@ pub(super) fn inject_candidates(
                 // the PRE-shift metric; the <<4 lands in the fast-cost
                 // dist term for the SATD/variance arms only.
                 let metric10 = if frame.mds0_ssd {
-                    svtav1_dsp::hbd::full_distortion_kernel16_bits(
+                    let mut sse = svtav1_dsp::hbd::full_distortion_kernel16_bits(
                         blk_y_src10,
                         0,
                         w,
@@ -1148,17 +1167,34 @@ pub(super) fn inject_candidates(
                         w,
                         w,
                         h,
-                    )
+                    );
+                    // Same Ratchet SSD-Psy MDS0 term as the u8 arm; the hbd
+                    // kernel includes C's `<< 2` scale normalization.
+                    if frame.reference == crate::reference::SvtReference::Ratchet
+                        && !frame.non_i_slice
+                    {
+                        sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
+                            blk_y_src10,
+                            0,
+                            w,
+                            &pred10,
+                            0,
+                            w,
+                            w,
+                            h,
+                            svtav1_dsp::ac_bias::effective_ac_bias_mds0(0.0, true, 0),
+                        );
+                    }
+                    sse
                 } else if mds0_use_hadamard {
                     hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                 } else {
                     residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
                 };
-                let dist10 = if frame.mds0_ssd {
-                    metric10
-                } else {
-                    metric10 << 4
-                };
+                // Ratchet `68530f3b9`: even the complex-HVS SSD arm shifts
+                // the distortion `<< 4` for the fast cost; only the stored
+                // pre-shift `luma_fast_dist` metric stays unshifted.
+                let dist10 = metric10 << 4;
                 #[cfg(feature = "std")]
                 {
                     dbg_satd10 = metric10;
@@ -1170,7 +1206,9 @@ pub(super) fn inject_candidates(
                     metric10,
                 )
             } else {
-                let d = if frame.mds0_ssd { satd } else { satd << 4 };
+                // Same `68530f3b9` shift on the u8 arm: SSD is shifted just
+                // like SATD/variance before lambda pricing.
+                let d = satd << 4;
                 (rdcost(lambda, flr + fcr, d), rdcost(lambda, 0, d), satd)
             };
             // C `fast_loop_core`'s MDS0 prune (product_coding_loop.c:1309-1334),

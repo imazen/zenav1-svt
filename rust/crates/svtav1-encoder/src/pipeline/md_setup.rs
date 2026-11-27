@@ -148,6 +148,19 @@ impl EncodePipeline {
                     + (255 - i32::from(*base_qindex)) * off / 56)
                     .clamp(0, 255) as u8;
             }
+            // C `luminance_qp_bias` (rc_crf_cqp.c:515-523), after the
+            // extended-CRF correction and before the S-frame/max-rate arms.
+            if self.hdr.luminance_qp_bias != 0 {
+                let avg_luma = pic_decision
+                    .as_ref()
+                    .map_or(crate::port_picstruct::INVALID_LUMA, |p| p.avg_luma);
+                *base_qindex = crate::rate_control::luminance_qp_bias_qindex(
+                    *base_qindex,
+                    avg_luma,
+                    temporal_layer,
+                    self.hdr.luminance_qp_bias,
+                );
+            }
         }
     }
 

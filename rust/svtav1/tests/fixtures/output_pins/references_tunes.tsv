@@ -22,7 +22,7 @@ photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune2	1386:2ec186bab08057db99f3f2e021a40f8
 photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune3	1293:6c6f04aaeed37293126e26242bc88bb8
 photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune4	1370:42510586cc2b1d0f750c4171e332771e
 photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune5	REFUSED:unsupported config: tune 5 (VMAF) is not ported
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune6	1363:6fff5ee6f0fb57a4bb4129b0de5621a2
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune6	1353:185ff600c532228324142c48de37a646
 photo-64x64-b8-p9-q30-Mainline431-Mainline	1488:9237e69ffe88152bb5c69600524bcbdb
 photo-64x64-b8-p9-q30-Ratchet-HdrFork	1065:a78750444373c41177947e44b96b3efc
 photo-64x64-b8-p9-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline

@@ -683,6 +683,15 @@ impl EncodePipeline {
             if self.hdr.is_fork() {
                 // Photon noise signals grain tables per frame.
                 t.film_grain_params_present = self.hdr.noise_strength > 0;
+                // Ratchet tune Film Grain is opinionated even about the
+                // sequence tools (`enc_handle.c:5108-5119`): it force-clears
+                // CDEF and restoration. At QP 0 the frame header already omits
+                // both, but the sequence bits remain visible and are part of
+                // byte parity.
+                if self.hdr.tune == crate::tune::TUNE_FILM_GRAIN {
+                    t.enable_cdef = false;
+                    t.enable_restoration = false;
+                }
             }
             t.film_grain_params_present |= self.film_grain.enabled();
             // enable_intra_edge_filter's C-parity surface is still/420

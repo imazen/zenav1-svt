@@ -266,6 +266,7 @@ impl EncodePipeline {
                 // like the deblock levels, signaling and application MUST
                 // agree or the recon desyncs from every conforming decoder.
                 &cdef_params.signal(),
+                seq_tools.enable_cdef,
                 // lr_params: `enabled` MUST equal the SH's
                 // enable_restoration bit (spec 5.9.20 gates on it — same
                 // SeqTools the SH got); the per-plane types/taps are the

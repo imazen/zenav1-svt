@@ -383,7 +383,9 @@ pub struct FunnelFrame {
     /// read by the bypass-encdec MDS3 `hbd_md = 2` bump
     /// (product_coding_loop.c:9649) on bd10 video frames. Zero on a key
     /// frame / still (`sb_inter_lambda` is `None` there) and on every bd8
-    /// frame; only read when [`FunnelCtx::mds3_hbd`] is true.
+    /// frame. Ratchet `9ff70375f` also publishes the still key-frame
+    /// `EB_10_BIT_MD` lambda here when the still MDS3 bump is armed; only
+    /// read when [`FunnelCtx::mds3_hbd`] is true.
     pub lambda10: u64,
     /// C `fast_lambda_md[EB_8_BIT_MD]` for this superblock — the MD motion
     /// searches' SAD-domain lambda (`svt_init_mv_cost_params`,

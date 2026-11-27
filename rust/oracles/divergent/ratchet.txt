@@ -1,5 +1,4 @@
 # Ratchet (SVT-AV1-HDR v4.3.1) c_parity tests that still diverge. Maintained by
 # tools/cparity_ratchet.sh: a test leaves this list the moment it passes.
-encoder_parity::c_parity_dist_facade::full_distortion32_facade_matches_c_over_every_mode_pair
 encoder_parity::c_parity_inter_mvp::c_parity_setup_ref_mv_list_inter
 encoder_parity::c_parity_rc_vbr_cbr_qpick::calc_qindex_rate_control_matches_c

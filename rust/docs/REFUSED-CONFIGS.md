@@ -2,10 +2,10 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **124
+**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **124
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.2.0 actually encodes — the
-only ones a byte-parity gate could ever close — and **2** carry no
+only ones a byte-parity gate could ever close — and **1** carry no
 `[C: ...]` marker at all.
 
 Regenerate with `tools/refusal_inventory.sh`; `--check` is a CI gate.
@@ -41,7 +41,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | where | C? | refusal |
 |---|---|---|
 | `crates/svtav1-encoder/src/enhancements.rs` | ? | deep-search-v1 is measured for all-intra 4:2:0 8-bit only |
-| `crates/svtav1-encoder/src/pipeline/config_check.rs` | ? | QP 0 (coded-lossless) in HDR-fork mode is not implemented: the fork's chroma-q deltas leave the frame outside CodedLossless (spec 5.9.2) with base_q_idx 0 — use mainline mode or QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) inter frames are not implemented outside 8-bit 4:2:0: the 10-bit path mis-predicts intra per-block vs the decoder's per-TXB rule and the monochrome / 4:4:4 arms have no inter WHT residual path — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) with superres is not implemented (the frame is not AllLossless at the upscaled size) — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | global motion is not implemented for this frame: C's svt_aom_global_motion_estimation would search (global_me.c:190), and this port could not run the search — the picture-analysis reference for a (list, ref) slot the search needs is missing, or the derived downsample level is not GM_FULL (crate::port_global_me::GmSearchError) |
@@ -64,6 +63,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/hdr_mode.rs` | cdef_scaling must be between 1 and 30 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | complex_hvs must be 0 or 1 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | kf_tf_strength must be between 0 and 4 |
+| `crates/svtav1-encoder/src/hdr_mode.rs` | luminance_qp_bias must be between 0 and 100 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | max_tx_size must be 32 or 64 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | noise_adaptive_filtering must be between 0 and 4 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | noise_chroma_from_luma must be 0 or 1 |
@@ -152,7 +152,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr = 1 (QM-weighted PSNR) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | hbd_mds is not ported beyond -1 (preset-derived 8/10-bit mode decision) |
-| `crates/svtav1-encoder/src/reference.rs` | luminance_qp_bias is not ported: only 0 (off) is accepted |
 | `svtav1/src/animation.rs` | AVIF pixel aspect ratio must be positive and 1:1 |
 | `svtav1/src/animation.rs` | amve needs nonzero illuminance and chromaticities in 0..=50000 |
 | `svtav1/src/animation.rs` | animation duration overflow |

@@ -577,8 +577,17 @@ impl EncodePipeline {
         // y=(pri 1, sec 0) / uv=(pri 1, sec 0) where C signals y=(0, 2) /
         // uv=(7, 0) — the level-5 candidate set {0, 28, 60} + {2, 30, 62}.
         //
-        let cdef_level =
-            self.derive_cdef_level(sc_derivation, is_single_frame, dlf_resolution, dlf_is_base);
+        let cdef_level = self.derive_cdef_level(
+            sc_derivation,
+            is_single_frame,
+            dlf_resolution,
+            dlf_is_base,
+            if seq_tools.enable_cdef {
+                SEQ_CDEF_LEVEL
+            } else {
+                0
+            },
+        );
         // `set_cdef_search_controls`' `is_base` is `frame_is_boosted` =
         // `frame_is_kf_gf_arf` = intra-only OR ARF OR GF update, and
         // `is_not_highest_layer` is `!frame_is_leaf` = `update_type !=

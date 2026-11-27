@@ -139,21 +139,13 @@ pub fn spatial_full_distortion_facade(
 /// (pic_operators.c:163): the frequency-domain distortion PAIR with the
 /// bias layer applied to each field independently.
 ///
-/// # This is NOT the same function as [`spatial_full_distortion_facade`]
-///
-/// The two facades are written as twins and are identical line for line —
-/// except for ONE brace. In the 32-bit facade the "Transform size related
-/// tweaks" block sits INSIDE the outer `if (tx_bias == 1)`
-/// (pic_operators.c:170-185, closed at :186); in the spatial facade the
-/// same block sits at function scope, outside it (pic_operators.c:381-393).
-///
-/// Consequence: at `tx_bias == 2` the spatial facade applies the 64x64
-/// strong bias and the 32-bit facade applies NOTHING — and the 32-bit
-/// facade's own `if (tx_bias == 1 || tx_bias == 2)` is dead, since it can
-/// only be reached when `tx_bias == 1`. The port reproduces the asymmetry
-/// (`docs/SUSPECTED-C-BUGS.md`: a C bug is still the oracle). It was found
-/// by the differential, not by reading: `tests/c_parity_dist_facade.rs`
-/// diverged 3:2 on the first `tx_bias == 2`, 64x64, intra cell.
+/// The mode-type tweaks are gated on `tx_bias == 1`, while C's
+/// "Transform size related tweaks" block is outside that gate and runs for
+/// `tx_bias == 1 || tx_bias == 2`. Thus tx_bias 2 applies the strong intra
+/// 64x64 bias but not the mode or small-block tweaks. An earlier comment
+/// here claimed a one-brace asymmetry that made the 32-bit facade inert at
+/// tx_bias 2; reading both current oracle sources shows that claim was
+/// wrong.
 ///
 /// C applies each multiply to `distortion[DIST_CALC_RESIDUAL]` and
 /// `distortion[DIST_CALC_PREDICTION]` in turn, so the two fields cannot
@@ -170,10 +162,10 @@ pub fn picture_full_distortion32_facade(
     ac_bias: f64,
     tx_bias: u8,
 ) -> FullDistortion {
-    // The whole body is inside C's `if (tx_bias == 1)`; see above.
-    if tx_bias != 1 {
-        return dist;
-    }
+    // C's mode-type tweaks are inside `if (tx_bias == 1)`, but the
+    // transform-size tweaks are NOT: `facade_bias` reproduces that split
+    // when given the real `tx_bias`. In particular tx_bias 2 still applies
+    // the strong intra 64x64 bias in both mainline and Ratchet.
     let (class, is_intra) = classify(mi, is_chroma);
     let apply = |v: u64| {
         facade_bias(
@@ -184,7 +176,7 @@ pub fn picture_full_distortion32_facade(
             area_height,
             temporal_layer_index,
             ac_bias,
-            1,
+            tx_bias,
         ) as u64
     };
     FullDistortion {
@@ -250,16 +242,16 @@ mod tests {
     }
 
     #[test]
-    fn tx_bias_two_reaches_nothing_in_the_pair_facade_but_does_in_the_spatial_one() {
-        // The one-brace asymmetry between C's two facades — see the
-        // picture_full_distortion32_facade doc.
+    fn tx_bias_two_applies_the_64x64_bias_in_both_facades() {
+        // The transform-size tweaks are outside the mode-tweak `tx_bias == 1`
+        // gate in C; tx_bias 2 therefore keeps the strong intra 64x64 bias.
         let d = FullDistortion {
             residual: 1000,
             prediction: 1000,
         };
         let m = mi(PredictionMode::DcPred, UvPredictionMode::UvDcPred);
         let pair = picture_full_distortion32_facade(d, m, false, 64, 64, 0, 0.0, 2);
-        assert_eq!((pair.residual, pair.prediction), (1000, 1000));
+        assert_eq!((pair.residual, pair.prediction), (1500, 1500));
         let spatial = spatial_full_distortion_facade(1000, m, false, 64, 64, 0, 0.0, 2);
         assert_eq!(spatial, 1500);
     }

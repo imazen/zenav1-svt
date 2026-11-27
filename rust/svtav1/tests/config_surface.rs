@@ -253,7 +253,10 @@ const SURFACE: &[(&str, D)] = &[
     ("variance_octile", Hdr),
     ("sharpness", Hdr),
     ("variance_boost_curve", Hdr),
-    ("luminance_qp_bias", Refused),
+    (
+        "luminance_qp_bias",
+        Api("HdrForkConfig::luminance_qp_bias (raw pipeline)"),
+    ),
     (
         "lossless",
         Api("RcConfig::qp = 0; AvifEncoder::with_lossless"),

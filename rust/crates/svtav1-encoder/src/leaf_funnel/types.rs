@@ -457,8 +457,9 @@ impl FunnelCtx<'_> {
     /// the caller exactly when this is true) but engaging `Bd10Rd` for MDS3
     /// only. `None`/`false` terms in order: no 10-bit canvas (bd8 or no plumb),
     /// `full_rd10` (stills already run every stage at 10 bits), no bypass, a
-    /// key frame (no inter arm — C's `hbd_md` for I-slices is the `is_islice`
-    /// derivation, not this bump), coded-lossless (C clears bypass_encdec).
+    /// key frame on Mainline431 (no inter arm — the pre-`9ff70375f` predicate)
+    /// while Ratchet deliberately allows the still arm, and coded-lossless
+    /// (C clears bypass_encdec).
     /// `svt_aom_do_md_recon`'s `perform_md_recon` term is always true here —
     /// the funnel always runs the intra search (`need_md_rec_for_intra_pred`,
     /// full_loop.c:2763). An `lpd1` leaf is out: C bumps `hbd_md` in the
@@ -470,7 +471,8 @@ impl FunnelCtx<'_> {
         self.y_recon10.is_some()
             && !self.full_rd10
             && self.frame().cfg.bypass_encdec
-            && self.inter.is_some()
+            && (self.frame().reference == crate::reference::SvtReference::Ratchet
+                || self.inter.is_some())
             && !self.frame().coded_lossless
             && self.lpd1.is_none()
     }

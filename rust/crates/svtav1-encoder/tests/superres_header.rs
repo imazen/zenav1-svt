@@ -93,6 +93,7 @@ fn fh_prefix(superres: SuperresParams, base_qindex: u8) -> Vec<u8> {
             bits: 0,
             strengths: vec![(0, 0)],
         },
+        true, // fixture predates sequence-level CDEF gating
         &LrSignal::none(true),
         ScSignal {
             allow_screen_content_tools: false,
