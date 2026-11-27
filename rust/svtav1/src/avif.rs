@@ -150,6 +150,8 @@ pub struct AvifEncoder {
     /// `EncodePipeline::hdr.tune`; see [`AvifEncoder::with_tune`].
     tune: SvtTune,
     film_grain: svtav1_encoder::film_grain_config::FilmGrainConfig,
+    /// Raw metadata OBUs forwarded to every encoded frame.
+    metadata: Vec<svtav1_encoder::pipeline::OwnedMetadata>,
     /// Lossless encoding mode.
     lossless: bool,
     /// CICP color primaries (1=BT.709, 9=BT.2020, 12=P3).
@@ -196,6 +198,7 @@ impl AvifEncoder {
             fork: ForkConfig::default(),
             tune: SvtTune::Psnr,
             film_grain: Default::default(),
+            metadata: Vec::new(),
             lossless: false,
             color_primaries: 1,           // BT.709
             transfer_characteristics: 13, // sRGB
@@ -219,6 +222,28 @@ impl AvifEncoder {
     pub fn with_chroma_q_override(mut self, u: i8, v: i8) -> Self {
         self.chroma_q_override = Some(ChromaQOverride::new(u, v));
         self
+    }
+
+    /// Attach one raw metadata payload to encoded AV1 streams.
+    ///
+    /// Repeated calls append entries in call order. HDR CLL and HDR MDCV are
+    /// emitted after the sequence header on a key frame; ITU-T T.35 is emitted
+    /// before a shown frame header. Payload bytes are carried verbatim and are
+    /// not interpreted by the encoder.
+    pub fn with_metadata(
+        mut self,
+        ty: svtav1_encoder::pipeline::MetadataType,
+        payload: impl Into<Vec<u8>>,
+    ) -> Self {
+        self.metadata.push(svtav1_encoder::pipeline::OwnedMetadata {
+            ty,
+            payload: payload.into(),
+        });
+        self
+    }
+
+    pub(crate) fn clear_metadata(&mut self) {
+        self.metadata.clear();
     }
 
     /// Install a cooperative cancellation token, forwarded to every
@@ -672,6 +697,7 @@ impl AvifEncoder {
         // (byte-neutral), on under Ghost Robot.
         pipeline.hdr = self.resolved_hdr();
         pipeline.film_grain = self.film_grain.clone();
+        pipeline.metadata = self.metadata.clone();
         pipeline
     }
 

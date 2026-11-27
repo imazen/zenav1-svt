@@ -311,6 +311,7 @@ impl EncodePipeline {
             display_order,
             is_key,
             is_eos: false,
+            metadata: self.metadata.clone(),
         }
     }
 
@@ -591,6 +592,7 @@ impl EncodePipeline {
         // is in decode order, so a shown picture simply ends the open TU.
         let mut tu_open = false;
         for idx in emit {
+            let metadata = core::mem::take(&mut frames[idx].metadata);
             let frame = &frames[idx];
             let pic = pics[idx]
                 .take()
@@ -603,6 +605,7 @@ impl EncodePipeline {
                 display_order,
                 pic,
                 tpl: tpl_stage.as_mut().and_then(|s| s.frames[idx].take()),
+                metadata,
             });
             if !tu_open {
                 out.extend_from_slice(&td);
@@ -645,6 +648,18 @@ impl EncodePipeline {
                 // (TD + OBU_FRAME_HEADER); without the TD a decoder treats
                 // it as part of the preceding frame's TU and drops it.
                 out.extend_from_slice(&td);
+                // C holds a hidden frame's ITU-T T.35 metadata on its output
+                // buffer and writes it before the frame header that displays
+                // the frame (`encode_show_existing`, packetization_process.c).
+                let show_md = self
+                    .metadata_references
+                    .get_mut(usize::from(show_slot))
+                    .map(core::mem::take)
+                    .unwrap_or_default();
+                out.extend_from_slice(&Self::metadata_obus_from(
+                    &show_md,
+                    crate::pipeline::MetadataType::ItutT35,
+                ));
                 out.extend_from_slice(&crate::entropy::obu::write_show_existing_obu(
                     show_slot, tiles_log2,
                 ));
@@ -1356,6 +1371,7 @@ impl EncodePipeline {
                 self.pd_ctx.last_i_noise_levels_log1p_fp16[0] >= pp::VQ_NOISE_LVL_TH;
             // `:5124` — an I slice publishes its measured difference.
             pp::tf_publish_filt_to_unfilt_diff(&mut self.pd_ctx, &pic);
+            self.delayed_intra_metadata = key.frame.metadata;
             self.delayed_intra_out = Some((bufs, pic));
         } else {
             // Disabled ctrls still take the stamp + publish (`:4240`, `:5124`);
@@ -1363,6 +1379,7 @@ impl EncodePipeline {
             pic.is_noise_level =
                 self.pd_ctx.last_i_noise_levels_log1p_fp16[0] >= pp::VQ_NOISE_LVL_TH;
             pp::tf_publish_filt_to_unfilt_diff(&mut self.pd_ctx, &pic);
+            self.delayed_intra_metadata = key.frame.metadata;
             self.delayed_intra_out = Some((key.bufs, pic));
         }
     }
@@ -1374,6 +1391,7 @@ impl EncodePipeline {
     /// picture; re-running it here would advance the `pd_ctx` toggles a
     /// second time.
     pub(super) fn encode_delayed_intra(&mut self) -> EncodeResult<Vec<u8>> {
+        let metadata = core::mem::take(&mut self.delayed_intra_metadata);
         let Some((bufs, pic)) = self.delayed_intra_out.take() else {
             return Ok(alloc::vec::Vec::new());
         };
@@ -1390,6 +1408,7 @@ impl EncodePipeline {
                 display_order: pic.picture_number,
                 pic,
                 tpl,
+                metadata,
             }),
         )
     }

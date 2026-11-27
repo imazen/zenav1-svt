@@ -184,6 +184,22 @@ impl EncodePipeline {
         Ok(inter_signal)
     }
 
+    /// Serialized metadata OBUs of one type, or an empty vector when none match.
+    ///
+    /// C reports `EB_ErrorBadParameter` only for a null metadata array; an
+    /// empty configured array is simply absent here. Entries of other types
+    /// and empty payloads are skipped by the writer itself.
+    pub(super) fn metadata_obus_from(
+        metadata: &[crate::pipeline::OwnedMetadata],
+        ty: crate::pipeline::MetadataType,
+    ) -> Vec<u8> {
+        if metadata.is_empty() {
+            return Vec::new();
+        }
+        let borrowed: Vec<_> = metadata.iter().map(|md| md.borrow()).collect();
+        crate::port_entropy_inter::metadata::write_metadata_obus(&borrowed, ty).unwrap_or_default()
+    }
+
     #[inline(always)]
     pub(super) fn assemble_bitstream(
         &self,
@@ -207,7 +223,9 @@ impl EncodePipeline {
         lr_signal: crate::entropy::obu::LrSignal,
         sc_signal: crate::entropy::obu::ScSignal,
         inter_signal: Option<crate::entropy::obu::InterSignal>,
+        frame_metadata: Option<&[crate::pipeline::OwnedMetadata]>,
     ) -> Vec<u8> {
+        let frame_metadata = frame_metadata.unwrap_or(&self.metadata);
         let bitstream = {
             let mut bs = alloc::vec::Vec::new();
             bs.extend_from_slice(&crate::entropy::obu::write_temporal_delimiter());
@@ -243,6 +261,25 @@ impl EncodePipeline {
                             .unwrap_or(svtav1_types::chroma::ChromaFormat::Yuv420);
                         t
                     },
+                ));
+                // packetization_process.c:817-820: after the sequence header
+                // on a key frame, CLL first and MDCV second.
+                bs.extend_from_slice(&Self::metadata_obus_from(
+                    frame_metadata,
+                    crate::pipeline::MetadataType::HdrCll,
+                ));
+                bs.extend_from_slice(&Self::metadata_obus_from(
+                    frame_metadata,
+                    crate::pipeline::MetadataType::HdrMdcv,
+                ));
+            }
+            // packetization_process.c:824-827: dynamic metadata precedes the
+            // frame header on a shown frame. Hidden random-access frames hold
+            // it for the later show_existing OBU (ra.rs).
+            if inter_signal.as_ref().is_none_or(|it| it.show_frame) {
+                bs.extend_from_slice(&Self::metadata_obus_from(
+                    frame_metadata,
+                    crate::pipeline::MetadataType::ItutT35,
                 ));
             }
             // Frame header (raw bytes) + tile group with proper header.

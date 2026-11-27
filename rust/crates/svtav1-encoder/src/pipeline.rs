@@ -13,6 +13,7 @@
 //! 8. Bitstream packetization (OBU output)
 
 use crate::picture::{DecodedPictureBuffer, GopStructure, PictureControlSet, ReferenceFrame};
+pub use crate::port_entropy_inter::metadata::{MetadataType, OwnedMetadata};
 use crate::rate_control::{RcConfig, RcState, assign_picture_qp, update_rc_state};
 use crate::speed_config::SpeedConfig;
 use crate::{EncodeError, EncodeResult};
@@ -53,7 +54,7 @@ impl EncodePipeline {
         y_plane: &[u8],
         y_stride: usize,
         chroma: Option<(&[u8], &[u8])>,
-        decided: Option<FrameDecision>,
+        mut decided: Option<FrameDecision>,
     ) -> crate::EncodeResult<Vec<u8>> {
         // An AUTO `hierarchical_levels` that survived to encode time (no
         // `with_pred_structure` call — the low-delay default) resolves here,
@@ -357,6 +358,7 @@ impl EncodePipeline {
         // configured, and even when it runs it only writes `self.pd_ctx` and
         // the local `PicParams` — nothing downstream of a KEY frame reads
         // either.
+        let frame_metadata = decided.as_mut().map(|d| core::mem::take(&mut d.metadata));
         let decided_is_some = decided.is_some();
         let (pic_decision, mut tpl_in) = if self.gop.intra_period != 1 {
             match decided {
@@ -2129,6 +2131,7 @@ impl EncodePipeline {
             lr_true_h,
             frame_coded_area,
             walk_end_cdfs,
+            frame_metadata.as_deref(),
         )
     }
 }

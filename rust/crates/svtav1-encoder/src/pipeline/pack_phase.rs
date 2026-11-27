@@ -45,6 +45,7 @@ impl EncodePipeline {
         lr_true_h: usize,
         frame_coded_area: core::cell::RefCell<Option<CodedAreaAcc>>,
         walk_end_cdfs: core::cell::RefCell<Option<crate::port_frame_cdf::FrameCdfs>>,
+        frame_metadata: Option<&[crate::pipeline::OwnedMetadata]>,
     ) -> Result<Vec<u8>, whereat::prelude::At<EncodeError>> {
         let FrameShape {
             chroma,
@@ -1079,6 +1080,7 @@ impl EncodePipeline {
         // tile_info() or the chroma quantizer deltas the encode actually used.
         // Signaling and application must agree on every one of those or the
         // recon desyncs from a conforming decoder.
+        let show_frame = inter_signal.as_ref().is_none_or(|it| it.show_frame);
         let bitstream = self.assemble_bitstream(
             chroma,
             is_key,
@@ -1100,6 +1102,7 @@ impl EncodePipeline {
             lr_signal,
             sc_signal,
             inter_signal,
+            frame_metadata,
         );
 
         // C's deblock search truncates odd chroma dimensions. A decoder
@@ -1319,9 +1322,19 @@ impl EncodePipeline {
                 ref_frame.mvs.len(),
             );
         }
+        let hidden_metadata = if show_frame {
+            None
+        } else {
+            Some(frame_metadata.unwrap_or(&self.metadata).to_vec())
+        };
         for slot in 0..8 {
             if pcs.refresh_frame_flags & (1 << slot) != 0 {
                 self.grain_references[slot] = film_grain.clone();
+                if let Some(ref hidden) = hidden_metadata {
+                    self.metadata_references[slot] = hidden.clone();
+                } else {
+                    self.metadata_references[slot].clear();
+                }
             }
         }
         self.grain_sequence_present = Some(seq_tools.film_grain_params_present);

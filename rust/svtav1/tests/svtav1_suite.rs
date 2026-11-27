@@ -25,6 +25,7 @@ mod issue13_repro;
 mod issue18_repro;
 mod issue9_repro;
 mod luminance_qp_bias;
+mod metadata_obu;
 mod never_panics;
 mod output_pins;
 mod real_encode;

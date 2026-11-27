@@ -35,8 +35,9 @@
 //!
 //! # Reachability
 //!
-//! Nothing calls this yet — the public encoder API takes no metadata array.
-//! Per §7 a faithful translation with no caller stays translated.
+//! [`OwnedMetadata`] / [`EncodePipeline::metadata`](crate::pipeline::EncodePipeline::metadata)
+//! feeds [`write_metadata_obus`] on key frames (`HdrCll`, `HdrMdcv`), shown
+//! frames (`ItutT35`), and hidden random-access `show_existing_frame` TUs.
 
 use crate::entropy::obu::{BitWriter, ObuType, uleb_encode, write_obu_header};
 use alloc::vec::Vec;
@@ -72,6 +73,29 @@ pub struct Metadata<'a> {
     pub ty: MetadataType,
     /// C `metadata->payload` / `metadata->sz`.
     pub payload: &'a [u8],
+}
+
+/// Owned form of `Metadata`, for encoder configuration that outlives one call.
+///
+/// The payload bytes are carried verbatim: this type deliberately does not
+/// interpret HDR CLL/MDCV or ITU-T T.35 payloads. Empty payloads are skipped
+/// by the writer exactly as C skips a null payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedMetadata {
+    /// C `metadata->type`.
+    pub ty: MetadataType,
+    /// C `metadata->payload` / `metadata->sz`.
+    pub payload: Vec<u8>,
+}
+
+impl OwnedMetadata {
+    /// Borrow this entry in the writer's C-shaped form.
+    pub(crate) fn borrow(&self) -> Metadata<'_> {
+        Metadata {
+            ty: self.ty,
+            payload: &self.payload,
+        }
+    }
 }
 
 /// C `add_trailing_bits` (entropy_coding.c:3673).

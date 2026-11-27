@@ -513,9 +513,10 @@ impl AvifEncoder {
             .build_pipeline_gop(width, height, keyframes.intra_period())
             .with_chroma_420(chroma_420)
             .with_image_sequence();
-        // Alpha values are full-range coverage, without color grain.
+        // Alpha values are full-range coverage, without color grain or HDR metadata.
         let mut alpha_settings = self.clone();
         alpha_settings.film_grain = Default::default();
+        alpha_settings.clear_metadata();
         alpha_settings.full_range = true;
         let mut alpha = alpha_settings
             .build_pipeline(width, height)
