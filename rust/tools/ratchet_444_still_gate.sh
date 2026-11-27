@@ -125,18 +125,33 @@ if [[ "$RUN_IQA" -eq 1 ]]; then
     done
     if [[ "${#variants[@]}" -eq 6 ]]; then
         "$ZENMETRICS_BIN" compare --reference "$ref_png" "${variants[@]}" \
-            --metric vmaf --metric ssim2 --metric zensim --metric psnrhvs --metric butteraugli \
+            --display-model standard_fhd \
+            --metric vmaf --metric vmaf-neg --metric vmaf-v1 --metric cambi \
+            --metric ssim2 --metric zensim --metric butteraugli --metric dssim --metric cvvdp \
+            --metric ciede2000 --metric flip --metric psnrhvs --metric fsim --metric msssim \
+            --metric psnr-ycbcr611 --metric psnr-cb --metric psnr-cr \
             --output tsv >"$iqa_dir/scores.tsv"
         cat "$iqa_dir/scores.tsv"
         python3 - "$iqa_dir/scores.tsv" <<'PY' || iqa_fail=1
-import csv, sys
+import csv, math, sys
 rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
-for col in ("vmaf", "ssim2", "zensim", "psnrhvs_imazen_v0_1_0"):
+for r in rows:
+    for k, v in r.items():
+        if k in ("reference", "variant"):
+            continue
+        assert math.isfinite(float(v)), f"non-finite {k}: {v}"
+for col in (
+    "vmaf", "vmaf_neg", "vmaf_v1", "ssim2", "zensim",
+    "cvvdp_cpu_imazen_v0_1_0_standard_fhd", "psnrhvs_imazen_v0_1_0",
+    "fsim_imazen_v0_1_0", "fsimc_imazen_v0_1_0", "msssim_imazen_v0_1_0",
+    "psnr_ycbcr611", "psnr_cb", "psnr_cr",
+):
     vals = [float(r[col]) for r in rows]
     assert all(vals[i] < vals[i+1] for i in range(len(vals)-1)), f"non-monotonic {col}: {vals}"
-bvals = [float(r["butteraugli_max"]) for r in rows]
-assert all(bvals[i] > bvals[i+1] for i in range(len(bvals)-1)), f"non-monotonic butteraugli_max: {bvals}"
-print("4:4:4 IQA monotonicity: OK")
+for col in ("butteraugli_max", "dssim", "ciede2000", "flip"):
+    vals = [float(r[col]) for r in rows]
+    assert all(vals[i] > vals[i+1] for i in range(len(vals)-1)), f"non-monotonic {col}: {vals}"
+print("4:4:4 IQA monotonicity (vmaf et al.): OK")
 PY
     else
         echo "4:4:4 IQA skipped: not all QP variants encoded"

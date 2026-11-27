@@ -118,7 +118,7 @@ fi
 iqa_fail=0
 if want iqa; then
     [[ -x "$ZENMETRICS_BIN" ]] || { echo "FATAL: ZENMETRICS_BIN not executable: $ZENMETRICS_BIN" >&2; exit 2; }
-    echo "== leg: zenmetrics multi-IQA still sweep (vmaf, ssim2, zensim, butteraugli, psnr-hvs, ms-ssim) =="
+    echo "== leg: zenmetrics master multi-IQA still sweep (vmaf et al.) =="
     iqa_dir="$work/iqa_sweep"
     mkdir -p "$iqa_dir"
     IQA_TUNES="${IQA_TUNES:-0 1 2 3 4 5 6}"
@@ -154,7 +154,12 @@ if want iqa; then
         done
         if [[ "${#variants[@]}" -gt 0 ]]; then
             "$ZENMETRICS_BIN" compare --reference "$ref_png" "${variants[@]}" \
-                --metric vmaf --metric ssim2 --metric zensim --metric butteraugli --metric psnrhvs --metric msssim \
+                --display-model standard_fhd \
+                --metric vmaf --metric vmaf-neg --metric vmaf-4k --metric vmaf-v1 --metric cambi \
+                --metric ssim2 --metric zensim --metric butteraugli --metric dssim --metric cvvdp \
+                --metric ciede2000 --metric flip --metric psnrhvs --metric psnrhvs-daala \
+                --metric msssim --metric msssim-libvmaf --metric fsim --metric vif \
+                --metric gmsd --metric haarpsi --metric mdctpsnr \
                 --output tsv >"$cdir/raw.tsv"
             python3 - "$cdir/raw.tsv" "$cname" "${labels[@]}" <<'PY' || iqa_fail=1
 import csv, math, sys
@@ -162,21 +167,54 @@ tsv_path, cname = sys.argv[1], sys.argv[2]
 meta = sys.argv[3:]
 rows = list(csv.DictReader(open(tsv_path), delimiter="\t"))
 assert len(rows) == len(meta), (len(rows), len(meta))
-print(f"  [{cname}] tune  qp   bytes     vmaf    ssim2   zensim  b_pnorm3  psnrhvs   msssim")
+all_cols = [
+    "vmaf", "vmaf_neg", "vmaf_4k", "vmaf_v1", "cambi",
+    "ssim2", "zensim", "butteraugli_max", "butteraugli_pnorm3", "dssim",
+    "cvvdp_cpu_imazen_v0_1_0_standard_fhd", "ciede2000", "flip",
+    "psnrhvs_imazen_v0_1_0", "psnrhvsm_imazen_v0_1_0", "psnrhvs_daala",
+    "msssim_imazen_v0_1_0", "msssim_libvmaf",
+    "fsim_imazen_v0_1_0", "fsimc_imazen_v0_1_0", "vif_imazen_v0_1_0",
+    "gmsd_cpu_imazen_v0_1_0", "haarpsi_imazen_v0_1_0", "mdctpsnr_imazen_v0_1_0",
+]
+print(f"  [{cname}] tune  qp   bytes     vmaf  vmaf_neg  vmaf_v1    ssim2   zensim  b_pnorm3    dssim   cvvdp   de00    flip  psnrhvs  msssim    fsim     vif    gmsd")
 by_tune = {}
 for m, r in zip(meta, rows):
     t, q, b = m.split(":")
-    vals = [float(r[k]) for k in ("vmaf", "ssim2", "zensim", "butteraugli_pnorm3", "psnrhvs_imazen_v0_1_0", "msssim_imazen_v0_1_0")]
-    assert all(math.isfinite(x) for x in vals), f"non-finite IQA value in {m}: {vals}"
-    print(f"           {t:>4s}  {q:>2s}  {int(b):>6d}  {vals[0]:7.3f}  {vals[1]:7.3f}  {vals[2]:7.3f}  {vals[3]:8.3f}  {vals[4]:7.3f}  {vals[5]:7.4f}")
-    by_tune.setdefault(int(t), []).append((int(q), vals[0], vals[1], vals[2], vals[3]))
+    for k in all_cols:
+        val = float(r[k])
+        assert math.isfinite(val), f"non-finite IQA value {k} in {m}: {val}"
+    v = {k: float(r[k]) for k in all_cols}
+    print(
+        f"           {t:>4s}  {q:>2s}  {int(b):>6d}  {v['vmaf']:7.3f}  {v['vmaf_neg']:8.3f}  {v['vmaf_v1']:7.3f}  "
+        f"{v['ssim2']:7.3f}  {v['zensim']:7.3f}  {v['butteraugli_pnorm3']:8.3f}  {v['dssim']:7.5f}  "
+        f"{v['cvvdp_cpu_imazen_v0_1_0_standard_fhd']:6.3f}  {v['ciede2000']:5.2f}  {v['flip']:6.4f}  "
+        f"{v['psnrhvs_imazen_v0_1_0']:7.3f}  {v['msssim_imazen_v0_1_0']:6.4f}  {v['fsim_imazen_v0_1_0']:6.4f}  "
+        f"{v['vif_imazen_v0_1_0']:6.4f}  {v['gmsd_cpu_imazen_v0_1_0']:6.4f}"
+    )
+    by_tune.setdefault(int(t), []).append((int(q), v))
+sim_checks = [
+    ("vmaf", 0.05),
+    ("vmaf_neg", 0.05),
+    ("ssim2", 0.05),
+    ("zensim", 0.05),
+    ("psnrhvs_imazen_v0_1_0", 0.05),
+]
+dist_checks = [
+    ("butteraugli_pnorm3", 0.05),
+    ("dssim", 1e-4),
+    ("ciede2000", 0.05),
+    ("flip", 1e-3),
+]
 # Assert monotonic quality as qp drops within each active tune when >=2 QPs present.
 for t, pts in sorted(by_tune.items()):
     if len(pts) >= 2:
         pts_asc = sorted(pts, key=lambda x: x[0], reverse=True) # high qp -> low qp
-        for idx, name in [(1, "vmaf"), (2, "ssim2"), (3, "zensim")]:
-            seq = [p[idx] for p in pts_asc]
-            assert all(seq[i] <= seq[i+1] + 0.05 for i in range(len(seq)-1)), f"{cname} tune {t} {name} non-monotonic: {seq}"
+        for name, tol in sim_checks:
+            seq = [p[1][name] for p in pts_asc]
+            assert all(seq[i] <= seq[i+1] + tol for i in range(len(seq)-1)), f"{cname} tune {t} {name} non-monotonic: {seq}"
+        for name, tol in dist_checks:
+            seq = [p[1][name] for p in pts_asc]
+            assert all(seq[i] + tol >= seq[i+1] for i in range(len(seq)-1)), f"{cname} tune {t} {name} non-monotonic: {seq}"
 PY
         else
             echo "  [$cname] no variants scored"
