@@ -205,6 +205,9 @@ impl EncodePipeline {
                  [C: accepts]",
             );
         }
+        if let Some(why) = self.bit_depth_config_error(true) {
+            return Some(why);
+        }
         None
     }
 

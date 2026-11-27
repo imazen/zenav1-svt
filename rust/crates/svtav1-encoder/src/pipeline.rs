@@ -1787,6 +1787,7 @@ impl EncodePipeline {
         let inter_md_frame = Self::build_inter_md_frame(
             self.speed_config.preset,
             self.bit_depth,
+            self.hdr.hbd_mds,
             self.reference,
             self.rc_config.qp,
             self.mrp_ctrls.use_best_references,

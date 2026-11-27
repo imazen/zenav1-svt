@@ -769,6 +769,7 @@ fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFr
         delta_q_present: false,
         fh_qindex: [base_qindex, base_qindex, base_qindex],
         bit_depth: 8,
+        pic_hbd_md: 0,
         qindex_u: base_qindex,
         qindex_v: base_qindex,
         ac_bias_eff: 0.0,
@@ -1372,4 +1373,71 @@ fn chroma_var_arm_hbd_matches_vf_hbd_10_against_c() {
         *px = if i % 2 == 0 { 700 } else { 324 };
     }
     assert!(chroma_var_arm_fires_hbd(&u, &v, 8, 8, 10, 10));
+}
+
+#[test]
+fn mds3_hbd_requires_zero_pic_hbd_md_when_bypass_armed() {
+    let mut frame = test_frame(120, 64, 64);
+    frame.bit_depth = 10;
+    frame.reference = crate::reference::SvtReference::Ratchet;
+    frame.cfg = FunnelCfg::for_preset(10);
+    assert!(frame.cfg.bypass_encdec);
+
+    let rates = build_md_rates(
+        &crate::entropy::context::FrameContext::new_default(),
+        &crate::entropy::coeff_c::CoeffFc::default_for_qindex(120),
+    );
+    let mut ectx = crate::pipeline::EntropyCtx::new(
+        16,
+        16,
+        false,
+        true,
+        false,
+        10,
+        svtav1_types::chroma::ChromaFormat::Yuv420,
+    );
+    let mut y_rec10 = vec![512u16; 64 * 64];
+    let mut u_rec = vec![128u8; 32 * 32];
+    let mut v_rec = vec![128u8; 32 * 32];
+    let u_src = vec![128u8; 32 * 32];
+    let v_src = vec![128u8; 32 * 32];
+    let stop = almost_enough::Unstoppable;
+
+    let mut fx = FunnelCtx {
+        u_src: &u_src,
+        v_src: &v_src,
+        src10: None,
+        u_recon: &mut u_rec,
+        v_recon: &mut v_rec,
+        c_stride: 32,
+        ectx: &mut ectx,
+        rates: &rates,
+        frame: &frame,
+        y_recon10: Some(&mut y_rec10),
+        u_recon10: None,
+        v_recon10: None,
+        full_rd10: false,
+        ibc: None,
+        ibc_mvp: None,
+        ibc_gate: IbcGateInput::default(),
+        inter: None,
+        inter_sq_me: None,
+        lpd1: None,
+        ii_preds: None,
+        frame_ssim: None,
+        stop: &stop,
+        cancelled: false,
+    };
+
+    assert!(
+        fx.mds3_hbd(),
+        "pic_hbd_md=0 under bypass_encdec enables MDS3 bump"
+    );
+    let mut frame2 = frame.clone();
+    frame2.pic_hbd_md = 2;
+    fx.frame = &frame2;
+    assert!(
+        !fx.mds3_hbd(),
+        "nonzero pic_hbd_md must never suppress 10-bit MDS0 via mds3_hbd"
+    );
 }

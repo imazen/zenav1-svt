@@ -424,7 +424,7 @@ pub(crate) fn evaluate_leaf(
         // block first — already folded into `frame.lambda10` above — then
         // take `full_lambda_md[1] >> 4` for the fast cost
         // (product_coding_loop.c:1074).
-        if frame_arc.is_some() {
+        if frame_arc.is_some() || (fx.inter.is_some() && frame.lambda10 != 0) {
             (frame.lambda10, frame.lambda10 >> 4)
         } else {
             (lf, lf / 16)

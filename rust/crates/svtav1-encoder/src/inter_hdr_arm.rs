@@ -342,6 +342,8 @@ pub struct PipelineMdInputs {
     pub input_resolution: crate::port_enc_mode_config::ResolutionRange,
     /// `scs->static_config.encoder_bit_depth`.
     pub encoder_bit_depth: u8,
+    /// Resolved `pcs->hbd_md` from `resolve_hbd_md`, gating light-PD1.
+    pub hbd_md: u8,
     /// `scs->super_block_size`.
     pub super_block_size: u16,
     /// `scs->seq_header.enable_interintra_compound`.
@@ -513,7 +515,7 @@ pub fn md_config_inputs(
         encoder_bit_depth: p.encoder_bit_depth,
         segmentation_enabled: false,
         super_block_size: p.super_block_size,
-        hbd_md: 0,
+        hbd_md: p.hbd_md,
         r0_gen: false,
         r0: 0.0,
         pcs_temporal_layer_index: p.temporal_layer_index,
@@ -603,6 +605,7 @@ mod cand_reduction_tests {
             sc_class5: 0,
             input_resolution: crate::port_enc_mode_config::ResolutionRange::R240p,
             encoder_bit_depth: 8,
+            hbd_md: 0,
             super_block_size: 64,
             enable_interintra_compound: true,
             frame_superres_enabled: false,
@@ -730,6 +733,44 @@ mod cand_reduction_tests {
         // Positive control: level 2 really does enable elimination here.
         let cr = enc_dec_cand_reduction(&leaf, 2).expect("level 2");
         assert_eq!(cr.cand_elimination_ctrls.enabled, 1);
+    }
+
+    #[test]
+    fn hbd_md_override_disables_light_pd1_and_resolves_per_reference() {
+        use crate::port_enc_mode_config::md_config::sig_deriv_mode_decision_config_default;
+        use crate::port_enc_mode_config::multi_processes::resolve_hbd_md;
+
+        // 8-bit always resolves to 0, while 10-bit honors explicit 0/1/2 ahead of
+        // preset/temporal-layer ladders for both Ratchet and Mainline431.
+        for r in [
+            crate::reference::SvtReference::Ratchet,
+            crate::reference::SvtReference::Mainline431,
+        ] {
+            assert_eq!(resolve_hbd_md(8, 0, 6, true, true, 0, r), 0);
+            assert_eq!(resolve_hbd_md(10, 0, 2, true, true, 0, r), 0);
+            assert_eq!(resolve_hbd_md(10, 1, 10, false, true, 0, r), 1);
+            assert_eq!(resolve_hbd_md(10, 2, 10, false, true, 0, r), 2);
+        }
+
+        let mut base = inputs(10);
+        base.encoder_bit_depth = 10;
+        base.temporal_layer_index = 1;
+        base.hbd_md = 0;
+        let lpd1_off = |mi: PipelineMdInputs| {
+            sig_deriv_mode_decision_config_default(
+                md_config_inputs(mi).expect("valid M10 md_config_inputs"),
+                crate::reference::SvtReference::Ratchet,
+            )
+            .expect("M10 md_config signals")
+            .pic_lpd1_lvl
+        };
+        assert_ne!(lpd1_off(base.clone()), 0, "M10 8-bit MD enables light-PD1");
+        base.hbd_md = 1;
+        assert_eq!(
+            lpd1_off(base),
+            0,
+            "explicit hbd_md = 1 must disable light-PD1 in M10 md_config"
+        );
     }
 }
 

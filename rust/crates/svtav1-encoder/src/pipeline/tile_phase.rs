@@ -181,6 +181,7 @@ impl EncodePipeline {
                 .as_ref()
                 .map(|(u, v)| (u.as_slice(), v.as_slice())),
             bit_depth,
+            hdr.hbd_mds,
             // Task #6 chunk 1: the native 10-bit source for the bd10 MD
             // funnel (`None` on every u8 path).
             // The SB-extent-padded twins when the frame has a partial SB (see
@@ -301,6 +302,7 @@ impl EncodePipeline {
         }
         Self::bd10_post_pass(
             bit_depth,
+            hdr.hbd_mds,
             speed_config.preset,
             hdr.sharpness,
             hdr.tune,

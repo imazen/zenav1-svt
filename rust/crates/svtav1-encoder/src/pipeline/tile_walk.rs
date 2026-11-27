@@ -184,6 +184,8 @@ pub(super) fn encode_tile_rows(
     // 8-bit on the MSB-truncated plane; only the coded levels go 10-bit
     // (bd10_reencode_luma).
     bit_depth: u8,
+    // C `static_config.hbd_mds`: -1 derives, 0/1/2 force the MD precision.
+    hbd_mds: i8,
     // Task #6 chunk 1: native 10-bit SOURCE planes (Y, U, V) for the bd10 MD
     // funnel — frame-strided over the ALIGNED frame (`w`, `w/2`). `Some` only
     // when the caller entered through `try_encode_frame_420_hbd`; every u8
@@ -356,6 +358,7 @@ pub(super) fn encode_tile_rows(
             chroma_format,
             &c_quant,
             bit_depth,
+            hbd_mds,
             hbd_used,
             stale_vars,
             max_tx_size,

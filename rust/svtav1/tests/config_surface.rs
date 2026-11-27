@@ -286,7 +286,7 @@ const SURFACE: &[(&str, D)] = &[
         Api("RcConfig::extended_crf_qindex_offset"),
     ),
     ("ac_bias", Hdr),
-    ("hbd_mds", Refused),
+    ("hbd_mds", Api("HdrForkConfig::hbd_mds (raw pipeline)")),
     ("enable_tf_key", Api("EncodePipeline::enable_tf_key")),
     ("max_intra_bitrate_pct", DefaultOnly("C's default")),
     ("max_inter_bitrate_pct", DefaultOnly("C's default")),

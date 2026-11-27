@@ -56,6 +56,7 @@ pub(super) fn encode_one_tile_body(
     chroma_format: svtav1_types::chroma::ChromaFormat,
     c_quant: &Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>,
     bit_depth: u8,
+    hbd_mds: i8,
     hbd_used: &core::sync::atomic::AtomicBool,
     stale_vars: Option<&[crate::pd0::SbVariance]>,
     max_tx_size: u8,
@@ -463,6 +464,19 @@ pub(super) fn encode_one_tile_body(
     // The frame `av1_lambda_assign_md` lambda (with `lambda_weight`)
     // — IntraBC's error-per-bit derivation and the per-SB fallbacks.
     let pic_lambda: u64 = c_quant.as_ref().map_or(0, |cq| u64::from(cq.lambda));
+    let pic_hbd_md = crate::port_enc_mode_config::multi_processes::resolve_hbd_md(
+        bit_depth,
+        hbd_mds,
+        if reference == crate::reference::SvtReference::Ratchet {
+            md_eff_mode
+        } else {
+            speed_config.preset
+        },
+        inter_md.is_none(),
+        true,
+        temporal_layer,
+        reference,
+    );
     let mut fun_frame = if use_funnel {
         let cq = c_quant.as_ref().unwrap();
         Some(crate::leaf_funnel::FunnelFrame {
@@ -527,6 +541,7 @@ pub(super) fn encode_one_tile_body(
             delta_q_present: fh_delta_q_present,
             fh_qindex: [base_qindex, qindex_u, qindex_v],
             bit_depth,
+            pic_hbd_md,
             qindex_u,
             qindex_v,
             ac_bias_eff,
@@ -776,6 +791,7 @@ pub(super) fn encode_one_tile_body(
         coded_lossless,
         bit_depth,
         md_preset,
+        hbd_mds,
         chroma_420,
         // C `pcs->slice_type == I_SLICE`. `inter_md` is `Some` on exactly
         // the frames that carry a reference, so its absence IS the I-slice
@@ -784,23 +800,20 @@ pub(super) fn encode_one_tile_body(
         w,
         h,
     );
-    // The `preset >= 9` arm needs the same frame-type term as
-    // `bd10_full_rd`: C derives `pcs->hbd_md = is_islice ? 2 : 0` at
-    // M6+ (enc_mode_config.c:2163 — TRACED 2026-09-18 on bd10 p6 video:
-    // the I-frame runs DUAL, every P-frame is 0), so a non-I frame at
-    // preset >= 9 keeps the whole MD — canvas included — in the u8 domain.
-    // Running the u16 funnel there computed a 10-bit canvas C never
-    // builds.
-    let bd10_luma_funnel =
-        bd10_canvas_ok && (bd10_full_rd || (md_preset >= 9 && inter_md.is_none()));
+    // The `preset >= 9` arm needs the resolved `pic_hbd_md`: automatic `-1`
+    // derives `pcs->hbd_md = is_islice ? 2 : 0` at M6+, while an explicit
+    // `hbd_mds = 0` keeps MDS0 in the 8-bit domain on I-slices too (and explicit
+    // `1 | 2` takes `bd10_full_rd` above directly).
+    let bd10_luma_funnel = bd10_canvas_ok && (bd10_full_rd || (md_preset >= 9 && pic_hbd_md != 0));
     // Ratchet `9ff70375f`'s bypass-encdec MDS3 `hbd_md = 2` bump
     // (product_coding_loop.c:9649): `encoder_bit_depth > 8 &&
     // bypass_encdec && !hbd_md && pd_pass == PD_PASS_1` — no
-    // `perform_md_recon` term. Mainline v4.3.1 predates that commit, so the
-    // Mainline431 arm deliberately keeps the old inter/recon predicate.
-    // `!hbd_md` is `!bd10_full_rd`; coded-lossless is out because C clears
-    // `bypass_encdec` there (md_config_process.c:1046).
+    // `perform_md_recon` term. Mainline431 predates that commit, so the
+    // Mainline431 arm keeps the inter/recon predicate. `!hbd_md` requires
+    // `pic_hbd_md == 0` so neither forced nonzero `hbd_mds` nor automatic
+    // I-slice `hbd_md = 2` falsely suppresses MDS0 10-bit scoring.
     let bd10_mds3_bump = bd10_canvas_ok
+        && pic_hbd_md == 0
         && !bd10_full_rd
         && funnel_cfg.bypass_encdec
         && !coded_lossless
@@ -829,7 +842,7 @@ pub(super) fn encode_one_tile_body(
             c_stride: cwid,
         }
     });
-    if funnel_src10.is_some() {
+    if bd10_full_rd && funnel_src10.is_some() {
         hbd_used.store(true, core::sync::atomic::Ordering::Relaxed);
     }
     // Ghost Robot `2c66d9ea` — `pcs->input_frame16bit` for PD0: the fork
@@ -847,7 +860,7 @@ pub(super) fn encode_one_tile_body(
     // `input_frame16bit` holds the same MSB<<2 image there), with the
     // bottom margin replicated to the SB extent like the padded plane.
     let pd0_hbd_active = reference == crate::reference::SvtReference::Ratchet
-        && bit_depth == 10
+        && pic_hbd_md != 0
         && matches!(sc_arm, crate::sc_detect::ScArm::Allintra);
     let pd0_src16_owned = pd0_hbd_active.then(|| {
         let rows = ext_h.max(h);
@@ -1362,15 +1375,7 @@ pub(super) fn encode_one_tile_body(
                     // TL<=2, <= M9 at TL<=1) as well as on every
                     // I-slice — a bd10 non-I frame at M6..M9 also runs
                     // PD0_LVL_0 there.
-                    bit_depth == 10
-                        && if reference == crate::reference::SvtReference::Ratchet {
-                            inter_md.is_none()
-                                || md_eff_mode <= 5
-                                || (md_eff_mode <= 8 && temporal_layer <= 2)
-                                || (md_eff_mode <= 9 && temporal_layer <= 1)
-                        } else {
-                            speed_config.preset <= 5 || inter_md.is_none()
-                        },
+                    pic_hbd_md != 0,
                     &pd0_sb_in,
                     &crate::part_arm::Pd0SigDerivInput {
                         is_not_last_layer: pd0_det_frame.is_not_last_layer,
@@ -1778,6 +1783,7 @@ pub(super) fn encode_one_tile_body(
                 md_frame_cdfs,
                 c_quant,
                 bit_depth,
+                pic_hbd_md,
                 max_tx_size,
                 coded_lossless,
                 pd0_det_frame,

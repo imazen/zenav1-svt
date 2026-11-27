@@ -232,6 +232,68 @@ pub struct MultiProcessesSignals {
     pub use_best_me_unipred_cand_only: u8,
 }
 
+/// Derive C `pcs->hbd_md` (`svt_aom_sig_deriv_multi_processes_default`,
+/// `enc_mode_config.c:2228-2241` mainline / `:2248-2264` Ratchet).
+#[must_use]
+pub fn resolve_hbd_md(
+    encoder_bit_depth: u8,
+    config_hbd_mds: i8,
+    enc_mode: i8,
+    is_islice: bool,
+    is_base: bool,
+    temporal_layer_index: u8,
+    reference: crate::reference::SvtReference,
+) -> u8 {
+    resolve_hbd_md_raw(
+        u32::from(encoder_bit_depth),
+        i32::from(config_hbd_mds),
+        enc_mode,
+        is_islice,
+        is_base,
+        temporal_layer_index,
+        reference,
+    )
+}
+
+/// Raw-width sibling of [`resolve_hbd_md`] matching `MultiProcessesInputs`'s
+/// `u32`/`i32` ABI directly.
+#[must_use]
+fn resolve_hbd_md_raw(
+    encoder_bit_depth: u32,
+    config_hbd_mds: i32,
+    enc_mode: i8,
+    is_islice: bool,
+    is_base: bool,
+    temporal_layer_index: u8,
+    reference: crate::reference::SvtReference,
+) -> u8 {
+    if encoder_bit_depth == EB_EIGHT_BIT {
+        0
+    } else if config_hbd_mds != CONFIG_DEFAULT {
+        config_hbd_mds as u8
+    } else if reference == crate::reference::SvtReference::Ratchet {
+        if enc_mode <= M5 {
+            1
+        } else if enc_mode <= M8 {
+            u8::from(temporal_layer_index <= 2)
+        } else if enc_mode <= M9 {
+            u8::from(temporal_layer_index <= 1)
+        } else if is_islice {
+            2
+        } else {
+            0
+        }
+    } else if enc_mode <= MR {
+        1
+    } else if enc_mode <= M5 {
+        if is_base { 2 } else { 0 }
+    } else if is_islice {
+        2
+    } else {
+        0
+    }
+}
+
 /// C `svt_aom_sig_deriv_multi_processes_default` (`enc_mode_config.c:1973`).
 /// EXPORTED.
 ///
@@ -308,34 +370,15 @@ pub fn sig_deriv_multi_processes_default(
     let enable_restoration = u8::from(wn_filter_level > 0 || sg_filter_level > 0);
 
     // High-bit-depth mode decision.
-    let hbd_md = if i.encoder_bit_depth == EB_EIGHT_BIT {
-        0
-    } else if i.config_hbd_mds != CONFIG_DEFAULT {
-        i.config_hbd_mds as u8
-    } else if reference == crate::reference::SvtReference::Ratchet {
-        // Ghost Robot 7c4ada2e5: full 10-bit MD through M5, then a
-        // temporal-layer ladder — the light PD0 pass keeps its 8-bit
-        // buffers either way.
-        if enc_mode <= M5 {
-            1
-        } else if enc_mode <= M8 {
-            u8::from(i.temporal_layer_index <= 2)
-        } else if enc_mode <= M9 {
-            u8::from(i.temporal_layer_index <= 1)
-        } else if i.is_islice {
-            2
-        } else {
-            0
-        }
-    } else if enc_mode <= MR {
-        1
-    } else if enc_mode <= M5 {
-        if i.is_base { 2 } else { 0 }
-    } else if i.is_islice {
-        2
-    } else {
-        0
-    };
+    let hbd_md = resolve_hbd_md_raw(
+        i.encoder_bit_depth,
+        i.config_hbd_mds,
+        enc_mode,
+        i.is_islice,
+        i.is_base,
+        i.temporal_layer_index,
+        reference,
+    );
 
     Some(MultiProcessesSignals {
         gm,

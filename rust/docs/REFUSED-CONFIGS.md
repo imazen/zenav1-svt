@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **124
+**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **125
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.2.0 actually encodes — the
 only ones a byte-parity gate could ever close — and **1** carry no
@@ -62,6 +62,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/hdr_mode.rs` | ac_bias must be between 0.0 and 8.0 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | cdef_scaling must be between 1 and 30 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | complex_hvs must be 0 or 1 |
+| `crates/svtav1-encoder/src/hdr_mode.rs` | hbd_mds must be between -1 and 2 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | kf_tf_strength must be between 0 and 4 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | luminance_qp_bias must be between 0 and 100 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | max_tx_size must be 32 or 64 |
@@ -105,6 +106,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hierarchical_levels > 5 is outside C's own supported range (enc_settings.c:275, \"Hierarchical Levels supported: [0-5]\") and the pred-struct tables end at level 5. Use hierarchical_levels <= 5 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | bit depth must be 8 or 10 — C v4.2.0 rejects every other depth at encoder init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no oracle exists at any other depth: this is C's envelope, not this port's backlog |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | hbd_mds 1 or 2 requires 10-bit input (8-bit encoding accepts -1 or 0) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y at y_stride over true dims, u/v at (true_w+1)/2 x true_h |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 planes must each cover the true dims (u/v full-resolution) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | encode_frame_420 requires the pipeline to be built with with_chroma_420(true) |
@@ -151,7 +153,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | tune must be 0 through 6 |
 | `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr = 1 (QM-weighted PSNR) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
-| `crates/svtav1-encoder/src/reference.rs` | hbd_mds is not ported beyond -1 (preset-derived 8/10-bit mode decision) |
 | `svtav1/src/animation.rs` | AVIF pixel aspect ratio must be positive and 1:1 |
 | `svtav1/src/animation.rs` | amve needs nonzero illuminance and chromaticities in 0..=50000 |
 | `svtav1/src/animation.rs` | animation duration overflow |

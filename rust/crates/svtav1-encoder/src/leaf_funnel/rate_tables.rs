@@ -472,6 +472,10 @@ pub struct FunnelFrame {
     /// undemoted PD0_LVL_6 SBs. The funnel's `sb_is_lvl6` gate (partition.rs)
     /// forces false at bd10 to mirror this. bd8 unaffected.
     pub bit_depth: u8,
+    /// Resolved C `pcs->hbd_md` (`0` = 8-bit MD, `1` = 10-bit MD, `2` = dual
+    /// 8/10-bit MD). Used by [`FunnelCtx::mds3_hbd`] so the bypass-EncDec MDS3
+    /// bump only fires when picture MD precision actually resolved to `0`.
+    pub pic_hbd_md: u8,
     /// Per-plane chroma quantization qindexes: clamp(base + FH delta_q_ac
     /// [plane]). == base_qindex in mainline mode (all FH chroma deltas 0);
     /// the fork's chroma-q path sets U/V independently (chroma_q.rs).

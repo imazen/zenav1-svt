@@ -27,6 +27,7 @@ pub(super) fn encode_coding_unit(
     md_frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
     c_quant: &Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>,
     bit_depth: u8,
+    pic_hbd_md: u8,
     max_tx_size: u8,
     coded_lossless: bool,
     pd0_det_frame: crate::part_arm::Pd0DetFrame<'_>,
@@ -233,7 +234,7 @@ pub(super) fn encode_coding_unit(
                 let mut sb_lpd1 = None;
                 let tree = if coded_lossless {
                     crate::pd0::lossless_tree(x0, y0, unit_size, w, h)
-                } else if bit_depth == 10 && (speed_config.preset <= 5 || inter_md.is_none()) {
+                } else if pic_hbd_md != 0 && (speed_config.preset <= 5 || inter_md.is_none()) {
                     // C `set_pd0_ctrls` (enc_mode_config.c:5415) FORCES
                     // PD0_LVL_0 (full-RD partition search) at bd10 (hbd_md
                     // set), regardless of preset — where bd8 uses the

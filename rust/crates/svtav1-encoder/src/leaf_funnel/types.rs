@@ -470,6 +470,7 @@ impl FunnelCtx<'_> {
     pub(crate) fn mds3_hbd(&self) -> bool {
         self.y_recon10.is_some()
             && !self.full_rd10
+            && self.frame().pic_hbd_md == 0
             && self.frame().cfg.bypass_encdec
             && (self.frame().reference == crate::reference::SvtReference::Ratchet
                 || self.inter.is_some())

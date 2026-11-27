@@ -98,12 +98,6 @@ impl SvtReference {
         }
         // C options the port runs only at their defaults. A different value
         // would be silently ignored, so it is refused instead.
-        if hdr.hbd_mds != -1 {
-            return Err(
-                "hbd_mds is not ported beyond -1 (preset-derived 8/10-bit mode decision) \
-                 [C: accepts 0, 1, 2]",
-            );
-        }
         if hdr.max_hierarchical_levels != 0 {
             return Err(
                 "max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not \
@@ -216,12 +210,25 @@ mod tests {
         let mut h = base.clone();
         h.luminance_qp_bias = 10;
         assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_ok());
-        for v in [0i8, 1, 2] {
-            let mut h = base.clone();
-            h.hbd_mds = v;
-            assert!(
-                SvtReference::Ratchet.validate_hdr_config(&h).is_err(),
-                "hbd_mds {v}"
+        for v in [-128i8, -2, -1, 0, 1, 2, 3, 127] {
+            let expected_ok = (-1..=2).contains(&v);
+            let mut h_ratchet = base.clone();
+            h_ratchet.hbd_mds = v;
+            assert_eq!(
+                SvtReference::Ratchet
+                    .validate_hdr_config(&h_ratchet)
+                    .is_ok(),
+                expected_ok,
+                "Ratchet hbd_mds {v}"
+            );
+            let mut h_mainline = HdrForkConfig::mainline();
+            h_mainline.hbd_mds = v;
+            assert_eq!(
+                SvtReference::Mainline431
+                    .validate_hdr_config(&h_mainline)
+                    .is_ok(),
+                expected_ok,
+                "Mainline431 hbd_mds {v}"
             );
         }
         assert!(

@@ -617,6 +617,9 @@ impl HdrForkConfig {
         if self.luminance_qp_bias > 100 {
             return Err("luminance_qp_bias must be between 0 and 100 [C: svt_av1_verify_settings]");
         }
+        if !(-1..=2).contains(&self.hbd_mds) {
+            return Err("hbd_mds must be between -1 and 2 [C: svt_av1_verify_settings]");
+        }
         // C checks no upper bound; the port's matrices stop at level 15.
         if self.max_qm_level > 15 || self.max_chroma_qm_level > 15 {
             return Err("QM levels must be at most 15 [C: unchecked; 15 is the last matrix level]");
