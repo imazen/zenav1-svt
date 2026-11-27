@@ -62,7 +62,7 @@
  *      SVT_FORK_MIN_CHROMA_QM_LEVEL, SVT_FORK_MAX_CHROMA_QM_LEVEL,
  *      SVT_FORK_ENABLE_VARIANCE_BOOST, SVT_FORK_VARIANCE_BOOST_STRENGTH,
  *      SVT_FORK_VARIANCE_OCTILE, SVT_FORK_VARIANCE_BOOST_CURVE,
- *      SVT_FORK_HBD_MDS.
+ *      SVT_FORK_HBD_MDS, SVT_FORK_LUMINANCE_QP_BIAS, SVT_FORK_ENABLE_QMPSNR.
  *
  * NOT part of the cargo workspace build — compiled on demand by build.sh.
  */
@@ -585,6 +585,8 @@ int main(int argc, char** argv) {
     FORK_ONLY_SET("SVT_FORK_ALT_SSIM_TUNING", alt_ssim_tuning, FORK_B);
     FORK_SET("SVT_FORK_ENABLE_QM", enable_qm, FORK_B);
     FORK_SET("SVT_FORK_ENABLE_VARIANCE_BOOST", enable_variance_boost, FORK_B);
+    FORK_SET("SVT_FORK_LUMINANCE_QP_BIAS", luminance_qp_bias, FORK_U8);
+    FORK_ONLY_SET("SVT_FORK_ENABLE_QMPSNR", enable_qmpsnr, FORK_I8);
 
     err = svt_av1_enc_set_parameter(handle, &cfg);
     if (err != EB_ErrorNone)

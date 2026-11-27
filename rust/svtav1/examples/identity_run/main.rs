@@ -600,14 +600,10 @@ fn main() {
         // Task #6: the native-10-bit entry points — the port sees the SAME
         // real u16 samples written to the .yuv the C oracle reads.
         if mono {
-            pipeline
-                .try_encode_frame_hbd(&y10, y_stride)
-                .expect("hbd mono encode inside the documented envelope")
+            unwrap_or_refuse(pipeline.try_encode_frame_hbd(&y10, y_stride))
         } else {
             pipeline = pipeline.with_chroma_420(true);
-            pipeline
-                .try_encode_frame_420_hbd(&y10, &u10, &v10, y_stride)
-                .expect("hbd 4:2:0 encode inside the documented envelope")
+            unwrap_or_refuse(pipeline.try_encode_frame_420_hbd(&y10, &u10, &v10, y_stride))
         }
     } else if mono {
         unwrap_or_refuse(pipeline.try_encode_frame(&y, y_stride))

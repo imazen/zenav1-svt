@@ -16,6 +16,7 @@ somewhere useful, and it answers exactly one question — *where do I look?*
 |---|---|
 | What does this encoder support, and what is only partly there? | [README.md](README.md) — the support tables, with the gate that backs each row |
 | What is byte-identical to C, what is verified against a decoder instead, and what is open? | [rust/docs/IDENTITY-STATUS.md](rust/docs/IDENTITY-STATUS.md) |
+| What is the active gap-closure roadmap, C algorithm map, and lane status (stills first)? | [rust/docs/GAP-CLOSURE-TRACKER.md](rust/docs/GAP-CLOSURE-TRACKER.md) |
 | How do I work in this repo — gates, heavy jobs, hosts, measurement rules? | [rust/CLAUDE.md](rust/CLAUDE.md) and [rust/docs/WORKING-ON-THIS.md](rust/docs/WORKING-ON-THIS.md) |
 | How do I make the encoder target mainline or Ratchet? | [README.md](README.md) "Choosing the C target" — `with_reference(SvtReference::…)` on either API |
 | Which C build does a byte-identity claim target, and how do I switch it? | [rust/docs/ORACLES.md](rust/docs/ORACLES.md) — the oracle registry and the one `SVT_ORACLE` switch |
