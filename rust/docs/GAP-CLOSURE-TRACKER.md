@@ -3,7 +3,7 @@
 Live tracker for closing every remaining C parity, capability, and SIMD gap in `zenav1-svt`.
 **Priority order:** **Phase 1: Stills first (`S1`–`S7`)**, followed by **Phase 2: Video/Inter & Rate Control (`V1`–`V6`)**, followed by **Phase 3: SIMD `incant!` tiers (`P1`)**.
 
-IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///home/lilith/work/zen/zenmetrics/README.md) scalar score-only outputs (`vmaf`, `ssim2`, `zensim`, `butteraugli`, `psnrhvs`, `msssim`, `cvvdp`) — spatial maps remain off by default.
+IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///home/lilith/work/zen/zenmetrics/README.md) `master` (`afcf16efa20838c914bb46977ff5d8ff47517320`, `zenmetrics-cli 0.6.0 --features nr`, built in `$HOME/tmp/zenmetrics-main-snap` via `scripts/ci/export-snapshot.py` + `ci/sibling-pins.tsv` without mutating any dev checkout). Harnesses invoke scalar score-only `zenmetrics compare --display-model standard_fhd` outputs (`vmaf`, `vmaf-neg`, `vmaf-4k`, `vmaf-v1`, `cambi`, `ssim2`, `zensim`, `butteraugli`, `dssim`, `cvvdp`, `ciede2000`, `flip`, `psnrhvs`, `psnrhvs-daala`, `msssim`, `msssim-libvmaf`, `fsim`, `vif`, `gmsd`, `haarpsi`, `mdctpsnr`, `psnr-ycbcr611`, `psnr-cb`, `psnr-cr`) — spatial maps remain off by default.
 
 ---
 
@@ -11,13 +11,13 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 
 | ID | Gap | Scope | Target / Gate | Owner Lane | Workspace / Tab | Current Status |
 |---|---|---|---|---|---|---|
-| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `66/144` bd8 + `4/144` bd10 remaining | `tools/still_grid_gate.sh ratchet` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **Queued (Wave 1)** |
-| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `871/873` cparity | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **Queued (Wave 1)** |
-| **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **Queued (Wave 1)** |
-| **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **Queued (Wave 1)** |
-| **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU test | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **Queued (Wave 1)** |
-| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **Queued (Wave 1)** |
-| **S7** | Ratchet High Profile `YUV444` 8/10-bit stills (`87c311a86`, `eb4354d81`) | 4:4:4 chroma geometry, DLF/CDEF/LR, 10b 4:4:4, IQ/MS-SSIM 4:4:4 | `tools/ratchet_444_still_gate.sh --iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **Queued (Wave 1)** |
+| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `66/144` bd8 + `4/144` bd10 remaining | `tools/still_grid_gate.sh ratchet` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (Wave 1)** |
+| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `871/873` cparity | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (Wave 1)** |
+| **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (Wave 1)** |
+| **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
+| **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU test | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
+| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
+| **S7** | Ratchet High Profile `YUV444` 8/10-bit stills (`87c311a86`, `eb4354d81`) | 4:4:4 chroma geometry, DLF/CDEF/LR, 10b 4:4:4, IQ/MS-SSIM 4:4:4 | `tools/ratchet_444_still_gate.sh --iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
 | **V1** | Ratchet `c_parity_setup_ref_mv_list_inter` & `calc_qindex_rc` | `temporal_mv.h` / `6b9bc0b94` MV reuse + RC pin (`871 -> 873/873`) | `tools/cparity_ratchet.sh ratchet` | Wave 2 (after Wave 1) | `zenav1-svt` / branch | Planned |
 | **V2** | Mainline inter video parity (`298/540 -> 540/540`) | `TU1..TU7` inter signalling/residual + p-1 video IFS (`mds_do_ifs`) | `tools/video_census_gate.sh` | Wave 2 | `—` | Planned |
 | **V3** | 2-pass VBR (`firstpass.c` + `pass2_strategy.c`), AQ `1`/`3`, `max_hierarchical_levels` | First-pass stats collection, variance/complexity AQ, RTC MG resizing | `tools/rc_tpl_gate.sh` + VBR/AQ gates | Wave 2 | `—` | Planned |
