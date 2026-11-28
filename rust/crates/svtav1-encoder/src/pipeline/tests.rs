@@ -1093,3 +1093,108 @@ fn sb_coding_units_match_c_walk_order() {
         alloc::vec![(384, 384)]
     );
 }
+
+#[test]
+fn tune_vmaf_superres_uses_full_upscaled_width_and_enforces_envelope() {
+    use super::super::*;
+    use crate::rate_control::{RcConfig, RcMode};
+    use crate::tune::TUNE_VMAF;
+
+    let make_420 = |w: u32, h: u32, rc: RcConfig, bd: u8| {
+        let mut p = EncodePipeline::new(w, h, 6, rc, 0, 1)
+            .with_bit_depth(bd)
+            .with_chroma_420(true);
+        p.hdr.tune = TUNE_VMAF;
+        p
+    };
+
+    // Superres: caller hands in full upscaled 128x64 planes (with stride 144),
+    // coded dims 64x64 (`with_superres(16)`). VMAF preprocessing must operate
+    // on all 128 upscaled columns before horizontal downscale.
+    let rc32 = RcConfig {
+        mode: RcMode::Cqp,
+        qp: 32,
+        ..RcConfig::default()
+    };
+    let uw = 128usize;
+    let uh = 64usize;
+    let stride = 144usize;
+    let mut y = alloc::vec![16u8; uh * stride];
+    for r in 0..uh {
+        for c in 0..uw {
+            y[r * stride + c] = ((r * 3 + c * 5) & 0xff) as u8;
+        }
+    }
+    let u = alloc::vec![128u8; (uw / 2) * (uh / 2)];
+    let v = alloc::vec![128u8; (uw / 2) * (uh / 2)];
+
+    let mut p_sr = EncodePipeline::new(uw as u32, uh as u32, 8, rc32.clone(), 0, 1)
+        .with_chroma_420(true)
+        .with_superres(16);
+    let psnr_sr = p_sr
+        .try_encode_frame_420(&y, &u, &v, stride)
+        .expect("superres PSNR must encode");
+    let mut p_sr_vmaf = EncodePipeline::new(uw as u32, uh as u32, 8, rc32.clone(), 0, 1)
+        .with_chroma_420(true)
+        .with_superres(16);
+    p_sr_vmaf.hdr.tune = TUNE_VMAF;
+    let vmaf_sr = p_sr_vmaf
+        .try_encode_frame_420(&y, &u, &v, stride)
+        .expect("superres TUNE_VMAF must encode at upscaled width without panic");
+    assert_ne!(
+        psnr_sr, vmaf_sr,
+        "VMAF superres must change bitstream vs PSNR"
+    );
+
+    // 10-bit (both u8 and native u16 entry) must refuse instead of skipping preprocessing.
+    let mut p10 = make_420(64, 64, rc32.clone(), 10);
+    let err = p10
+        .try_encode_frame_420(
+            &vec![128u8; 64 * 64],
+            &vec![128u8; 32 * 32],
+            &vec![128u8; 32 * 32],
+            64,
+        )
+        .unwrap_err();
+    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+    let mut p10_hbd = make_420(64, 64, rc32.clone(), 10);
+    let err = p10_hbd
+        .try_encode_frame_420_hbd(
+            &vec![512u16; 64 * 64],
+            &vec![512u16; 32 * 32],
+            &vec![512u16; 32 * 32],
+            64,
+        )
+        .unwrap_err();
+    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+
+    // Monochrome must refuse explicitly.
+    let mut p_mono = EncodePipeline::new(64, 64, 6, rc32, 0, 1);
+    p_mono.hdr.tune = TUNE_VMAF;
+    let err = p_mono
+        .try_encode_frame(&vec![128u8; 64 * 64], 64)
+        .unwrap_err();
+    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+
+    // Low-delay CBR with TUNE_VMAF must refuse explicitly (`enc_settings.c:634`).
+    let mut p_cbr = make_420(
+        64,
+        64,
+        RcConfig {
+            mode: RcMode::Cbr,
+            target_bitrate: 100_000,
+            ..RcConfig::default()
+        },
+        8,
+    );
+    p_cbr.gop.intra_period = 0;
+    let err = p_cbr
+        .try_encode_frame_420(
+            &vec![128u8; 64 * 64],
+            &vec![128u8; 32 * 32],
+            &vec![128u8; 32 * 32],
+            64,
+        )
+        .unwrap_err();
+    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+}

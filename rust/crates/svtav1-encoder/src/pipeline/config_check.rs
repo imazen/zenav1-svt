@@ -309,6 +309,33 @@ impl EncodePipeline {
         None
     }
 
+    /// Envelope guards for `TUNE_VMAF` (`hdr.tune == 5`): unsharp preprocessing
+    /// targets 8-bit color inputs and CRF/CQP rate control (`enc_settings.c:634`).
+    pub(super) fn vmaf_config_error(&self, has_chroma: bool) -> Option<&'static str> {
+        if self.hdr.tune != crate::tune::TUNE_VMAF {
+            return None;
+        }
+        if self.bit_depth != 8 {
+            return Some(
+                "tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp \
+                 preprocessing targets 8-bit luma only) [C: accepts]",
+            );
+        }
+        if !has_chroma {
+            return Some(
+                "tune 5 (VMAF) on monochrome inputs is not implemented (unsharp \
+                 preprocessing targets 8-bit color inputs only) [C: refuses mono]",
+            );
+        }
+        if self.rc_config.mode == crate::rate_control::RcMode::Cbr {
+            return Some(
+                "tune 5 (VMAF) supports only CRF/CQP rate control modes \
+                 (C verify_settings, enc_settings.c:634) [C: refuses]",
+            );
+        }
+        None
+    }
+
     /// Bit-depth configurations this encoder cannot encode faithfully, refused
     /// at the [`Self::encode_frame_impl`] choke point rather than emitted.
     ///

@@ -16,7 +16,7 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 | **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **LANDED** (`40/40 PASS`, tune-6 CDEF decode OK) |
 | **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`presets` 2/2, `288/288` mainline) |
 | **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU/hbd_mds tests | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`luminance_qp_bias`, raw `OBU_METADATA`, & explicit `hbd_mds` `0/1/2` control/validation wired; Ratchet 10-bit `luma-hbd` strict parity gated on `S1` `30e2e5efe`/`8dd708449` in `svt-ratchet-stills`) |
-| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
+| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`--leg vmaf` `1/1` byte-identical `8571B`; `--leg iqa` `iqa_fail=0` across 24 `zenmetrics` metrics) |
 | **S7** | Ratchet High Profile `YUV444` 8/10-bit stills (`87c311a86`, `eb4354d81`) | 4:4:4 chroma geometry, DLF/CDEF/LR, 10b 4:4:4, IQ/MS-SSIM 4:4:4 | `tools/ratchet_444_still_gate.sh --iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **IN_PROGRESS (Wave 1)** |
 | **V1** | Ratchet `c_parity_setup_ref_mv_list_inter` & `calc_qindex_rc` | `temporal_mv.h` / `6b9bc0b94` MV reuse + RC pin (`871 -> 873/873`) | `tools/cparity_ratchet.sh ratchet` | Wave 2 (after Wave 1) | `zenav1-svt` / branch | Planned |
 | **V2** | Mainline inter video parity (`298/540 -> 540/540`) | `TU1..TU7` inter signalling/residual + p-1 video IFS (`mds_do_ifs`) | `tools/video_census_gate.sh` | Wave 2 | `—` | Planned |
@@ -79,7 +79,7 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 
 ### S6 — `--tune 5` (`TUNE_VMAF`), `SvtTune::FilmGrain`, & `zenmetrics` Multi-Metric IQA Suite
 - **C algorithm (`enc_settings.c:635,656`, `rc_crf_cqp.c:556-592`, `pic_analysis_process.c:2021`, `port_tune_vmaf.rs`):**
-  - `port_tune_vmaf::vmaf_preprocess_frame` is **already ported** (`c_parity_tune_vmaf.rs` passes against C's exported kernels!). Wire it before input padding on luma (`skipped` if `lossless || qp == 0`), saving `vmaf_sharpening_amount`.
+  - `port_tune_vmaf::preprocess_frame` is **already ported** (`c_parity_tune_vmaf.rs` passes against C's exported kernels!). Wire it at full `upscaled_width` before input film-grain/superres/padding on 8-bit color luma (`pipeline/entry.rs`, `pipeline/ra.rs`), saving `vmaf_sharpening_amount`. (10-bit, monochrome, CBR, and `SvtParity` still/all-intra refuse cleanly up front.)
   - In chroma QP derivation (`rc_crf_cqp.c:556-574`, guarded by `new_qindex > 0` on Ratchet `:592`):
     ```c
     norm = vmaf_sharpening_amount / 32768.0f;

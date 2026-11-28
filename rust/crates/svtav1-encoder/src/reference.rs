@@ -88,11 +88,6 @@ impl SvtReference {
     /// Mainline-owned tuning, QM, variance boost and grain remain available.
     pub fn validate_hdr_config(self, hdr: &HdrForkConfig) -> Result<(), &'static str> {
         hdr.validate_ranges()?;
-        // Numbered as every C oracle numbers it (`crate::tune`): 5 is VMAF,
-        // whose unsharp pre-processing is not ported.
-        if hdr.tune == crate::tune::TUNE_VMAF {
-            return Err("tune 5 (VMAF) is not ported");
-        }
         if hdr.tune > crate::tune::TUNE_FILM_GRAIN {
             return Err("tune must be 0 through 6");
         }
@@ -309,14 +304,26 @@ mod tests {
         let mut grain = fork.clone();
         grain.tune = TUNE_FILM_GRAIN;
         assert!(SvtReference::Ratchet.validate_hdr_config(&grain).is_ok());
-        let mut vmaf = fork;
-        vmaf.tune = TUNE_VMAF;
-        for r in [SvtReference::Mainline431, SvtReference::Ratchet] {
-            assert!(
-                r.validate_hdr_config(&vmaf).is_err(),
-                "{r:?} must refuse tune 5"
-            );
-        }
+        let mut vmaf_ml = HdrForkConfig::mainline();
+        vmaf_ml.tune = TUNE_VMAF;
+        assert!(
+            SvtReference::Mainline431
+                .validate_hdr_config(&vmaf_ml)
+                .is_ok(),
+            "Mainline431 accepts tune 5 once the VMAF chain is wired"
+        );
+        let mut vmaf_rat = fork;
+        vmaf_rat.tune = TUNE_VMAF;
+        assert!(
+            SvtReference::Ratchet.validate_hdr_config(&vmaf_rat).is_ok(),
+            "Ratchet accepts tune 5 once the VMAF chain is wired"
+        );
+        assert!(
+            SvtReference::Mainline431
+                .validate_hdr_config(&vmaf_rat)
+                .is_err(),
+            "Mainline431 must still reject a Ratchet fork config even with tune 5"
+        );
         assert_eq!(
             SvtReference::Ratchet.oracle_name(SvtHdrMode::HdrFork),
             "ratchet"

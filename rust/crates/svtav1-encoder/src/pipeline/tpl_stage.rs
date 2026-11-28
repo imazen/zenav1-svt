@@ -139,7 +139,7 @@ impl EncodePipeline {
             pp::TplControls,
             u8,
             &crate::inter_me_arm::PaPicture,
-        )> = self.delayed_intra_out.as_ref().map(|(bufs, pic)| {
+        )> = self.delayed_intra_out.as_ref().map(|(bufs, pic, _)| {
             let (t, synth) = pic_tpl(pic);
             (pic.clone(), t, synth, &bufs.pa)
         });

@@ -15,7 +15,9 @@
 //! and nothing else calls it. So this is live exactly when the user asks for
 //! `--tune vmaf`, and byte-inert otherwise. Unlike the screen-content mode-2
 //! detector next door, nothing remaps the tune value away — checked in
-//! `enc_settings.c` / `enc_handle.c`: `tune` is validated (`<= 4`) and stored.
+//! `enc_settings.c` / `enc_handle.c`: `tune` is validated (`0..=5` mainline,
+//! `0..=6` Ratchet) and stored. The port exposes it for 8-bit color CRF/CQP
+//! inputs (RA C-parity; Zen still extension outside `SvtParity`).
 //!
 //! It REWRITES THE SOURCE PLANE in place, so every later stage — statistics,
 //! ME, mode decision, the residual — sees the sharpened pixels. There is no

@@ -22,6 +22,8 @@ pub(super) struct RaBufferedFrame {
     /// Per-input raw metadata OBU payloads snapshotted when queued, matching
     /// C `pcs->ppcs->input_ptr->metadata`.
     pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
+    /// Q15 unsharp amount applied to this input when TUNE_VMAF is active.
+    pub(super) vmaf_sharpening_amount: i32,
 }
 
 /// C `ctx->prev_delayed_intra` (`pd_process.c:5103-5132`): an intra picture
@@ -75,6 +77,8 @@ pub(super) struct FrameDecision {
     pub(super) tpl: Option<crate::port_tpl::FrameTplIn>,
     /// Per-input raw metadata snapshotted when queued for this picture.
     pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
+    /// Q15 unsharp amount applied to this input when TUNE_VMAF is active.
+    pub(super) vmaf_sharpening_amount: i32,
 }
 
 /// Encoder pipeline state.
@@ -99,6 +103,8 @@ pub struct EncodePipeline {
     /// that displays a hidden random-access frame). Other metadata types are
     /// retained but not emitted, matching C's packetization policy.
     pub metadata: Vec<crate::pipeline::OwnedMetadata>,
+    /// Q15 unsharp amount applied to the frame currently being encoded.
+    pub(super) vmaf_sharpening_amount: i32,
     /// `__expert`: fixed per-plane chroma delta-q that REPLACES the derived
     /// deltas on every frame with chroma planes (see
     /// [`crate::chroma_q::ChromaQOverride`]). `None`, the default, keeps the
@@ -189,6 +195,7 @@ pub struct EncodePipeline {
     pub(super) delayed_intra_out: Option<(
         crate::port_tf_driver::TfPicBufs,
         crate::port_picstruct::PicParams,
+        i32,
     )>,
     /// The delayed intra's TPL stage output — `run_tpl_stage` produces it
     /// from the `[key] + window` group while `delayed_intra_out` is still

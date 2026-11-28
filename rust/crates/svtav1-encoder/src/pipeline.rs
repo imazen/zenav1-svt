@@ -75,6 +75,9 @@ impl EncodePipeline {
         self.reference
             .validate_hdr_config(&self.hdr)
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
+        if let Some(d) = decided.as_ref() {
+            self.vmaf_sharpening_amount = d.vmaf_sharpening_amount;
+        }
         let native_preset = match crate::speed_config::NativePreset::new(self.speed_config.preset) {
             Some(preset) => preset,
             None => {
@@ -185,6 +188,9 @@ impl EncodePipeline {
         // (`svt_av1_verify_settings`) and this port therefore refuses at the
         // same choke point rather than encoding something C would never emit.
         if let Some(why) = self.knob_config_error() {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
+        if let Some(why) = self.vmaf_config_error(chroma.is_some()) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
         // Issue #22: VBR/CBR were ACCEPTED here and silently encoded at qp 30.
@@ -1422,6 +1428,18 @@ impl EncodePipeline {
             // on `tools/issue9_knobs_gate.sh` — the ONLY divergence, with the
             // tile payload already matching byte-for-byte in size.
             crate::chroma_q::mainline_chroma_q_deltas(pre_boost_qindex, self.hdr.tune)
+        };
+        let chroma_deltas = if coded_lossless {
+            // C `md_config_process.c:1052-1055`: coded_lossless forces zero chroma delta-q.
+            crate::chroma_q::ChromaQDeltas::default()
+        } else if self.hdr.tune == crate::tune::TUNE_VMAF {
+            crate::chroma_q::vmaf_chroma_q_deltas_for_ref(
+                pre_boost_qindex,
+                self.vmaf_sharpening_amount,
+                self.reference,
+            )
+        } else {
+            chroma_deltas
         };
         // `__expert` override REPLACES the derivation (mono frames were
         // refused above, so this only ever reaches frames with chroma).

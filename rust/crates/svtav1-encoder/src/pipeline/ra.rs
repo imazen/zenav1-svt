@@ -242,6 +242,9 @@ impl EncodePipeline {
         if let Some(why) = self.ra_config_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
+        if let Some(why) = self.vmaf_config_error(true) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
         let display_order = self.ra_display_next;
         self.ra_display_next += 1;
 
@@ -307,6 +310,17 @@ impl EncodePipeline {
         for r in 0..th {
             yb.extend_from_slice(&y[r * y_stride..r * y_stride + tw]);
         }
+        let mut vmaf_sharpening_amount = 0;
+        if self.hdr.tune == crate::tune::TUNE_VMAF {
+            vmaf_sharpening_amount = crate::port_tune_vmaf::preprocess_frame(
+                &mut yb,
+                tw,
+                tw,
+                th,
+                u32::from(self.rc_config.qp),
+            )
+            .sharpening_amount;
+        }
         RaBufferedFrame {
             y: yb,
             u: u[..cw * ch].to_vec(),
@@ -315,6 +329,7 @@ impl EncodePipeline {
             is_key,
             is_eos: false,
             metadata: self.metadata.clone(),
+            vmaf_sharpening_amount,
         }
     }
 
@@ -609,6 +624,7 @@ impl EncodePipeline {
                 pic,
                 tpl: tpl_stage.as_mut().and_then(|s| s.frames[idx].take()),
                 metadata,
+                vmaf_sharpening_amount: frame.vmaf_sharpening_amount,
             });
             if !tu_open {
                 out.extend_from_slice(&td);
@@ -1007,10 +1023,10 @@ impl EncodePipeline {
                 {
                     return d.stats.avg_luma;
                 }
-                if let Some((_, p)) = self
+                if let Some((_, p, _)) = self
                     .delayed_intra_out
                     .as_ref()
-                    .filter(|(_, p)| p.picture_number == poc)
+                    .filter(|(_, p, _)| p.picture_number == poc)
                 {
                     return p.avg_luma;
                 }
@@ -1134,8 +1150,11 @@ impl EncodePipeline {
         let regions_per_height = if self.height >= 64 { 4 } else { 1 };
         // `derive_vq_params`' `vq_ctrls.sharpness_ctrls.tf`
         // (`enc_handle.c:3277-3293`): on for the subjective tunes only.
-        let vq_sharpness_tf =
-            matches!(self.hdr.tune, 0 | 5) || (self.hdr.alt_ssim_tuning && self.hdr.tune == 2);
+        let vq_sharpness_tf = matches!(
+            self.hdr.tune,
+            crate::tune::TUNE_VQ | crate::tune::TUNE_FILM_GRAIN
+        ) || (self.hdr.alt_ssim_tuning
+            && self.hdr.tune == crate::tune::TUNE_SSIM);
         // `scs->calculate_variance` (`enc_handle.c:4361-4365`) for the RA
         // envelope: `allintra`, `rtc` and `scene_change_detection` are all
         // off here, `aq_mode != 0` is refused upstream.
@@ -1188,6 +1207,7 @@ impl EncodePipeline {
         q_weight_denom: u32,
         frames: &mut alloc::vec::Vec<crate::port_tf_driver::TfPicBufs>,
         first_future_hier: Option<u8>,
+        // Captured before `key`'s fields move into the TF buffers/stats below.
         regions_per_width: usize,
         regions_per_height: usize,
         mg_len: usize,
@@ -1196,6 +1216,7 @@ impl EncodePipeline {
         let Some(key) = self.delayed_intra.take() else {
             return;
         };
+        let key_vmaf_amount = key.frame.vmaf_sharpening_amount;
         // The member's decision IS the pcs C carries — slice I, delayed
         // intra, decided in its own release.
         let mut pic = key.pic;
@@ -1375,7 +1396,7 @@ impl EncodePipeline {
             // `:5124` — an I slice publishes its measured difference.
             pp::tf_publish_filt_to_unfilt_diff(&mut self.pd_ctx, &pic);
             self.delayed_intra_metadata = key.frame.metadata;
-            self.delayed_intra_out = Some((bufs, pic));
+            self.delayed_intra_out = Some((bufs, pic, key_vmaf_amount));
         } else {
             // Disabled ctrls still take the stamp + publish (`:4240`, `:5124`);
             // the bufs pass through unfiltered.
@@ -1383,7 +1404,7 @@ impl EncodePipeline {
                 self.pd_ctx.last_i_noise_levels_log1p_fp16[0] >= pp::VQ_NOISE_LVL_TH;
             pp::tf_publish_filt_to_unfilt_diff(&mut self.pd_ctx, &pic);
             self.delayed_intra_metadata = key.frame.metadata;
-            self.delayed_intra_out = Some((key.bufs, pic));
+            self.delayed_intra_out = Some((key.bufs, pic, key_vmaf_amount));
         }
     }
 
@@ -1395,7 +1416,7 @@ impl EncodePipeline {
     /// second time.
     pub(super) fn encode_delayed_intra(&mut self) -> EncodeResult<Vec<u8>> {
         let metadata = core::mem::take(&mut self.delayed_intra_metadata);
-        let Some((bufs, pic)) = self.delayed_intra_out.take() else {
+        let Some((bufs, pic, vmaf_amount)) = self.delayed_intra_out.take() else {
             return Ok(alloc::vec::Vec::new());
         };
         let aw = self.width as usize;
@@ -1412,6 +1433,7 @@ impl EncodePipeline {
                 pic,
                 tpl,
                 metadata,
+                vmaf_sharpening_amount: vmaf_amount,
             }),
         )
     }
