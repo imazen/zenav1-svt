@@ -79,6 +79,7 @@ impl EncodePipeline {
             enhancements: crate::enhancements::ZenEnhancements::default(),
             film_grain: Default::default(),
             metadata: Vec::new(),
+            vmaf_sharpening_amount: 0,
             #[cfg(feature = "__expert")]
             chroma_q_override: None,
             #[cfg(feature = "__expert")]

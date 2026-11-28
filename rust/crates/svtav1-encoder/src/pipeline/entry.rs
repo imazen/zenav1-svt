@@ -71,6 +71,9 @@ impl EncodePipeline {
         y: &[u8],
         y_stride: usize,
     ) -> crate::EncodeResult<Vec<u8>> {
+        if let Some(why) = self.vmaf_config_error(false) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);
         if aw == tw && ah == th {
@@ -155,9 +158,35 @@ impl EncodePipeline {
         if let Some(why) = self.chroma_format_support_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
+        if let Some(why) = self.vmaf_config_error(true) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
         self.validate_film_grain()?;
         self.prepared_grain = None;
-        let prepared = self.prepare_film_grain(y, u, v, y_stride)?;
+        let _y_vmaf;
+        let (y_ref, y_stride_ref) = if self.hdr.tune == crate::tune::TUNE_VMAF {
+            // Preprocess at the caller's full upscaled width so both film grain
+            // and superres downscaling see the sharpened full-resolution plane.
+            let (uw, th) = (self.upscaled_width as usize, self.true_height as usize);
+            let mut buf = crate::vecpool::try_zeroed_vec::<u8>(uw * th)?;
+            for r in 0..th {
+                buf[r * uw..(r + 1) * uw].copy_from_slice(&y[r * y_stride..r * y_stride + uw]);
+            }
+            self.vmaf_sharpening_amount = crate::port_tune_vmaf::preprocess_frame(
+                &mut buf,
+                uw,
+                uw,
+                th,
+                u32::from(self.rc_config.qp),
+            )
+            .sharpening_amount;
+            _y_vmaf = buf;
+            (_y_vmaf.as_slice(), uw)
+        } else {
+            self.vmaf_sharpening_amount = 0;
+            (y, y_stride)
+        };
+        let prepared = self.prepare_film_grain(y_ref, u, v, y_stride_ref)?;
         if self.superres_denom.is_none() {
             if let Some((planes, stride)) = prepared.as_ref() {
                 return self.encode_frame_impl(
@@ -175,7 +204,7 @@ impl EncodePipeline {
                 planes[2].as_slice(),
                 *stride,
             ),
-            None => (y, u, v, y_stride),
+            None => (y_ref, u, v, y_stride_ref),
         };
         let downscaled = self.superres_downscale_420(y, u, v, y_stride)?;
         let (y, u, v, y_stride) = match downscaled.as_ref() {
@@ -185,7 +214,7 @@ impl EncodePipeline {
                 vd.as_slice(),
                 self.true_width as usize,
             ),
-            None => (y, u, v, y_stride),
+            None => (y_ref, u, v, y_stride_ref),
         };
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);

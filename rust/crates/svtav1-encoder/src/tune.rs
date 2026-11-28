@@ -19,8 +19,9 @@
 //! NOT modeled (documented): tune=SSIM/IQ `tune_ssim_level` LVL_3 is
 //! `!I_SLICE`-gated in C — never reachable on stills (alt_ssim_tuning's
 //! LVL_1 is, and is ported separately); TUNE_VQ's `vq_ctrls` sharpness
-//! machinery is video-focused (PORT-NOTE below); TUNE_VMAF (unsharp
-//! pre-processing) is not ported and is refused.
+//! machinery is video-focused (PORT-NOTE below); TUNE_VMAF (luma unsharp +
+//! chroma delta-q) targets 8-bit color CRF/CQP (C-parity under random access,
+//! Zen still-image extension outside `SvtParity`).
 
 /// `--tune` values, numbered as every C oracle numbers them: pristine v4.2.0
 /// stops at VMAF = 5; the hybrid (`definitions.h:1883-1884`, "renumbered 5->6,
@@ -48,8 +49,10 @@ pub const TUNE_FILM_GRAIN: u8 = 6;
 /// bundle overrides the individual `with_qm`/`with_variance_boost` knobs
 /// where they disagree, matching C's apply order.
 ///
-/// Slot 5 is not exposed: in the mainline enum it is VMAF (unmodeled — its
-/// unsharp machinery is absent), in the fork enum FILM_GRAIN.
+/// Slot 5 is mainline VMAF; slot 6 is Ratchet's film-grain opinionated
+/// bundle. [`Vmaf`](Self::Vmaf) is C-parity scoped to random-access CRF —
+/// the only shape mainline accepts — and is otherwise a Zen still-image
+/// extension. [`FilmGrain`](Self::FilmGrain) is Ratchet-only.
 ///
 /// # Byte-parity vs C is a per-variant property
 ///
@@ -75,6 +78,13 @@ pub enum SvtTune {
     Iq,
     /// `--tune 4`: MS-SSIM — the IQ bundle without the max-tx/scm extras.
     MsSsim,
+    /// `--tune 5`: VMAF — luma unsharp preprocessing plus chroma-delta
+    /// compensation. Mainline C accepts this only for random-access CRF;
+    /// still-image use is a Zen extension.
+    Vmaf,
+    /// `--tune 6`: Ratchet film grain — the opinionated `complex_hvs`,
+    /// `ac_bias=4` and `tx_bias=1` bundle. Ratchet-only under C parity.
+    FilmGrain,
 }
 
 impl SvtTune {
@@ -86,11 +96,12 @@ impl SvtTune {
             Self::Ssim => TUNE_SSIM,
             Self::Iq => TUNE_IQ,
             Self::MsSsim => TUNE_MS_SSIM,
+            Self::Vmaf => TUNE_VMAF,
+            Self::FilmGrain => TUNE_FILM_GRAIN,
         }
     }
 
-    /// The `--tune` value, or `None` for out-of-range/unmodeled slots (5 is
-    /// VMAF in mainline / FILM_GRAIN in the fork — not exposed).
+    /// The `--tune` value, or `None` for an out-of-range slot.
     pub const fn from_raw(v: u8) -> Option<Self> {
         match v {
             TUNE_VQ => Some(Self::Vq),
@@ -98,6 +109,8 @@ impl SvtTune {
             TUNE_SSIM => Some(Self::Ssim),
             TUNE_IQ => Some(Self::Iq),
             TUNE_MS_SSIM => Some(Self::MsSsim),
+            TUNE_VMAF => Some(Self::Vmaf),
+            TUNE_FILM_GRAIN => Some(Self::FilmGrain),
             _ => None,
         }
     }
@@ -387,8 +400,7 @@ mod sharpness_ifs_tests {
         }
     }
 
-    /// The enum is a 1:1 view of `static_config.tune` values 0..=4; slot 5
-    /// (VMAF / fork FILM_GRAIN=6) and everything out of range refuse to map.
+    /// The enum is a 1:1 view of `static_config.tune` values 0..=6.
     #[test]
     fn svt_tune_raw_mapping_is_exact() {
         assert_eq!(SvtTune::Psnr, SvtTune::default());
@@ -398,12 +410,13 @@ mod sharpness_ifs_tests {
             (2, SvtTune::Ssim),
             (3, SvtTune::Iq),
             (4, SvtTune::MsSsim),
+            (5, SvtTune::Vmaf),
+            (6, SvtTune::FilmGrain),
         ] {
             assert_eq!(SvtTune::from_raw(raw), Some(want));
             assert_eq!(want.to_raw(), raw);
         }
-        assert_eq!(SvtTune::from_raw(5), None);
-        assert_eq!(SvtTune::from_raw(6), None);
+        assert_eq!(SvtTune::from_raw(7), None);
         assert_eq!(SvtTune::from_raw(255), None);
     }
 }

@@ -255,10 +255,63 @@ fn tune_knob_changes_bytes() {
     };
     let psnr = enc_t(SvtTune::Psnr);
     assert_eq!(psnr, enc_t(SvtTune::default()), "Psnr must be the default");
-    for t in [SvtTune::Vq, SvtTune::Ssim, SvtTune::Iq, SvtTune::MsSsim] {
+    for t in [
+        SvtTune::Vq,
+        SvtTune::Ssim,
+        SvtTune::Iq,
+        SvtTune::MsSsim,
+        SvtTune::Vmaf,
+    ] {
         assert_ne!(psnr, enc_t(t), "{t:?} did not change the emitted bytes");
     }
     assert_ne!(enc_t(SvtTune::Iq), enc_t(SvtTune::MsSsim));
+    // Ratchet FilmGrain changes bytes relative to Ratchet PSNR.
+    let rat_base = base.clone().with_reference(SvtReference::Ratchet);
+    let rat_psnr = rat_base
+        .clone()
+        .with_tune(SvtTune::Psnr)
+        .encode_yuv420(&y, &u, &v, 128, 128, 128)
+        .expect("ratchet psnr")
+        .data;
+    let rat_fg = rat_base
+        .with_tune(SvtTune::FilmGrain)
+        .encode_yuv420(&y, &u, &v, 128, 128, 128)
+        .expect("ratchet film grain")
+        .data;
+    assert_ne!(rat_psnr, rat_fg, "FilmGrain did not change Ratchet bytes");
+}
+
+#[test]
+fn vmaf_tune_policy_depth_and_mono_guards_hold() {
+    let (y, u, v) = yuv420_mixed(64);
+    // SvtParity enforces C's RA-only rule for TUNE_VMAF.
+    let parity = AvifEncoder::new()
+        .with_policy(crate::avif::EncodingPolicy::SvtParity(
+            SvtReference::Mainline431,
+        ))
+        .with_tune(SvtTune::Vmaf);
+    assert!(matches!(
+        parity.encode_yuv420(&y, &u, &v, 64, 64, 64),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+    // 10-bit VMAF still refuses up front rather than skipping unsharp preprocessing.
+    let bd10 = AvifEncoder::new()
+        .with_bit_depth(10)
+        .with_tune(SvtTune::Vmaf);
+    assert!(matches!(
+        bd10.validate_configuration(),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+    // Monochrome VMAF refuses both at pre-flight and encode_y8.
+    let mono = AvifEncoder::new().with_tune(SvtTune::Vmaf);
+    assert!(matches!(
+        mono.validate_configuration_for_input(64, 64, StillInputFormat::Monochrome),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+    assert!(matches!(
+        mono.encode_y8(&y, 64, 64, 64),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
 }
 
 /// Item 7 liveness: `with_qm` reaches `hdr.enable_qm`.

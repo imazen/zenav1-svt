@@ -243,6 +243,37 @@ pub fn fork_chroma_q_deltas_for_format(
     }
 }
 
+/// `TUNE_VMAF` chroma delta override (`rc_crf_cqp.c:556-574` in mainline,
+/// `rc_crf_cqp.c:592-611` in Ratchet).
+///
+/// Mainline applies the override unconditionally (including `new_qindex == 0`);
+/// Ratchet guards `new_qindex > 0` and keeps zero deltas at qindex zero.
+pub fn vmaf_chroma_q_deltas(new_qindex: u8, sharpening_amount: i32) -> ChromaQDeltas {
+    let norm = sharpening_amount as f32 / 32768.0;
+    let qp_scale = (f32::from(new_qindex) / 128.0).clamp(0.5, 2.0);
+    let d = (-((70.0 * qp_scale * norm + 0.5) as i32)).clamp(-64, 63) as i8;
+    ChromaQDeltas {
+        u_dc: d,
+        u_ac: d,
+        v_dc: d,
+        v_ac: d,
+    }
+}
+
+/// Reference-aware wrapper for [`vmaf_chroma_q_deltas`]: Ratchet clears the
+/// override at `new_qindex == 0` (`rc_crf_cqp.c:592`), whereas Mainline431
+/// keeps the unconditional delta.
+pub fn vmaf_chroma_q_deltas_for_ref(
+    new_qindex: u8,
+    sharpening_amount: i32,
+    reference: crate::reference::SvtReference,
+) -> ChromaQDeltas {
+    if new_qindex == 0 && reference == crate::reference::SvtReference::Ratchet {
+        return ChromaQDeltas::default();
+    }
+    vmaf_chroma_q_deltas(new_qindex, sharpening_amount)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +327,20 @@ mod tests {
         // P3 caps at 4: CICP -4 -> U = 0, V = -12.
         let d = fork_chroma_q_deltas(240, &cd(EB_CICP_CP_SMPTE_431, 13));
         assert_eq!((d.u_dc, d.v_dc), (0, -12));
+    }
+
+    #[test]
+    fn vmaf_zero_qindex_follows_reference_rule() {
+        let ml0 =
+            vmaf_chroma_q_deltas_for_ref(0, 8192, crate::reference::SvtReference::Mainline431);
+        assert_eq!((ml0.u_dc, ml0.u_ac, ml0.v_dc, ml0.v_ac), (-9, -9, -9, -9));
+        let rat0 = vmaf_chroma_q_deltas_for_ref(0, 8192, crate::reference::SvtReference::Ratchet);
+        assert_eq!((rat0.u_dc, rat0.u_ac, rat0.v_dc, rat0.v_ac), (0, 0, 0, 0));
+        let pos = vmaf_chroma_q_deltas(128, 16384);
+        assert_eq!(
+            (pos.u_dc, pos.u_ac, pos.v_dc, pos.v_ac),
+            (-35, -35, -35, -35)
+        );
     }
 
     #[cfg(feature = "__expert")]

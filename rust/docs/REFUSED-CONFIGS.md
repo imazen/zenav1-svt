@@ -2,9 +2,9 @@
 
 # Configs this encoder refuses
 
-**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **125
+**14 CAPABILITY refusals** (unimplemented — this is DEBT) and **126
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
-refusals, **7** name a configuration C v4.2.0 actually encodes — the
+refusals, **9** name a configuration C v4.2.0 actually encodes — the
 only ones a byte-parity gate could ever close — and **1** carry no
 `[C: ...]` marker at all.
 
@@ -45,11 +45,15 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) with superres is not implemented (the frame is not AllLossless at the upscaled size) — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | global motion is not implemented for this frame: C's svt_aom_global_motion_estimation would search (global_me.c:190), and this port could not run the search — the picture-analysis reference for a (list, ref) slot the search needs is missing, or the derived downsample level is not GM_FULL (crate::port_global_me::GmSearchError) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | this 10-bit configuration has no bd10 stage to produce the coded levels; the encode would be 8-bit-quantized under a 10-bit sequence header (defensive catch-all — unreachable in the shipped envelope, see the unreachability test) |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp preprocessing targets 8-bit luma only) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts VBR only outside LOW_DELAY, enc_settings.c:177 | VBR rate control is not implemented: the ported two-pass arm (`svt_aom_process_rc_stat`/`av1_set_target_rate`, pass2_strategy.c) needs first-pass statistics, and firstpass.c is not ported — wiring VBR without them would emit CRF-shaped output under a bitrate label. Use RcMode::Cbr (LOW_DELAY) or RcMode::Cqp/Crf |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | refuses mono | tune 5 (VMAF) on monochrome inputs is not implemented (unsharp preprocessing targets 8-bit color inputs only) |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | accepts | an inter frame header field is not implemented for this configuration: use_ref_frame_mvs at mfmv_level >= 2 needs the TPL r0 and the references' own is_mfmv_used (crate::inter_hdr_arm:: InterHdrError), which this pipeline does not carry to the header; reached only with TPL on (random access, aq_mode 2) |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | accepts | film-grain denoise with 10-bit superres is not implemented: the native-input u8 canvas exists only after the u16 downscale, which runs after denoise — C's packed-buffer order has no u16 equivalent here |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | logs the same config as an error | this GOP shape's reference structure is not implemented: every top-level branch of C's av1_generate_rps_info is translated, so this is a case C itself rejects — LD-CBR outside hierarchical levels 1-2, or a mini-GOP position outside the ported tables |
 | `crates/svtav1-encoder/src/pipeline/superres.rs` | accepts | superres on an INTER frame is not implemented: stills are the measured surface and the reference-geometry signaling under a changing coded width is decoder-ungated (C accepts it — this is a port capability gap, not a C envelope) |
+| `svtav1/src/avif.rs` | accepts | tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp preprocessing targets 8-bit luma only) |
+| `svtav1/src/avif.rs` | refuses mono | tune 5 (VMAF) on monochrome inputs is not implemented (unsharp preprocessing targets 8-bit color inputs only) |
 
 ## CONTRACT — caller misuse (permanent, correct)
 
@@ -105,6 +109,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | native research presets -3/-2 (ENC_MRS/ENC_MRP) are verified only for still/all-intra encodes; inter-video research presets are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hierarchical_levels > 5 is outside C's own supported range (enc_settings.c:275, \"Hierarchical Levels supported: [0-5]\") and the pred-struct tables end at level 5. Use hierarchical_levels <= 5 |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) supports only CRF/CQP rate control modes (C verify_settings, enc_settings.c:634) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | bit depth must be 8 or 10 — C v4.2.0 rejects every other depth at encoder init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no oracle exists at any other depth: this is C's envelope, not this port's backlog |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hbd_mds 1 or 2 requires 10-bit input (8-bit encoding accepts -1 or 0) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y at y_stride over true dims, u/v at (true_w+1)/2 x true_h |
@@ -149,7 +154,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference cannot use hybrid-only controls |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports tune values 0 through 5 |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports variance boost curves 0 through 2 |
-| `crates/svtav1-encoder/src/reference.rs` | tune 5 (VMAF) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | tune must be 0 through 6 |
 | `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr = 1 (QM-weighted PSNR) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
@@ -168,6 +172,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
 | `svtav1/src/avif.rs` | C film grain requires 8/10-bit 4:2:0 |
 | `svtav1/src/avif.rs` | SvtParity forbids Zen enhancements |
+| `svtav1/src/avif.rs` | SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656] |
 | `svtav1/src/avif.rs` | SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension |
 | `svtav1/src/avif.rs` | a chroma plane is shorter than ceil(height/2) * ceil(width/2) |
 | `svtav1/src/avif.rs` | bit depth must be 8 or 10 (C v4.2.0 rejects every other depth at encoder init) |

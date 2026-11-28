@@ -36,7 +36,7 @@ pub use svtav1_encoder::fork_config::ForkConfig;
 pub use svtav1_encoder::reference::SvtReference;
 /// Checked C preset domain, including research -1.
 pub use svtav1_encoder::speed_config::NativePreset;
-/// C `--tune` bundles (`--tune 0..4`) for the still/allintra path.
+/// C `--tune` bundles (`--tune 0..=6`) for the still/allintra path.
 pub use svtav1_encoder::tune::SvtTune;
 
 /// Chroma subsampling format for AVIF encoding.
@@ -964,6 +964,12 @@ impl AvifEncoder {
                     "SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension",
                 ));
             }
+            if self.tune == SvtTune::Vmaf {
+                return Err(EncodeError::UnsupportedConfig(
+                    "tune 5 (VMAF) on monochrome inputs is not implemented (unsharp \
+                     preprocessing targets 8-bit color inputs only) [C: refuses mono]",
+                ));
+            }
             if self.film_grain.enabled() {
                 return Err(EncodeError::UnsupportedConfig(
                     "C film grain requires 8/10-bit 4:2:0",
@@ -993,6 +999,17 @@ impl AvifEncoder {
                     "SvtParity forbids Zen enhancements",
                 ));
             }
+            if self.tune == SvtTune::Vmaf {
+                return Err(EncodeError::UnsupportedConfig(
+                    "SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656]",
+                ));
+            }
+        }
+        if self.tune == SvtTune::Vmaf && self.bit_depth != 8 {
+            return Err(EncodeError::UnsupportedConfig(
+                "tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp \
+                 preprocessing targets 8-bit luma only) [C: accepts]",
+            ));
         }
         self.validate_quality()?;
         self.film_grain
