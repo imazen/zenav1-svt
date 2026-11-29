@@ -105,6 +105,79 @@ pub fn qm_slices(
     ))
 }
 
+/// C `svt_av1_init_qmpsnr_weights` for one matrix, without C's global
+/// pre-pass: build the row-major QM-PSNR lookup for `(level, plane, tx_size)`.
+///
+/// The source QM tables are scan-position indexed for quantization. C's
+/// distortion metric instead walks coefficients row-major, so it performs
+/// the exact remap `dst[y * width + x] = src[scan[x * height + y]]` using
+/// the DCT_DCT scan order. Self-aliased sizes use the adjusted size's
+/// matrix. Returns `None` for identity level 15.
+pub fn qmpsnr_weights(level: usize, is_chroma: bool, c_tx: usize) -> Option<alloc::vec::Vec<u8>> {
+    if level >= NUM_QM_LEVELS - 1 {
+        return None;
+    }
+    let adj = ADJUSTED_TX_SIZE[c_tx];
+    let (wt, _) = qm_slices(level, is_chroma, adj)?;
+    let width = crate::entropy::coeff_c::TX_SIZE_WIDE[c_tx].min(32);
+    let height = crate::entropy::coeff_c::TX_SIZE_HIGH[c_tx].min(32);
+    // C builds the remapped table only at the SELF-adjusted size and aliases
+    // 64-wide shapes to that table (md_config_process.c:250-272). The scan
+    // order therefore belongs to `adj`, not to the caller's original size:
+    // TX_64X64/64X32/32X64 all reuse the TX_32X32 scan-position remap.
+    let scan = crate::entropy::scan_tables::scan(adj, 0);
+    let mut out = alloc::vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            out[y * width + x] = wt[usize::from(scan[x * height + y])];
+        }
+    }
+    Some(out)
+}
+
+/// C `svt_qm_coeff_dist` (qm_psnr.h): one squared coefficient error weighted
+/// by the quantizer matrix. `shift` is C's log-domain scale correction; the
+/// full-block frequency caller passes zero.
+#[inline]
+pub fn qm_coeff_dist(coeff: i32, recon: i32, shift: i32, qm: Option<&[u8]>, index: usize) -> u64 {
+    let mut diff = (i64::from(coeff) - i64::from(recon)) << shift;
+    let Some(weights) = qm else {
+        return (diff * diff) as u64;
+    };
+    diff *= i64::from(weights[index]);
+    ((diff * diff + (1i64 << (2 * AOM_QM_BITS - 1))) >> (2 * AOM_QM_BITS)) as u64
+}
+
+/// C `svt_qm_full_distortion_c` (pic_operators.c): frequency-domain
+/// distortion over a raster coefficient block, weighted row-major by the
+/// QM-PSNR matrix. `weights` must already be C's row-major lookup produced
+/// by `svt_av1_init_qmpsnr_weights`; `weight_stride` is `min(width, 32)` at
+/// the call sites.
+pub fn qm_full_distortion(
+    coeff: &[i32],
+    recon: &[i32],
+    stride: usize,
+    width: usize,
+    height: usize,
+    eob: u32,
+    weights: Option<&[u8]>,
+    weight_stride: usize,
+) -> (u64, u64) {
+    let mut error = 0u64;
+    let mut energy = 0u64;
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * stride + x;
+            let wi = y * weight_stride + x;
+            energy += qm_coeff_dist(coeff[i], 0, 0, weights, wi);
+            if eob != 0 {
+                error += qm_coeff_dist(coeff[i], recon[i], 0, weights, wi);
+            }
+        }
+    }
+    (if eob != 0 { error } else { energy }, energy)
+}
+
 /// C `get_dqv` (full_loop.c:741): per-position dequant with the inverse
 /// weight applied — used by the trellis and noise normalization.
 #[inline]
@@ -400,5 +473,26 @@ mod tests {
         assert_eq!(iw.len(), 16);
         // First 4x4 luma level-0 weights start 32,24,14,11 (q_matrices.h).
         assert_eq!(&w[..4], &[32, 24, 14, 11]);
+    }
+}
+
+#[cfg(test)]
+mod qmpsnr_tests {
+    use super::*;
+
+    #[test]
+    fn coeff_dist_matches_c_rounding() {
+        // diff 7, weight 17: ((119^2)+512)>>10 = 14.
+        let w = [17u8];
+        assert_eq!(qm_coeff_dist(9, 2, 0, Some(&w), 0), 14);
+        assert_eq!(qm_coeff_dist(9, 2, 0, None, 0), 49);
+    }
+
+    #[test]
+    fn full_distortion_zero_eob_reports_energy_for_both_fields() {
+        let c = [3, -4, 0, 2];
+        let r = [1, 1, 0, 0];
+        assert_eq!(qm_full_distortion(&c, &r, 2, 2, 2, 0, None, 2), (29, 29));
+        assert_eq!(qm_full_distortion(&c, &r, 2, 2, 2, 1, None, 2), (33, 29));
     }
 }

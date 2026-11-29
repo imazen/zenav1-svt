@@ -13,6 +13,8 @@ pub fn pd0_pick_sb_partition(
     sb_y: usize,
     qp: u32,
     qindex: u8,
+    // Frame luma QM level (`frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = identity.
+    qm_level: u8,
     // C's frame `lambda_weight` (`pcs->lambda_weight`,
     // enc_mode_config.c:10093-10115), resolved ONCE per frame by
     // [`frame_lambda_weight`] and multiplied into every MD lambda
@@ -71,9 +73,9 @@ pub fn pd0_pick_sb_partition(
         vars,
         qp,
         qindex,
-        // Non-bd10 PD0 paths never carry a live QM level (mainline QM-off; the
-        // bd8 fork LVL_5/LVL_6 path is left byte-inert per the fork-bd10 scope).
-        qm_level: 15,
+        // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
+        // whenever using_qmatrix, on the 8-bit arm too.
+        qm_level,
         lambda,
         mode,
         lvl1: None,
@@ -163,10 +165,10 @@ pub fn pd0_pick_sb_partition_lvl0(
     // the pre-fractional-CRF value exactly.
     lambda_weight: u32,
     // [SVT_HDR_MODE] Frame luma QM level (base_qindex-derived
-    // `frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = no matrices. C forces
-    // PD0_LVL_0 at bd10 and its light encode applies QM when using_qmatrix
-    // (fork default), so this is the ONLY PD0 entry that carries a live QM
-    // level. Mainline / QM-off callers pass 15 (byte-inert non-QM path).
+    // `frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = no matrices. The
+    // light encode applies QM whenever using_qmatrix (fork default), on the
+    // 8-bit arm too. Mainline / QM-off callers pass 15 (byte-inert non-QM
+    // path); under `hbd` the bundle's frame luma level wins.
     qm_level: u8,
     ires_factor: u64,
     aligned_w: usize,
@@ -289,6 +291,8 @@ pub fn pd0_pick_sb_partition_m6(
     sb_y: usize,
     qp: u32,
     qindex: u8,
+    // Frame luma QM level (`frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = identity.
+    qm_level: u8,
     // C's frame `lambda_weight` (`pcs->lambda_weight`,
     // enc_mode_config.c:10093-10115), resolved ONCE per frame by
     // [`frame_lambda_weight`] and multiplied into every MD lambda
@@ -338,9 +342,9 @@ pub fn pd0_pick_sb_partition_m6(
         vars,
         qp,
         qindex,
-        // Non-bd10 PD0 paths never carry a live QM level (mainline QM-off; the
-        // bd8 fork LVL_5/LVL_6 path is left byte-inert per the fork-bd10 scope).
-        qm_level: 15,
+        // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
+        // whenever using_qmatrix, on the 8-bit arm too.
+        qm_level,
         lambda,
         mode: Pd0Mode::Lvl1,
         lvl1: Some(tables),
@@ -446,6 +450,8 @@ pub(crate) fn pd0_pick_sb_partition_m6_eval(
     sb_y: usize,
     qp: u32,
     qindex: u8,
+    // Frame luma QM level (`frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = identity.
+    qm_level: u8,
     // C's frame `lambda_weight` (`pcs->lambda_weight`,
     // enc_mode_config.c:10093-10115), resolved ONCE per frame by
     // [`frame_lambda_weight`] and multiplied into every MD lambda
@@ -571,12 +577,9 @@ pub(crate) fn pd0_pick_sb_partition_m6_eval(
         vars,
         qp,
         qindex,
-        // Non-bd10 PD0 paths never carry a live QM level (mainline QM-off; the
-        // bd8 fork LVL_5/LVL_6 path is left byte-inert per the fork-bd10 scope).
-        // Under `hbd` the luma QM is live — `svt_aom_quantize_inv_quantize_
-        // light` reads `frm_hdr.quantization_params.qm[PLANE_Y]` regardless
-        // of the `hbd_md` state (full_loop.c:1300).
-        qm_level: hbd.map_or(15, |h| h.qm_level),
+        // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
+        // whenever using_qmatrix (full_loop.c:1300), on the 8-bit arm too.
+        qm_level: hbd.map_or(qm_level, |h| h.qm_level),
         lambda,
         mode,
         lvl1: Some(tables),
@@ -731,6 +734,8 @@ pub fn pd0_pick_sb_partition_video(
     sb_y: usize,
     qp: u32,
     qindex: u8,
+    // Frame luma QM level (`frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = identity.
+    qm_level: u8,
     lambda_weight: u32,
     tables: &M6Pd0Tables,
     // The RESOLVED C `Pd0Level` (0..=6) — `set_pic_pd0_lvl_default` ->
@@ -788,6 +793,7 @@ pub fn pd0_pick_sb_partition_video(
         sb_y,
         qp,
         qindex,
+        qm_level,
         lambda_weight,
         tables,
         pd0_level,
@@ -826,6 +832,8 @@ pub fn pd0_pick_sb_partition_video_eval(
     sb_y: usize,
     qp: u32,
     qindex: u8,
+    // Frame luma QM level (`frm_hdr.quantization_params.qm[PLANE_Y]`); 15 = identity.
+    qm_level: u8,
     lambda_weight: u32,
     tables: &M6Pd0Tables,
     // The RESOLVED C `Pd0Level` (0..=6) — `set_pic_pd0_lvl_default` ->
@@ -921,7 +929,7 @@ pub fn pd0_pick_sb_partition_video_eval(
         vars,
         qp,
         qindex,
-        qm_level: 15,
+        qm_level,
         lambda,
         mode,
         lvl1: Some(tables),

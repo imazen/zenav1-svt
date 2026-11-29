@@ -7,6 +7,8 @@ impl EncodePipeline {
         hbd_mds: i8,
         preset: i8,
         sharpness: i8,
+        // C `svt_av1_optimize_b`'s sharp-tx arm — see `Bd10LumaFrame`.
+        sharp_tx_active: bool,
         tune: u8,
         last_recon10_y: &mut Option<Vec<u16>>,
         last_recon10_uv: &mut Option<(Vec<u16>, Vec<u16>)>,
@@ -40,6 +42,9 @@ impl EncodePipeline {
         qindex_u: u8,
         qindex_v: u8,
         qm_levels: [u8; 3],
+        // Resolved for the encode pass: Ratchet QM-PSNR and C's allintra half
+        // of `svt_use_qmpsnr`; lossless stays identity.
+        qmpsnr_encode: bool,
         seq_tools: crate::entropy::obu::SeqTools,
         inter_md_frame: Option<crate::inter_md_arm::InterMdFrame<'_>>,
         sb_inter_lambda: Option<Vec<crate::pd0::SbInterLambda>>,
@@ -251,11 +256,14 @@ impl EncodePipeline {
                     cq.rdoq_level,
                     lambda_bd10,
                     cq.allintra_rd_mult,
+                    matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
                     postpass_real_ctx,
                     bd10_edge_filter,
                     bit_depth,
                     qm_levels[0],
+                    qmpsnr_encode,
                     sharpness,
+                    sharp_tx_active,
                     // The DPB's reference pictures, whose 10-bit twin the INTER
                     // arm predicts from. `None` on a key frame, where no leaf
                     // can be inter.
@@ -360,10 +368,12 @@ impl EncodePipeline {
                         cq.rdoq_level,
                         lambda_bd10,
                         cq.allintra_rd_mult,
+                        matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
                         postpass_real_ctx,
                         bd10_edge_filter,
                         bit_depth,
                         [qm_levels[1], qm_levels[2]],
+                        qmpsnr_encode,
                         sharpness,
                         inter_md_frame.as_ref().map(|f| &f.padded_by_ref),
                         primary_ref_cdfs.as_deref(),

@@ -505,6 +505,13 @@ pub struct FunnelFrame {
     /// stamped onto the per-plane `QuantTable`s so every quantize site
     /// resolves the right matrices without extra threading.
     pub qm_levels: [u8; 3],
+    /// Ratchet `aee5bd370`: resolved `static_config.enable_qmpsnr` — explicit
+    /// 1, or auto (-1) at TUNE_IQ. Per-plane/lossless/2D-transform gates are
+    /// applied at the tx-unit site, mirroring `svt_use_qmpsnr`.
+    pub qmpsnr: bool,
+    /// C `scs->allintra`; QM-PSNR full-loop distortion is allowed on allintra
+    /// frames even outside TX search (`svt_use_qmpsnr`).
+    pub allintra: bool,
     /// [SVT_HDR_MODE] fork `--complex-hvs` (0 = off, the fork default):
     /// mds0_level 3 (fork enc_mode_config set_mds0_controls case 3) —
     /// the MDS0 fast-loop luma distortion switches from Hadamard SATD

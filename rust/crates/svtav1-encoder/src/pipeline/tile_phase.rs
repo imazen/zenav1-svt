@@ -98,6 +98,9 @@ impl EncodePipeline {
             qm_levels,
             seq_tools,
         } = *fs;
+        let qmpsnr = hdr.is_fork()
+            && (hdr.enable_qmpsnr == 1
+                || (hdr.enable_qmpsnr == -1 && hdr.tune == crate::tune::TUNE_IQ));
         let tile_recons = encode_tile_rows(
             encode_input,
             sb_input,
@@ -126,6 +129,7 @@ impl EncodePipeline {
                 0
             },
             qm_levels,
+            qmpsnr,
             if hdr.is_fork() { hdr.tx_bias } else { 0 },
             hdr.is_fork() && hdr.complex_hvs == 1,
             // Share the frame's resolved detection with every tile.
@@ -305,6 +309,7 @@ impl EncodePipeline {
             hdr.hbd_mds,
             speed_config.preset,
             hdr.sharpness,
+            sharp_tx_active,
             hdr.tune,
             &mut (*last_recon10_y),
             &mut (*last_recon10_uv),
@@ -338,6 +343,7 @@ impl EncodePipeline {
             qindex_u,
             qindex_v,
             qm_levels,
+            qmpsnr && matches!(sc_arm, crate::sc_detect::ScArm::Allintra) && !coded_lossless,
             seq_tools,
             inter_md_frame,
             sb_inter_lambda,

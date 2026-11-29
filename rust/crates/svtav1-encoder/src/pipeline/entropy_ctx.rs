@@ -150,6 +150,10 @@ pub(crate) struct EntropyCtx {
     pub delta_q_state: Option<(u8, i32, usize)>,
     /// The current SB's target qindex, set by the walk at SB start.
     pub delta_q_sb_qindex: i32,
+    /// Ratchet `sb_ptr->all_skip` for the current SB, computed before its
+    /// blocks are written (8dd708449). Always false outside the Ratchet
+    /// reference or when any leaf's coefficient state is not fully known.
+    pub delta_q_all_skip: bool,
     /// aom `--delta-lf-mode` emission state (C SVT's dead twin:
     /// `pcs->prev_delta_lf_from_base`, entropy_coding.c:3584): `Some`
     /// carries the per-TILE prev delta_lf (reset to 0 at tile start,
@@ -766,6 +770,7 @@ impl EntropyCtx {
             allow_intrabc: false,
             delta_q_state: None,
             delta_q_sb_qindex: 0,
+            delta_q_all_skip: false,
             delta_lf_state: None,
             delta_lf_sb: 0,
             cdef_sb: None,

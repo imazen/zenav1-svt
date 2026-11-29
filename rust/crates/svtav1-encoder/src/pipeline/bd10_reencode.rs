@@ -211,6 +211,13 @@ struct Bd10LumaFrame<'a> {
     /// C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     /// weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
+    /// C `svt_av1_optimize_b`'s sharp-tx arm in the ENCODE pass
+    /// (full_loop.c:1275): `(use_sharpness || sharp_tx == 1) &&
+    /// delta_q_present && plane == 0` zeroes the RDOQ rate weight, so the
+    /// trellis stops retracting the coefficients mode decision produced.
+    /// The frame-level resolution is the caller's; plane 0 is the only
+    /// plane it can fire on. FALSE on mainline.
+    sharp_tx_active: bool,
     rates: &'a crate::leaf_funnel::MdRates,
     /// C `rate_est_ctrls.update_skip_ctx_dc_sign_ctx` — a real
     /// `(txb_skip_ctx, dc_sign_ctx)` per TU via the neighbour arrays, vs the
@@ -324,13 +331,19 @@ pub(super) fn bd10_reencode_luma(
     // C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     // weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
+    // C `scs->allintra` proper — the sequence flag in `svt_use_qmpsnr`, not
+    // the `allintra || rtc` RDOQ rate-weight selector above.
+    allintra: bool,
     real_coeff_ctx: bool,
     edge_filter: bool,
     bd: u8,
     qm_level: u8,
+    qmpsnr_encode: bool,
     // [SVT_HDR_MODE] fork loop_filter_sharpness (static_config.sharpness). 0 in
     // mainline → the quant table is byte-identical to build_quant_table_bd.
     sharpness: i8,
+    // C `svt_av1_optimize_b`'s sharp-tx arm — see `Bd10LumaFrame`.
+    sharp_tx_active: bool,
     // The DPB's reference pictures, whose `hbd` twin the INTER arm predicts
     // from. `None` on a key frame.
     inter_refs: Option<&[Option<&crate::picture::PaddedRef>; 8]>,
@@ -374,7 +387,10 @@ pub(super) fn bd10_reencode_luma(
         (&default_fc, &default_cfc)
     };
     let rates = crate::leaf_funnel::build_md_rates(fc, cfc);
-    let qt = crate::quant::build_quant_table_bd_sharp(base_qindex, bd, sharpness);
+    let mut qt = crate::quant::build_quant_table_bd_sharp(base_qindex, bd, sharpness);
+    qt.qm_level = qm_level;
+    qt.qmpsnr = qmpsnr_encode;
+    qt.allintra = allintra;
     let ext_w = w.div_ceil(sb_size) * sb_size;
     let ext_h = h.div_ceil(sb_size) * sb_size;
     // Seeded with the 10-bit DC default, NOT 0 — the seed the u8
@@ -428,6 +444,7 @@ pub(super) fn bd10_reencode_luma(
         src_stride,
         qt: &qt,
         allintra_rd_mult,
+        sharp_tx_active,
         rates: &rates,
         real_coeff_ctx,
         edge_filter,
@@ -502,6 +519,7 @@ fn bd10_reencode_node(
         src_stride,
         qt,
         allintra_rd_mult,
+        sharp_tx_active,
         rates,
         real_coeff_ctx,
         edge_filter,
@@ -593,6 +611,7 @@ fn bd10_reencode_node(
                         0,
                         lambda,
                         0,
+                        sharp_tx_active,
                         allintra_rd_mult,
                         false,
                         rates,
@@ -834,6 +853,7 @@ fn bd10_reencode_node(
                 rdoq_level,
                 lambda,
                 0, // sharpness
+                sharp_tx_active,
                 allintra_rd_mult,
                 d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
                 rates,
@@ -1308,6 +1328,8 @@ pub(super) fn bd10_reencode_chroma(
     // C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     // weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
+    // C `scs->allintra` proper — see `bd10_reencode_luma`.
+    allintra: bool,
     // C `ctx->rate_est_ctrls.update_skip_ctx_dc_sign_ctx` — derives a real
     // `(txb_skip_ctx, dc_sign_ctx)` per chroma TU through the
     // `cb_`/`cr_dc_sign_level_coeff_na` neighbour arrays
@@ -1322,6 +1344,7 @@ pub(super) fn bd10_reencode_chroma(
     // (md_config_process.c:271-279), so they can differ between Cb and Cr —
     // the fork's chroma path gives Cb a +12 delta.
     qm_uv: [u8; 2],
+    qmpsnr_encode: bool,
     // [SVT_HDR_MODE] fork loop_filter_sharpness (static_config.sharpness). 0 in
     // mainline → byte-identical to build_quant_table_bd. C applies the same
     // qzbin/qround sharpening to the chroma quantizer rows (u/v_zbin/round).
@@ -1359,8 +1382,14 @@ pub(super) fn bd10_reencode_chroma(
     let rates = crate::leaf_funnel::build_md_rates(fc, cfc);
     // Per-plane chroma quant tables (== each other, and == the old single
     // base-qindex table, whenever the FH chroma deltas are 0 -> mainline inert).
-    let qt_u = crate::quant::build_quant_table_bd_sharp(qindex_u, bd, sharpness);
-    let qt_v = crate::quant::build_quant_table_bd_sharp(qindex_v, bd, sharpness);
+    let mut qt_u = crate::quant::build_quant_table_bd_sharp(qindex_u, bd, sharpness);
+    qt_u.qm_level = qm_uv[0];
+    qt_u.qmpsnr = qmpsnr_encode;
+    qt_u.allintra = allintra;
+    let mut qt_v = crate::quant::build_quant_table_bd_sharp(qindex_v, bd, sharpness);
+    qt_v.qm_level = qm_uv[1];
+    qt_v.qmpsnr = qmpsnr_encode;
+    qt_v.allintra = allintra;
     let (cframe_w, cframe_h) = (w / 2, h / 2);
     // SB-extent-sized AND SB-extent-strided (`cstride`) — the chroma twin of
     // the luma canvas above (and of `fun_u_recon` / `fun_v_recon` in the
@@ -1605,6 +1634,9 @@ fn bd10_reencode_chroma_plane(
         rdoq_level,
         lambda,
         0, // sharpness
+        // C gates the sharp-tx arm on `plane == 0` (full_loop.c:1275) —
+        // chroma can never fire it, so `false` is the exact value here.
+        false,
         allintra_rd_mult,
         // C `pred_mode >= NEARESTMV` — an inter leaf reached here iff the
         // caller supplied the MC prediction.
@@ -2153,6 +2185,7 @@ fn bd10_reencode_leaf_txs(
         src_stride,
         qt,
         allintra_rd_mult,
+        sharp_tx_active,
         rates,
         real_coeff_ctx,
         edge_filter,
@@ -2322,6 +2355,7 @@ fn bd10_reencode_leaf_txs(
                 rdoq_level,
                 lambda,
                 0,
+                sharp_tx_active,
                 allintra_rd_mult,
                 d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
                 rates,

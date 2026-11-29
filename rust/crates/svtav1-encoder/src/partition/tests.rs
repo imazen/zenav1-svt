@@ -385,3 +385,64 @@ fn extract_neighbors_in_sb_positions_are_live() {
         "in-SB above must be live: {above:?}"
     );
 }
+
+#[test]
+fn sb_all_coeff_zero_requires_complete_zero_luma_and_chroma() {
+    let zero_leaf =
+        |tx_depth: u8, txb_eobs: alloc::vec::Vec<u16>, uv: Option<(u16, u16)>| BlockDecision {
+            width: 32,
+            height: 32,
+            tx_depth,
+            txb_eobs,
+            chroma_dec: uv.map(|(ue, ve)| {
+                (
+                    alloc::vec::Vec::new(),
+                    alloc::vec::Vec::new(),
+                    ue,
+                    ve,
+                    alloc::vec::Vec::new(),
+                    alloc::vec::Vec::new(),
+                )
+            }),
+            ..BlockDecision::default()
+        };
+
+    let all_zero = PartitionTree::Leaf(zero_leaf(0, vec![], Some((0, 0))));
+    assert!(all_zero.sb_all_coeff_zero());
+
+    let missing_chroma = PartitionTree::Leaf(zero_leaf(0, vec![], None));
+    assert!(
+        !missing_chroma.sb_all_coeff_zero(),
+        "missing chroma state must not report all-skip"
+    );
+
+    let nonzero_u = PartitionTree::Leaf(zero_leaf(0, vec![], Some((1, 0))));
+    let nonzero_v = PartitionTree::Leaf(zero_leaf(0, vec![], Some((0, 1))));
+    assert!(!nonzero_u.sb_all_coeff_zero());
+    assert!(!nonzero_v.sb_all_coeff_zero());
+
+    let mut nz_luma_d0 = zero_leaf(0, vec![], Some((0, 0)));
+    nz_luma_d0.eob = 1;
+    assert!(!PartitionTree::Leaf(nz_luma_d0).sb_all_coeff_zero());
+
+    let zero_d1 = PartitionTree::Leaf(zero_leaf(1, vec![0, 0, 0, 0], Some((0, 0))));
+    let nz_d1 = PartitionTree::Leaf(zero_leaf(1, vec![0, 1, 0, 0], Some((0, 0))));
+    assert!(zero_d1.sb_all_coeff_zero());
+    assert!(!nz_d1.sb_all_coeff_zero());
+
+    let split_zero = PartitionTree::Split {
+        partition_type: PartitionType::Horz,
+        width: 64,
+        height: 64,
+        children: vec![all_zero.clone(), zero_d1],
+    };
+    assert!(split_zero.sb_all_coeff_zero());
+
+    let split_mixed = PartitionTree::Split {
+        partition_type: PartitionType::Horz,
+        width: 64,
+        height: 64,
+        children: vec![all_zero, nonzero_u],
+    };
+    assert!(!split_mixed.sb_all_coeff_zero());
+}

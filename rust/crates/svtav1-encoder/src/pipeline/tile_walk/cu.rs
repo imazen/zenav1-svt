@@ -129,6 +129,11 @@ pub(super) fn encode_coding_unit(
     } else {
         0.0
     };
+    let pd0_qm_level = if reference == crate::reference::SvtReference::Ratchet {
+        qm_levels[0]
+    } else {
+        15
+    };
     // Ghost Robot `2c66d9ea` — the `hbd` arm bundle every PD0 entry
     // takes (`hbd_md` effective → `input_frame16bit` source, `quants_bd`
     // at `static_config.sharpness`, `full_sb_lambda_md[EB_10_BIT_MD]`,
@@ -315,6 +320,7 @@ pub(super) fn encode_coding_unit(
                         y0,
                         u32::from(cli_qp),
                         sb_qindex,
+                        pd0_qm_level,
                         crate::pd0::frame_lambda_weight_for_preset(
                             speed_config.preset,
                             u32::from(picture_qp),
@@ -388,6 +394,7 @@ pub(super) fn encode_coding_unit(
                         y0,
                         cli_qp as u32,
                         sb_qindex,
+                        pd0_qm_level,
                         // C `pcs->lambda_weight` for this frame — the PSNR
                         // ladder keyed on `picture_qp` plus the extended-CRF
                         // bump (pd0::frame_lambda_weight). Identical to the
@@ -662,6 +669,7 @@ pub(super) fn encode_coding_unit(
                             y0,
                             cli_qp as u32,
                             sb_qindex,
+                            pd0_qm_level,
                             crate::pd0::frame_lambda_weight_for_preset(
                                 speed_config.preset,
                                 u32::from(picture_qp),
@@ -717,6 +725,7 @@ pub(super) fn encode_coding_unit(
                             y0,
                             cli_qp as u32,
                             sb_qindex,
+                            pd0_qm_level,
                             // C `pcs->lambda_weight` (pd0::frame_lambda_weight): the PSNR
                             // ladder on `picture_qp` + the extended-CRF bump.
                             crate::pd0::frame_lambda_weight_for_preset(
@@ -931,6 +940,7 @@ pub(super) fn encode_coding_unit(
                                     uy,
                                     cli_qp as u32,
                                     sb_qindex,
+                                    pd0_qm_level,
                                     // C `pcs->lambda_weight` (pd0::frame_lambda_weight): the PSNR
                                     // ladder on `picture_qp` + the extended-CRF bump.
                                     crate::pd0::frame_lambda_weight_for_preset(
@@ -1332,6 +1342,7 @@ pub(super) fn encode_coding_unit(
                                 y0,
                                 cli_qp as u32,
                                 sb_qindex,
+                                pd0_qm_level,
                                 crate::pd0::frame_lambda_weight_for_preset(
                                     speed_config.preset,
                                     u32::from(picture_qp),
@@ -1379,6 +1390,7 @@ pub(super) fn encode_coding_unit(
                                 y0,
                                 cli_qp as u32,
                                 sb_qindex,
+                                pd0_qm_level,
                                 // C `pcs->lambda_weight` (pd0::frame_lambda_weight): the PSNR
                                 // ladder on `picture_qp` + the extended-CRF bump.
                                 crate::pd0::frame_lambda_weight_for_preset(

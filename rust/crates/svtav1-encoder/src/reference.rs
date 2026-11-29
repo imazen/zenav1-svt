@@ -101,9 +101,6 @@ impl SvtReference {
         }
         match self {
             Self::Ratchet => {
-                if hdr.enable_qmpsnr == 1 {
-                    return Err("enable_qmpsnr = 1 (QM-weighted PSNR) is not ported [C: accepts]");
-                }
                 if hdr.mode != SvtHdrMode::HdrFork {
                     return Err(
                         "Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or \
@@ -231,11 +228,10 @@ mod tests {
                 .validate_hdr_config(&HdrForkConfig::mainline())
                 .is_ok()
         );
-        // Ratchet: QM-PSNR on and mini-GOP resizing are refused; PSNR
-        // (0) and auto (-1) are accepted.
+        // Ratchet: QM-PSNR on/off/auto are accepted; mini-GOP resizing is refused.
         let mut h = base.clone();
         h.enable_qmpsnr = 1;
-        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_err());
+        assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_ok());
         h.enable_qmpsnr = 0;
         assert!(SvtReference::Ratchet.validate_hdr_config(&h).is_ok());
         let mut h = base.clone();

@@ -542,6 +542,9 @@ impl EncodePipeline {
                     base_qindex,
                 );
                 cq.input_coeff_level = coeff_lvl;
+                cq.qmpsnr = self.hdr.is_fork()
+                    && (self.hdr.enable_qmpsnr == 1
+                        || (self.hdr.enable_qmpsnr == -1 && self.hdr.tune == crate::tune::TUNE_IQ));
                 // C `svt_av1_optimize_b`'s `allintra || rtc` (full_loop.c:1046)
                 // — the first index of `PLANE_RD_MULT`. `scs->allintra` is set
                 // only for `intra_period_length == 0 || avif` (enc_handle.c:518),
@@ -615,6 +618,9 @@ impl EncodePipeline {
                 // (enc_mode_config.c:9370-9390) and the NSQ-search ladder read
                 // it on inter frames.
                 cq.input_coeff_level = coeff_lvl;
+                cq.qmpsnr = self.hdr.is_fork()
+                    && (self.hdr.enable_qmpsnr == 1
+                        || (self.hdr.enable_qmpsnr == -1 && self.hdr.tune == crate::tune::TUNE_IQ));
                 // `0c1c4deca` ("Remove Luma bias") applies flat
                 // `plane_rd_mult` (`{17,13}/{16,10}`) unconditionally across
                 // both `Mainline431` and `Ratchet`.

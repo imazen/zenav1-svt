@@ -774,13 +774,22 @@ pub(super) fn encode_block_syntax(
         let is_sb_sized = decision.width as usize == sb_sz && decision.height as usize == sb_sz;
         if super_block_upper_left && (!is_sb_sized || !skip) {
             let cur = ectx.delta_q_sb_qindex;
-            let reduced = (cur - prev) / i32::from(res);
+            // Ratchet 8dd708449: an SB whose blocks carry no coefficients
+            // signals no qindex movement and does not advance the tile's
+            // previous-qindex state. Mainline keeps the unconditional
+            // delta/update semantics.
+            let all_skip = ectx.delta_q_all_skip;
+            let reduced = if all_skip {
+                0
+            } else {
+                (cur - prev) / i32::from(res)
+            };
             crate::entropy::mv_coding::write_delta_q_index(
                 writer,
                 &mut frame_ctx.delta_q_cdf,
                 reduced,
             );
-            ectx.delta_q_state = Some((res, cur, sb_sz));
+            ectx.delta_q_state = Some((res, if all_skip { prev } else { cur }, sb_sz));
             // aom `--delta-lf-mode` (spec 5.11.41 tail): nested in the SAME
             // SB-origin gate, immediately after the delta-qindex — one
             // reduced delta_lf symbol (single, not multi) over

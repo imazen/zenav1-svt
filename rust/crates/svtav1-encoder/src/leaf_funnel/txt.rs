@@ -141,12 +141,36 @@ pub(super) fn txt_search(
     // machinery (tx_type_search's `is_inter`, product_coding_loop.c
     // :4597-4601, `is_inter_mode(mode) || use_intrabc`).
     let is_inter = inter_txt_dir(intra_dir);
+    let qmpsnr_enabled_u8 = tx_pipeline::use_qmpsnr(
+        frame.qmpsnr,
+        frame.coded_lossless,
+        qt.qm_level,
+        frame.allintra,
+        true,
+    );
+    let qmpsnr_enabled_hbd = bd10.is_some_and(|b| {
+        tx_pipeline::use_qmpsnr(
+            b.qt.qmpsnr,
+            frame.coded_lossless,
+            b.qt.qm_level,
+            b.qt.allintra,
+            true,
+        )
+    });
+    let qmpsnr_enabled_active = if bd10.is_some() {
+        qmpsnr_enabled_hbd
+    } else {
+        qmpsnr_enabled_u8
+    };
+    let skip_tx = gate.skip_tx && !qmpsnr_enabled_active;
     // search_dct_dct_only (product_coding_loop.c:4601): txt disabled
     // (eff-M9 txt_level 0 -> !mds_do_txt), dims > 32, a single-type ext
     // set, ext set index 0 — OR the tx-shortcut arms
-    // (use_tx_shortcuts_mds3 || bypass_tx_th, :4560-4572).
+    // (use_tx_shortcuts_mds3 || tx_search_skip_flag, :4560-4572; the skip
+    // flag is cleared first when QM-PSNR is active at :4752).
     let only_dct = !frame.cfg.txt_on
         || gate.force_dct
+        || skip_tx
         || w > 32
         || h > 32
         || cc::ext_tx_types(c_tx, is_inter, false) == 1
@@ -417,6 +441,7 @@ pub(super) fn txt_search(
                             frame.rdoq_level,
                             b.lambda,
                             frame.sharpness,
+                            frame.sharp_tx_active,
                             frame.rdoq_allintra_rd_mult,
                             intra_dir == INTER_TXT_DIR,
                             rates,
@@ -439,9 +464,11 @@ pub(super) fn txt_search(
                             }),
                             screen.as_mut(),
                             tx_pipeline::TxGate {
-                                skip_tx: gate.skip_tx,
+                                skip_tx,
                                 n4: gate.n4,
                                 enc_pass: false,
+                                tx_search: true,
+                                qmpsnr_only_dct: only_dct,
                             },
                         );
                         if let Some(sc) = screen.as_ref() {
@@ -498,9 +525,11 @@ pub(super) fn txt_search(
                             s,
                             shared_residual,
                             tx_pipeline::TxGate {
-                                skip_tx: gate.skip_tx,
+                                skip_tx,
                                 n4: gate.n4,
                                 enc_pass: false,
+                                tx_search: true,
+                                qmpsnr_only_dct: only_dct,
                             },
                             target,
                         )
@@ -591,7 +620,7 @@ pub(super) fn txt_search(
                 crate::vecpool::PoolVec::from_slice(&bst.recon[..m.recon_len]),
             )
         };
-        let out = TxUnitOut {
+        let mut out = TxUnitOut {
             eob: m.eob,
             qcoeff,
             recon,
@@ -600,6 +629,50 @@ pub(super) fn txt_search(
             bits: m.bits,
             cul: m.cul,
         };
+        // C `product_coding_loop.c:5283-5314`: weighted QM-PSNR costs choose
+        // the transform in video TX search, then nonzero winners are converted
+        // back to pixel-space distortion before feeding mode/partition/SKIP.
+        let spatial_mode_decision = !frame.allintra;
+        let qmpsnr_search_u8 =
+            qmpsnr_enabled_u8 && (!spatial_mode_decision || (w < 64 && h < 64 && !only_dct));
+        if qmpsnr_search_u8 && spatial_mode_decision && out.eob > 0 {
+            let (d, dp) = tx_pipeline::spatial_dist_pair_u8(
+                src, src_off, src_stride, pred, 0, w, &out.recon, w, crop.0, crop.1, intra_dir,
+                frame, true,
+            );
+            out.dist = d;
+            out.dist_pred = dp;
+        }
+        if let (Some(b), Some(o10)) = (bd10, best10.as_mut()) {
+            let spatial_md_hbd = !b.qt.allintra;
+            let qmpsnr_search_hbd =
+                qmpsnr_enabled_hbd && (!spatial_md_hbd || (w < 64 && h < 64 && !only_dct));
+            if qmpsnr_search_hbd && spatial_md_hbd && o10.eob > 0 {
+                let ac_eff = if frame.reference == crate::reference::SvtReference::Ratchet {
+                    frame.ac_bias_eff
+                } else {
+                    0.0
+                };
+                let (d, dp) = tx_pipeline::spatial_dist_pair_hbd(
+                    b.src10,
+                    b.src10_off,
+                    b.src10_stride,
+                    b.pred10,
+                    0,
+                    w,
+                    &o10.recon,
+                    w,
+                    crop.0,
+                    crop.1,
+                    intra_dir,
+                    frame.tx_bias,
+                    ac_eff,
+                    true,
+                );
+                o10.dist = d;
+                o10.dist_pred = dp;
+            }
+        }
         (out, best10, best_type)
     })
 }

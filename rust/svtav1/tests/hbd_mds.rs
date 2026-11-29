@@ -222,14 +222,47 @@ fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode_and_guard_screen
         assert_decodes_cleanly(&format!("still_hm_{hm}"), &data, frame10_bytes);
         streams.push((hm, data));
     }
-    // Modes 1 and 2 enable the 10-bit funnel; explicit 0 switches MD to 8-bit.
+    // Modes 1 and 2 enable the 10-bit funnel; at qp=32 on this smooth ramp,
+    // Ratchet C itself produces the identical 124B stream across all four
+    // settings (-1, 0, 1, 2), so we verify 1==2 here and discriminate explicit
+    // hbd_mds=0 against 1/2 at qp=16 below (where Ratchet C differs: 162B vs 161B).
     assert_eq!(
         streams[2].1, streams[3].1,
         "Ratchet still p6 modes 1 and 2 match"
     );
+
+    let mut streams_q16 = Vec::new();
+    for hm in [-1i8, 0, 1, 2] {
+        let mut p = EncodePipeline::new_with_preset(
+            W as u32,
+            H as u32,
+            NativePreset::new(6).expect("valid preset"),
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 16,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_chroma_420(true);
+        p.reference = SvtReference::Ratchet;
+        p.hdr = HdrForkConfig::ratchet();
+        p.hdr.hbd_mds = hm;
+        let data = p
+            .try_encode_frame_420_hbd(&y10, &u10, &v10, W)
+            .unwrap_or_else(|e| panic!("Ratchet 10-bit photo qp=16 hbd_mds={hm} must encode: {e}"));
+        assert_decodes_cleanly(&format!("still_q16_hm_{hm}"), &data, frame10_bytes);
+        streams_q16.push((hm, data));
+    }
+    assert_eq!(
+        streams_q16[2].1, streams_q16[3].1,
+        "Ratchet still p6 qp=16 modes 1 and 2 match"
+    );
     assert_ne!(
-        streams[1].1, streams[2].1,
-        "explicit hbd_mds=0 must differ from full 10-bit mode decision on native 10-bit input"
+        streams_q16[1].1, streams_q16[2].1,
+        "explicit hbd_mds=0 must differ from full 10-bit mode decision on native 10-bit input at qp=16"
     );
 
     // Explicit hbd_mds=0 on native 10-bit screen content must never silently

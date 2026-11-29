@@ -63,6 +63,12 @@ pub struct QuantTable {
     /// identity/no matrices — the non-QM kernels run). Set by the pipeline
     /// when fork `enable_qm` is on; `build_quant_table` defaults it to 15.
     pub qm_level: u8,
+    /// Ratchet resolved `static_config.enable_qmpsnr` for the frame this
+    /// table belongs to. Stamped beside `qm_level` by the funnel; builders
+    /// default it off.
+    pub qmpsnr: bool,
+    /// C `scs->allintra`, the non-TX-search half of `svt_use_qmpsnr`.
+    pub allintra: bool,
 }
 
 /// C `svt_aom_invert_quant` (inv_transforms.c:3507).
@@ -160,6 +166,8 @@ pub fn build_quant_table_sharp(qindex: u8, sharpness: i8) -> QuantTable {
         quant_fp: [0; 2],
         dequant: [0; 2],
         qm_level: 15,
+        qmpsnr: false,
+        allintra: false,
     };
     for (i, quant_qtx) in [dc, ac].into_iter().enumerate() {
         let (quant, shift) = invert_quant(quant_qtx);
@@ -219,6 +227,8 @@ pub fn build_quant_table_bd_sharp(qindex: u8, bd: u8, sharpness: i8) -> QuantTab
         quant_fp: [0; 2],
         dequant: [0; 2],
         qm_level: 15,
+        qmpsnr: false,
+        allintra: false,
     };
     for (i, quant_qtx) in [dc, ac].into_iter().enumerate() {
         let (quant, shift) = invert_quant(quant_qtx);
@@ -636,6 +646,24 @@ fn get_coeff_dist(tcoeff: i32, dqcoeff: i32, shift: i32) -> i64 {
     d * d
 }
 
+/// C `svt_qm_coeff_dist` when QM-PSNR supplies a matrix, otherwise the
+/// identity-kernel [`get_coeff_dist`]. `ci` is the raster coefficient index,
+/// matching C's row-major qmpsnr weight lookup.
+fn coeff_dist(o: &OptimizeCtx, tcoeff: i32, dqcoeff: i32, shift: i32, ci: usize) -> i64 {
+    match o.qmpsnr {
+        Some(w) => crate::qm::qm_coeff_dist(tcoeff, dqcoeff, shift, Some(w), ci) as i64,
+        None => get_coeff_dist(tcoeff, dqcoeff, shift),
+    }
+}
+
+/// C `get_coeff_dist_diff0`: the coefficient's reconstruction error minus
+/// the error of zeroing it. With QM-PSNR the subtraction happens AFTER each
+/// weighted square's rounding (full_loop.c:707-716), so this is not the same
+/// as weighting the algebraic difference.
+fn coeff_dist_diff0(o: &OptimizeCtx, tcoeff: i32, dqcoeff: i32, shift: i32, ci: usize) -> i64 {
+    coeff_dist(o, tcoeff, dqcoeff, shift, ci) - coeff_dist(o, tcoeff, 0, shift, ci)
+}
+
 /// C `get_golomb_cost` (full_loop.c:613).
 #[inline]
 pub(crate) fn golomb_cost(abs_qc: i32) -> i32 {
@@ -913,6 +941,10 @@ pub struct OptimizeCtx<'a> {
     /// The trellis reads every dequant through C `get_dqv`
     /// (full_loop.c:741), which applies this weight.
     pub iwt: Option<&'a [u8]>,
+    /// Ratchet QM-PSNR row-major weight slice (None = identity PSNR). This is
+    /// the same matrix shape used by full-block distortion, indexed by raster
+    /// coefficient position inside the adjusted transform.
+    pub qmpsnr: Option<&'a [u8]>,
     /// `rdoq_ctrls.cut_off_num / denum` (0 num = full RDOQ).
     pub cut_off_num: u32,
     pub cut_off_denum: u32,
@@ -1062,8 +1094,7 @@ fn update_coeff_general<const TC: usize>(
         let abs_qc = qc.abs();
         let tqc = tcoeff[ci];
         let dqc = dqcoeff[ci];
-        let dist = get_coeff_dist(tqc, dqc, shift);
-        let dist0 = get_coeff_dist(tqc, 0, shift);
+        let dist = coeff_dist_diff0(o, tqc, dqc, shift, ci);
         // Shared by the level and level-1 rate calls — the levels map is
         // not written between them. `abs_qc_low > NUM_BASE_LEVELS` implies
         // `abs_qc > NUM_BASE_LEVELS`, so one computation covers both.
@@ -1093,14 +1124,14 @@ fn update_coeff_general<const TC: usize>(
             abs_qc_low = 0;
             qc_low = 0;
             dqc_low = 0;
-            dist_low = dist0;
+            dist_low = 0;
             rate_low = o.txb_costs.base_cost[coeff_ctx][0];
         } else {
             let (q, d) = qc_dqc_low(abs_qc, if sign == 1 { 1 } else { 0 }, dqv, shift);
             qc_low = q;
             dqc_low = d;
             abs_qc_low = abs_qc - 1;
-            dist_low = get_coeff_dist(tqc, dqc_low, shift);
+            dist_low = coeff_dist_diff0(o, tqc, dqc_low, shift, ci);
             rate_low = coeff_cost_general(
                 is_last,
                 ci,
@@ -1119,10 +1150,10 @@ fn update_coeff_general<const TC: usize>(
             dqcoeff[ci] = dqc_low;
             levels_buf[levels_idx(ci, bwl)] = abs_qc_low.min(i8::MAX as i32) as u8;
             *accu_rate += rate_low;
-            *accu_dist += dist_low - dist0;
+            *accu_dist += dist_low;
         } else {
             *accu_rate += rate;
-            *accu_dist += dist - dist0;
+            *accu_dist += dist;
         }
     }
 }
@@ -1172,12 +1203,12 @@ fn update_coeff_simple<const TC: usize>(
             return;
         }
 
-        let dist = get_coeff_dist(abs_tqc, abs_dqc, shift);
+        let dist = coeff_dist(o, abs_tqc, abs_dqc, shift, ci);
         let rd = rdcost(o.rdmult, rate as i64, dist);
 
         let abs_qc_low = abs_qc - 1;
         let abs_dqc_low = ((abs_qc_low as i64 * dqv as i64) >> shift) as i32;
-        let dist_low = get_coeff_dist(abs_tqc, abs_dqc_low, shift);
+        let dist_low = coeff_dist(o, abs_tqc, abs_dqc_low, shift, ci);
         let rd_low = rdcost(o.rdmult, rate_low as i64, dist_low);
 
         #[cfg(feature = "std")]
@@ -1237,8 +1268,8 @@ fn update_coeff_eob<const TC: usize>(
         let tqc = tcoeff[ci];
         let dqc = dqcoeff[ci];
         let sign = usize::from(qc < 0);
-        let dist0 = get_coeff_dist(tqc, 0, shift);
-        let mut dist = get_coeff_dist(tqc, dqc, shift) - dist0;
+        let dist0 = coeff_dist(o, tqc, 0, shift, ci);
+        let mut dist = coeff_dist(o, tqc, dqc, shift, ci) - dist0;
         // One `get_br_ctx` serves both rate calls — the levels map is not
         // written between them (see [`coeff_cost_general`]).
         let br_ctx = if abs_qc > NUM_BASE_LEVELS {
@@ -1271,7 +1302,7 @@ fn update_coeff_eob<const TC: usize>(
             qc_low = q;
             dqc_low = d;
             abs_qc_low = abs_qc - 1;
-            dist_low = get_coeff_dist(tqc, dqc_low, shift) - dist0;
+            dist_low = coeff_dist(o, tqc, dqc_low, shift, ci) - dist0;
             rate_low = coeff_cost_general(
                 false,
                 ci,
@@ -1550,8 +1581,8 @@ fn optimize_b_tc<const TC: usize>(
         accu_rate += coeff_cost_eob(ci, abs_qc, sign, coeff_ctx, o.dc_sign_ctx, o.txb_costs, 0);
         let tqc = tcoeffs[ci];
         let dqc = dqcoeff[ci];
-        let dist = get_coeff_dist(tqc, dqc, shift);
-        let dist0 = get_coeff_dist(tqc, 0, shift);
+        let dist = coeff_dist(o, tqc, dqc, shift, ci);
+        let dist0 = coeff_dist(o, tqc, 0, shift, ci);
         accu_dist += dist - dist0;
         si -= 1;
     }
@@ -1793,6 +1824,9 @@ pub struct CodingQuantCfg {
     pub sharp_tx_active: bool,
     /// [SVT_HDR_MODE] per-plane QM levels [Y, U, V] (15 = identity/off).
     pub qm_levels: [u8; 3],
+    /// Ratchet resolved `static_config.enable_qmpsnr`; C's optimize_b uses
+    /// the original raster qmatrix whenever this is true.
+    pub qmpsnr: bool,
     /// C `scs->allintra || scs->static_config.rtc` — the first index of
     /// [`PLANE_RD_MULT`]. TRUE on the still/allintra path this struct was
     /// written for; FALSE on a video-mode frame, where chroma RDOQ weights
@@ -1825,6 +1859,7 @@ impl CodingQuantCfg {
             noise_norm_strength: 0,
             sharp_tx_active: false,
             qm_levels: [15; 3],
+            qmpsnr: false,
             allintra_rd_mult: true,
             lambda,
             costs: build_coeff_cost_tables(base_qindex),
@@ -1939,6 +1974,11 @@ pub fn quantize_inv_quantize_still(
             ),
             sharpness_flag: cfg.sharp_tx_active && plane_type == 0,
             iwt: qm.map(|(_, iwt)| iwt),
+            qmpsnr: if cfg.qmpsnr {
+                qm.map(|(wt, _)| wt)
+            } else {
+                None
+            },
             tx_size: c_tx_size,
             tx_class,
             txb_skip_ctx: 0,

@@ -149,10 +149,16 @@ pub(crate) fn encode_pass_luma_sb(
     // `qmatrix_level` resolve (`frm_hdr.quantization_params.qm[PLANE_Y]`).
     let mut qt = crate::quant::build_quant_table_sharp(frame.quant_qindex(0), frame.sharpness);
     qt.qm_level = frame.qm_levels[0];
+    qt.qmpsnr = frame.qmpsnr;
+    qt.allintra = frame.allintra;
     let mut qt_u = crate::quant::build_quant_table_sharp(frame.quant_qindex(1), frame.sharpness);
     qt_u.qm_level = frame.qm_levels[1];
+    qt_u.qmpsnr = frame.qmpsnr;
+    qt_u.allintra = frame.allintra;
     let mut qt_v = crate::quant::build_quant_table_sharp(frame.quant_qindex(2), frame.sharpness);
     qt_v.qm_level = frame.qm_levels[2];
+    qt_v.qmpsnr = frame.qmpsnr;
+    qt_v.allintra = frame.allintra;
     let mut chroma = chroma;
     encode_pass_node(
         tree,

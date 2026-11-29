@@ -777,6 +777,8 @@ fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFr
         sharp_tx_active: false,
         noise_norm_strength: 0,
         qm_levels: [15, 15, 15],
+        qmpsnr: false,
+        allintra: true,
         mds0_ssd: false,
         tune_ssim: false,
         tune_ssim_threshold: 1.03,
@@ -1440,4 +1442,866 @@ fn mds3_hbd_requires_zero_pic_hbd_md_when_bypass_armed() {
         !fx.mds3_hbd(),
         "nonzero pic_hbd_md must never suppress 10-bit MDS0 via mds3_hbd"
     );
+}
+
+#[test]
+fn qmpsnr_idtx_and_1d_stay_in_unweighted_freq_domain_u8_and_hbd() {
+    let mut frame = test_frame(120, 64, 64);
+    frame.reference = crate::reference::SvtReference::Ratchet;
+    frame.qmpsnr = true;
+    frame.allintra = true;
+    frame.qm_levels = [6, 8, 8];
+    frame.ac_bias_eff = 0.5;
+
+    let mut qt = crate::quant::build_quant_table_sharp(120, 0);
+    qt.qm_level = 6;
+    qt.qmpsnr = true;
+    qt.allintra = true;
+
+    let mut qt10 = crate::quant::build_quant_table_bd_sharp(120, 10, 0);
+    qt10.qm_level = 6;
+    qt10.qmpsnr = true;
+    qt10.allintra = true;
+
+    let rates = build_md_rates(
+        &crate::entropy::context::FrameContext::new_default(),
+        &crate::entropy::coeff_c::CoeffFc::default_for_qindex(120),
+    );
+    let rdoq = crate::port_enc_mode_config::encdec::RdoqCtrls::DISABLED;
+
+    let (w, h) = (8usize, 8usize);
+    let mut src8 = vec![0u8; w * h];
+    let mut pred8 = vec![0u8; w * h];
+    let mut src10 = vec![0u16; w * h];
+    let mut pred10 = vec![0u16; w * h];
+    for r in 0..h {
+        for c in 0..w {
+            let s = ((r * 19 + c * 11 + 20) & 0xff) as u8;
+            let p = ((r * 3 + c * 5 + 10) & 0xff) as u8;
+            src8[r * w + c] = s;
+            pred8[r * w + c] = p;
+            src10[r * w + c] = u16::from(s) << 2;
+            pred10[r * w + c] = u16::from(p) << 2;
+        }
+    }
+
+    // Compare QM-PSNR enabled vs disabled on IDTX (9), V_DCT (10), H_DCT (11):
+    // N4 pruning and skip_tx must be suppressed by use_qmpsnr regardless of tx_type,
+    // and spatial_dist=true must route to unweighted freq distortion (+ PSY) rather
+    // than pixel-space spatial SSE.
+    let mut frame_no_qmpsnr = frame.clone();
+    frame_no_qmpsnr.qmpsnr = false;
+    let mut qt_no_qmpsnr = qt;
+    qt_no_qmpsnr.qmpsnr = false;
+    let mut qt10_no_qmpsnr = qt10;
+    qt10_no_qmpsnr.qmpsnr = false;
+
+    for &tx_type in &[9usize, 10, 11] {
+        // Use a boundary-straddling crop (6, 8) so frequency-domain dist (full 8x8)
+        // is strictly distinct from spatial-domain SSE (cropped 6x8) even for
+        // orthogonal IDTX.
+        let crop = (6usize, h);
+        // u8: with gate.skip_tx + gate.n4 + spatial_dist = true
+        let mut out_q = tx_pipeline::TxOutBufs::default();
+        let meta_q = tx_pipeline::tx_unit_screened_into(
+            &src8,
+            w,
+            0,
+            &pred8,
+            w,
+            0,
+            w,
+            h,
+            tx_type,
+            0,
+            0,
+            0,
+            0,
+            &qt,
+            &frame,
+            &rates,
+            rdoq,
+            true,
+            crop,
+            true,
+            tx_pipeline::RateMode::Exact,
+            None,
+            None,
+            tx_pipeline::TxGate {
+                skip_tx: true,
+                n4: true,
+                enc_pass: false,
+                tx_search: false,
+                qmpsnr_only_dct: false,
+            },
+            &mut out_q,
+        )
+        .expect("u8 committed");
+        assert!(
+            meta_q.eob > 0,
+            "skip_tx must be suppressed under IDTX/1D QM-PSNR (txt={tx_type})"
+        );
+
+        let mut out_freq = tx_pipeline::TxOutBufs::default();
+        let meta_freq = tx_pipeline::tx_unit_screened_into(
+            &src8,
+            w,
+            0,
+            &pred8,
+            w,
+            0,
+            w,
+            h,
+            tx_type,
+            0,
+            0,
+            0,
+            0,
+            &qt_no_qmpsnr,
+            &frame_no_qmpsnr,
+            &rates,
+            rdoq,
+            false, // pure freq distortion without QM-PSNR
+            crop,
+            true,
+            tx_pipeline::RateMode::Exact,
+            None,
+            None,
+            tx_pipeline::TxGate::default(),
+            &mut out_freq,
+        )
+        .expect("u8 freq committed");
+        // Quantized levels agree because n4 and skip_tx are both suppressed under qmpsnr.
+        assert_eq!(
+            out_q.qcoeff[..meta_q.q_len],
+            out_freq.qcoeff[..meta_freq.q_len]
+        );
+
+        let expected_psy_res = svtav1_dsp::ac_bias::psy_full_dist(
+            &src8,
+            0,
+            w,
+            &out_q.recon,
+            0,
+            w,
+            crop.0,
+            crop.1,
+            frame.ac_bias_eff,
+        ) << 4;
+        let expected_psy_pred = svtav1_dsp::ac_bias::psy_full_dist(
+            &src8,
+            0,
+            w,
+            &pred8,
+            0,
+            w,
+            crop.0,
+            crop.1,
+            frame.ac_bias_eff,
+        ) << 4;
+        assert_eq!(
+            meta_q.dist,
+            meta_freq.dist + expected_psy_res,
+            "u8 IDTX/1D (txt={tx_type}) must use unweighted coeff dist + PSY"
+        );
+        assert_eq!(meta_q.dist_pred, meta_freq.dist_pred + expected_psy_pred);
+
+        let (spatial_d, spatial_dp) = tx_pipeline::spatial_dist_pair_u8(
+            &src8,
+            0,
+            w,
+            &pred8,
+            0,
+            w,
+            &out_q.recon,
+            w,
+            crop.0,
+            crop.1,
+            0,
+            &frame,
+            false,
+        );
+        assert_ne!(
+            meta_q.dist, spatial_d,
+            "u8 IDTX/1D (txt={tx_type}) must not fall back to spatial SSE"
+        );
+        assert_ne!(meta_q.dist_pred, spatial_dp);
+
+        // HBD twin
+        let rd = tx_pipeline::TxRdArgs {
+            spatial_dist: true,
+            intra_dir: 0,
+            coeff_rate_est_lvl: 1,
+            tx_bias: 0,
+            ac_bias_eff: frame.ac_bias_eff,
+            crop,
+        };
+        let hbd_q = tx_pipeline::tx_unit_hbd_screened(
+            false,
+            &src10,
+            w,
+            0,
+            &pred10,
+            w,
+            0,
+            w,
+            h,
+            tx_type,
+            0,
+            0,
+            0,
+            &qt10,
+            0,
+            frame.lambda,
+            0,
+            false,
+            true,
+            false,
+            &rates,
+            false,
+            10,
+            qt10.qm_level,
+            Some(&rd),
+            None,
+            tx_pipeline::TxGate {
+                skip_tx: true,
+                n4: true,
+                enc_pass: false,
+                tx_search: false,
+                qmpsnr_only_dct: false,
+            },
+        )
+        .expect("hbd committed");
+        assert!(hbd_q.eob > 0);
+
+        let rd_freq = tx_pipeline::TxRdArgs {
+            spatial_dist: false,
+            ..rd
+        };
+        let hbd_freq = tx_pipeline::tx_unit_hbd_screened(
+            false,
+            &src10,
+            w,
+            0,
+            &pred10,
+            w,
+            0,
+            w,
+            h,
+            tx_type,
+            0,
+            0,
+            0,
+            &qt10_no_qmpsnr,
+            0,
+            frame.lambda,
+            0,
+            false,
+            true,
+            false,
+            &rates,
+            false,
+            10,
+            qt10.qm_level,
+            Some(&rd_freq),
+            None,
+            tx_pipeline::TxGate::default(),
+        )
+        .expect("hbd freq committed");
+        assert_eq!(hbd_q.qcoeff, hbd_freq.qcoeff);
+
+        let hbd_psy_res = svtav1_dsp::ac_bias::psy_full_dist_hbd(
+            &src10,
+            0,
+            w,
+            &hbd_q.recon,
+            0,
+            w,
+            crop.0,
+            crop.1,
+            frame.ac_bias_eff,
+        ) << 4;
+        let hbd_psy_pred = svtav1_dsp::ac_bias::psy_full_dist_hbd(
+            &src10,
+            0,
+            w,
+            &pred10,
+            0,
+            w,
+            crop.0,
+            crop.1,
+            frame.ac_bias_eff,
+        ) << 4;
+        assert_eq!(hbd_q.dist, hbd_freq.dist + hbd_psy_res);
+        assert_eq!(hbd_q.dist_pred, hbd_freq.dist_pred + hbd_psy_pred);
+
+        let (hbd_sp_d, _) = tx_pipeline::spatial_dist_pair_hbd(
+            &src10,
+            0,
+            w,
+            &pred10,
+            0,
+            w,
+            &hbd_q.recon,
+            w,
+            crop.0,
+            crop.1,
+            0,
+            0,
+            frame.ac_bias_eff,
+            false,
+        );
+        assert_ne!(hbd_q.dist, hbd_sp_d);
+    }
+}
+
+#[test]
+fn qmpsnr_video_txt_search_recomputes_spatial_winner_and_keeps_restrictions_u8_and_hbd() {
+    let mut frame = test_frame(120, 128, 128);
+    frame.reference = crate::reference::SvtReference::Ratchet;
+    frame.qmpsnr = true;
+    frame.allintra = false;
+    frame.qm_levels = [6, 8, 8];
+    frame.cfg = FunnelCfg::for_preset(5);
+    assert!(frame.cfg.txt_on);
+
+    let mut qt = crate::quant::build_quant_table_sharp(120, 0);
+    qt.qm_level = 6;
+    qt.qmpsnr = true;
+    qt.allintra = false;
+
+    let mut qt10 = crate::quant::build_quant_table_bd_sharp(120, 10, 0);
+    qt10.qm_level = 6;
+    qt10.qmpsnr = true;
+    qt10.allintra = false;
+
+    let rates = build_md_rates(
+        &crate::entropy::context::FrameContext::new_default(),
+        &crate::entropy::coeff_c::CoeffFc::default_for_qindex(120),
+    );
+    let rdoq = crate::port_enc_mode_config::encdec::RdoqCtrls::DISABLED;
+
+    type VideoTxtCaseOut = (
+        tx_pipeline::TxUnitOut,
+        Option<tx_pipeline::TxUnitOutHbd>,
+        usize,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u16>,
+        Vec<u16>,
+    );
+    let run_case = |w: usize,
+                    h: usize,
+                    small_res: bool,
+                    force_dct: bool,
+                    with_bd10: bool,
+                    qidx_override: Option<u8>,
+                    allintra_override: bool|
+     -> VideoTxtCaseOut {
+        let mut frame_c = frame.clone();
+        frame_c.allintra = allintra_override;
+        let qidx = qidx_override.unwrap_or(120);
+        let mut qt_c = crate::quant::build_quant_table_sharp(qidx, 0);
+        qt_c.qm_level = 6;
+        qt_c.qmpsnr = true;
+        qt_c.allintra = allintra_override;
+        let mut qt10_c = crate::quant::build_quant_table_bd_sharp(qidx, 10, 0);
+        qt10_c.qm_level = 6;
+        qt10_c.qmpsnr = true;
+        qt10_c.allintra = allintra_override;
+
+        let mut src8 = vec![100u8; w * h];
+        let pred8 = vec![100u8; w * h];
+        let mut src10 = vec![400u16; w * h];
+        let pred10 = vec![400u16; w * h];
+        for r in 0..h {
+            for c in 0..w {
+                let delta = if small_res {
+                    if (r + c) % 2 == 0 { 3 } else { -3 }
+                } else {
+                    (((r * 17 + c * 9) & 0x3f) as i32) - 32
+                };
+                src8[r * w + c] = (100 + delta).clamp(0, 255) as u8;
+                src10[r * w + c] = (400 + (delta << 2)).clamp(0, 1023) as u16;
+            }
+        }
+        let b = txt::Bd10Txb {
+            src10: &src10,
+            src10_stride: w,
+            src10_off: 0,
+            pred10: &pred10,
+            qt: &qt10_c,
+            lambda: frame_c.lambda,
+            bd: 10,
+        };
+        let (out, out10, best_tx) = txt::txt_search(
+            &src8,
+            w,
+            0,
+            &pred8,
+            w,
+            h,
+            (w, h),
+            0,
+            0,
+            0,
+            0,
+            &qt_c,
+            &frame_c,
+            &rates,
+            rdoq,
+            frame_c.lambda,
+            with_bd10.then_some(&b),
+            None,
+            tx_pipeline::RateMode::Exact,
+            txt::TxtGate {
+                force_dct,
+                skip_tx: false,
+                n4: false,
+            },
+        );
+        (out, out10, best_tx, src8, pred8, src10, pred10)
+    };
+
+    // Case 1: nonzero video winner on 8x8 (!only_dct) -> spatial winner recomputation.
+    let (out8, _, winner8, src8, pred8, _, _) = run_case(8, 8, false, false, false, None, false);
+    assert!(out8.eob > 0);
+    let (exp_d8, exp_dp8) = tx_pipeline::spatial_dist_pair_u8(
+        &src8,
+        0,
+        8,
+        &pred8,
+        0,
+        8,
+        &out8.recon,
+        8,
+        8,
+        8,
+        0,
+        &frame,
+        true,
+    );
+    assert_eq!((out8.dist, out8.dist_pred), (exp_d8, exp_dp8));
+    // Trial itself in video QM-PSNR used weighted freq distortion (differs from spatial SSE).
+    let mut trial_buf = tx_pipeline::TxOutBufs::default();
+    let trial_meta = tx_pipeline::tx_unit_screened_into(
+        &src8,
+        8,
+        0,
+        &pred8,
+        8,
+        0,
+        8,
+        8,
+        winner8,
+        0,
+        0,
+        0,
+        0,
+        &qt,
+        &frame,
+        &rates,
+        rdoq,
+        true,
+        (8, 8),
+        true,
+        tx_pipeline::RateMode::Exact,
+        None,
+        None,
+        tx_pipeline::TxGate {
+            skip_tx: false,
+            n4: false,
+            enc_pass: false,
+            tx_search: true,
+            qmpsnr_only_dct: false,
+        },
+        &mut trial_buf,
+    )
+    .unwrap();
+    assert_ne!(trial_meta.dist, out8.dist);
+
+    let (_, out10, winner10, _, _, src10, pred10) = run_case(8, 8, false, false, true, None, false);
+    let o10 = out10.unwrap();
+    assert!(o10.eob > 0);
+    let (exp_d10, exp_dp10) = tx_pipeline::spatial_dist_pair_hbd(
+        &src10, 0, 8, &pred10, 0, 8, &o10.recon, 8, 8, 8, 0, 0, 0.0, true,
+    );
+    assert_eq!((o10.dist, o10.dist_pred), (exp_d10, exp_dp10));
+    let trial10 = tx_pipeline::tx_unit_hbd_screened(
+        false,
+        &src10,
+        8,
+        0,
+        &pred10,
+        8,
+        0,
+        8,
+        8,
+        winner10,
+        0,
+        0,
+        0,
+        &qt10,
+        0,
+        frame.lambda,
+        0,
+        false,
+        true,
+        false,
+        &rates,
+        false,
+        10,
+        qt10.qm_level,
+        Some(&tx_pipeline::TxRdArgs {
+            spatial_dist: true,
+            intra_dir: 0,
+            coeff_rate_est_lvl: 1,
+            tx_bias: 0,
+            ac_bias_eff: 0.0,
+            crop: (8, 8),
+        }),
+        None,
+        tx_pipeline::TxGate {
+            skip_tx: false,
+            n4: false,
+            enc_pass: false,
+            tx_search: true,
+            qmpsnr_only_dct: false,
+        },
+    )
+    .unwrap();
+    assert_ne!(trial10.dist, o10.dist);
+
+    // Case 2: non-vacuous zero-EOB DCT (nonzero sub-deadzone residual at q220) retains spatial costs (`> 0`)
+    // and differs from the all-intra weighted freq distortion on the exact same input.
+    let (out_z8, out_z10, _, src_z8, pred_z8, src_z10, pred_z10) =
+        run_case(8, 8, true, false, true, Some(220), false);
+    let (out_z8_ai, out_z10_ai, _, _, _, _, _) = run_case(8, 8, true, false, true, Some(220), true);
+    assert_eq!(out_z8.eob, 0);
+    let (exp_z8_d, exp_z8_dp) = tx_pipeline::spatial_dist_pair_u8(
+        &src_z8,
+        0,
+        8,
+        &pred_z8,
+        0,
+        8,
+        &out_z8.recon,
+        8,
+        8,
+        8,
+        0,
+        &frame,
+        true,
+    );
+    assert!(exp_z8_d > 0);
+    assert_eq!((out_z8.dist, out_z8.dist_pred), (exp_z8_d, exp_z8_dp));
+    assert_ne!(out_z8.dist, out_z8_ai.dist);
+    let oz10 = out_z10.unwrap();
+    let oz10_ai = out_z10_ai.unwrap();
+    assert_eq!(oz10.eob, 0);
+    let (exp_z10_d, exp_z10_dp) = tx_pipeline::spatial_dist_pair_hbd(
+        &src_z10,
+        0,
+        8,
+        &pred_z10,
+        0,
+        8,
+        &oz10.recon,
+        8,
+        8,
+        8,
+        0,
+        0,
+        0.0,
+        true,
+    );
+    assert!(exp_z10_d > 0);
+    assert_eq!((oz10.dist, oz10.dist_pred), (exp_z10_d, exp_z10_dp));
+    assert_ne!(oz10.dist, oz10_ai.dist);
+
+    // Case 3: DCT-only search (`force_dct = true`) keeps spatial costs inside trial too.
+    let (out_dct8, out_dct10, _, src8d, pred8d, src10d, pred10d) =
+        run_case(8, 8, false, true, true, None, false);
+    let (exp_dct_d8, exp_dct_dp8) = tx_pipeline::spatial_dist_pair_u8(
+        &src8d,
+        0,
+        8,
+        &pred8d,
+        0,
+        8,
+        &out_dct8.recon,
+        8,
+        8,
+        8,
+        0,
+        &frame,
+        true,
+    );
+    assert_eq!(
+        (out_dct8.dist, out_dct8.dist_pred),
+        (exp_dct_d8, exp_dct_dp8)
+    );
+    let o_dct10 = out_dct10.unwrap();
+    let (exp_dct_d10, exp_dct_dp10) = tx_pipeline::spatial_dist_pair_hbd(
+        &src10d,
+        0,
+        8,
+        &pred10d,
+        0,
+        8,
+        &o_dct10.recon,
+        8,
+        8,
+        8,
+        0,
+        0,
+        0.0,
+        true,
+    );
+    assert_eq!(
+        (o_dct10.dist, o_dct10.dist_pred),
+        (exp_dct_d10, exp_dct_dp10)
+    );
+
+    // Case 4: 64x64 transform keeps spatial costs.
+    let (out64, out64_10, _, src64, pred64, src64_10, pred64_10) =
+        run_case(64, 64, false, false, true, None, false);
+    let (exp64_d8, exp64_dp8) = tx_pipeline::spatial_dist_pair_u8(
+        &src64,
+        0,
+        64,
+        &pred64,
+        0,
+        64,
+        &out64.recon,
+        64,
+        64,
+        64,
+        0,
+        &frame,
+        true,
+    );
+    assert_eq!((out64.dist, out64.dist_pred), (exp64_d8, exp64_dp8));
+    let o64_10 = out64_10.unwrap();
+    let (exp64_d10, exp64_dp10) = tx_pipeline::spatial_dist_pair_hbd(
+        &src64_10,
+        0,
+        64,
+        &pred64_10,
+        0,
+        64,
+        &o64_10.recon,
+        64,
+        64,
+        64,
+        0,
+        0,
+        0.0,
+        true,
+    );
+    assert_eq!((o64_10.dist, o64_10.dist_pred), (exp64_d10, exp64_dp10));
+}
+
+#[test]
+fn qmpsnr_video_spatial_fallbacks_apply_pred_tx_bias_u8_and_hbd() {
+    let mut frame = test_frame(120, 128, 128);
+    frame.reference = crate::reference::SvtReference::Ratchet;
+    frame.qmpsnr = true;
+    frame.allintra = false;
+    frame.qm_levels = [6, 8, 8];
+    frame.tx_bias = 1;
+    frame.ac_bias_eff = 0.0;
+    frame.cfg = FunnelCfg::for_preset(5);
+
+    let rates = build_md_rates(
+        &crate::entropy::context::FrameContext::new_default(),
+        &crate::entropy::coeff_c::CoeffFc::default_for_qindex(120),
+    );
+    let rdoq = crate::port_enc_mode_config::encdec::RdoqCtrls::DISABLED;
+
+    let indep_biased_sse_u8 = |src: &[u8], cmp: &[u8], w: usize, h: usize| -> (u64, u64) {
+        let raw: u64 = src
+            .iter()
+            .zip(cmp.iter())
+            .map(|(&a, &b)| {
+                let d = i64::from(a) - i64::from(b);
+                (d * d) as u64
+            })
+            .sum();
+        let biased = (crate::tx_bias::facade_bias(
+            raw as i64,
+            crate::tx_bias::BiasModeClass::IntraBlurry,
+            true,
+            w as u32,
+            h as u32,
+            0,
+            0.0,
+            1,
+        ) as u64)
+            << 4;
+        (raw << 4, biased)
+    };
+    let indep_biased_sse_hbd = |src: &[u16], cmp: &[u16], w: usize, h: usize| -> (u64, u64) {
+        let raw: u64 = src
+            .iter()
+            .zip(cmp.iter())
+            .map(|(&a, &b)| {
+                let d = i64::from(a) - i64::from(b);
+                (d * d) as u64
+            })
+            .sum();
+        let biased = (crate::tx_bias::facade_bias(
+            raw as i64,
+            crate::tx_bias::BiasModeClass::IntraBlurry,
+            true,
+            w as u32,
+            h as u32,
+            0,
+            0.0,
+            1,
+        ) as u64)
+            << 4;
+        (raw << 4, biased)
+    };
+
+    // Case 1: zero-EOB DCT at qindex=220 with tx_bias=1.
+    // 8x8 DC pred=100 vs alternating 103/97 (SSE=576); C bias: ((576*5/4)*17/16)=765 -> 12240.
+    // HBD 400 vs 412/388 (SSE=9216); C bias: ((9216*5/4)*17/16)=12240 -> 195840.
+    {
+        let (w, h) = (8usize, 8usize);
+        let mut src8 = vec![0u8; w * h];
+        let pred8 = vec![100u8; w * h];
+        let mut src10 = vec![0u16; w * h];
+        let pred10 = vec![400u16; w * h];
+        for r in 0..h {
+            for c in 0..w {
+                let delta = if (r + c) % 2 == 0 { 3i32 } else { -3i32 };
+                src8[r * w + c] = (100 + delta) as u8;
+                src10[r * w + c] = (400 + delta * 4) as u16;
+            }
+        }
+        let mut qt = crate::quant::build_quant_table_sharp(220, 0);
+        qt.qm_level = 6;
+        qt.qmpsnr = true;
+        qt.allintra = false;
+        let mut qt10 = crate::quant::build_quant_table_bd_sharp(220, 10, 0);
+        qt10.qm_level = 6;
+        qt10.qmpsnr = true;
+        qt10.allintra = false;
+        let b = txt::Bd10Txb {
+            src10: &src10,
+            src10_stride: w,
+            src10_off: 0,
+            pred10: &pred10,
+            qt: &qt10,
+            lambda: frame.lambda,
+            bd: 10,
+        };
+        let (out8, out10, _) = txt::txt_search(
+            &src8,
+            w,
+            0,
+            &pred8,
+            w,
+            h,
+            (w, h),
+            0,
+            0,
+            0,
+            0,
+            &qt,
+            &frame,
+            &rates,
+            rdoq,
+            frame.lambda,
+            Some(&b),
+            None,
+            tx_pipeline::RateMode::Exact,
+            txt::TxtGate {
+                force_dct: false,
+                skip_tx: false,
+                n4: false,
+            },
+        );
+        assert_eq!(out8.eob, 0);
+        assert_eq!((out8.dist, out8.dist_pred), (12240, 12240));
+        let (raw8, biased8) = indep_biased_sse_u8(&src8, &pred8, w, h);
+        assert_eq!(raw8, 576 << 4);
+        assert_eq!(biased8, 12240);
+
+        let o10 = out10.unwrap();
+        assert_eq!(o10.eob, 0);
+        assert_eq!((o10.dist, o10.dist_pred), (195840, 195840));
+        let (raw10, biased10) = indep_biased_sse_hbd(&src10, &pred10, w, h);
+        assert_eq!(raw10, 9216 << 4);
+        assert_eq!(biased10, 195840);
+    }
+
+    // Cases 2 & 3: DCT-only (8x8, force_dct=true) and 64x64 at qindex=120 with tx_bias=1.
+    for &(w, h, force_dct) in &[(8usize, 8usize, true), (64usize, 64usize, false)] {
+        let mut src8 = vec![100u8; w * h];
+        let pred8 = vec![100u8; w * h];
+        let mut src10 = vec![400u16; w * h];
+        let pred10 = vec![400u16; w * h];
+        for r in 0..h {
+            for c in 0..w {
+                let delta = (((r * 17 + c * 9) & 0x3f) as i32) - 32;
+                src8[r * w + c] = (100 + delta).clamp(0, 255) as u8;
+                src10[r * w + c] = (400 + (delta << 2)).clamp(0, 1023) as u16;
+            }
+        }
+        let mut qt = crate::quant::build_quant_table_sharp(120, 0);
+        qt.qm_level = 6;
+        qt.qmpsnr = true;
+        qt.allintra = false;
+        let mut qt10 = crate::quant::build_quant_table_bd_sharp(120, 10, 0);
+        qt10.qm_level = 6;
+        qt10.qmpsnr = true;
+        qt10.allintra = false;
+        let b = txt::Bd10Txb {
+            src10: &src10,
+            src10_stride: w,
+            src10_off: 0,
+            pred10: &pred10,
+            qt: &qt10,
+            lambda: frame.lambda,
+            bd: 10,
+        };
+        let (out8, out10, _) = txt::txt_search(
+            &src8,
+            w,
+            0,
+            &pred8,
+            w,
+            h,
+            (w, h),
+            0,
+            0,
+            0,
+            0,
+            &qt,
+            &frame,
+            &rates,
+            rdoq,
+            frame.lambda,
+            Some(&b),
+            None,
+            tx_pipeline::RateMode::Exact,
+            txt::TxtGate {
+                force_dct,
+                skip_tx: false,
+                n4: false,
+            },
+        );
+        let (_, exp_d8) = indep_biased_sse_u8(&src8, &out8.recon, w, h);
+        let (raw_dp8, exp_dp8) = indep_biased_sse_u8(&src8, &pred8, w, h);
+        assert_ne!(exp_dp8, raw_dp8);
+        assert_eq!((out8.dist, out8.dist_pred), (exp_d8, exp_dp8));
+
+        let o10 = out10.unwrap();
+        let (_, exp_d10) = indep_biased_sse_hbd(&src10, &o10.recon, w, h);
+        let (raw_dp10, exp_dp10) = indep_biased_sse_hbd(&src10, &pred10, w, h);
+        assert_ne!(exp_dp10, raw_dp10);
+        assert_eq!((o10.dist, o10.dist_pred), (exp_d10, exp_dp10));
+    }
 }

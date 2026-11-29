@@ -3,6 +3,7 @@ use super::*;
 impl EncodePipeline {
     #[inline(always)]
     pub(super) fn entropy_walk(
+        reference: crate::reference::SvtReference,
         preset: i8,
         superres_denom: Option<u8>,
         chroma_format: Option<svtav1_types::chroma::ChromaFormat>,
@@ -262,6 +263,8 @@ impl EncodePipeline {
                             cp.qindex_v = (sbq + i32::from(chroma_deltas.v_ac)).clamp(0, 255) as u8;
                         }
                     }
+                    ectx.delta_q_all_skip = reference == crate::reference::SvtReference::Ratchet
+                        && tree.sb_all_coeff_zero();
                     let bx = sb_col * sb_size;
                     let by = sb_row * sb_size;
 

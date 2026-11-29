@@ -22,6 +22,7 @@ pub(super) fn encode_one_tile_body(
     sharp_tx_active: bool,
     hdr_noise_norm: u8,
     qm_levels: [u8; 3],
+    qmpsnr: bool,
     hdr_tx_bias: u8,
     hdr_complex_hvs: bool,
     frame_sc: crate::sc_detect::ScDerivation,
@@ -464,19 +465,33 @@ pub(super) fn encode_one_tile_body(
     // The frame `av1_lambda_assign_md` lambda (with `lambda_weight`)
     // — IntraBC's error-per-bit derivation and the per-SB fallbacks.
     let pic_lambda: u64 = c_quant.as_ref().map_or(0, |cq| u64::from(cq.lambda));
-    let pic_hbd_md = crate::port_enc_mode_config::multi_processes::resolve_hbd_md(
-        bit_depth,
-        hbd_mds,
-        if reference == crate::reference::SvtReference::Ratchet {
-            md_eff_mode
-        } else {
-            speed_config.preset
-        },
-        inter_md.is_none(),
-        true,
-        temporal_layer,
-        reference,
-    );
+    let pic_hbd_md = if inter_md.is_none() {
+        // Stills use C's allintra derivation, not Ratchet's video
+        // temporal-layer ladder (`enc_mode_config.c:2576-2590`).
+        crate::port_enc_mode_config::multi_processes::resolve_hbd_md_allintra(
+            bit_depth,
+            hbd_mds,
+            if reference == crate::reference::SvtReference::Ratchet {
+                md_eff_mode
+            } else {
+                speed_config.preset
+            },
+        )
+    } else {
+        crate::port_enc_mode_config::multi_processes::resolve_hbd_md(
+            bit_depth,
+            hbd_mds,
+            if reference == crate::reference::SvtReference::Ratchet {
+                md_eff_mode
+            } else {
+                speed_config.preset
+            },
+            false,
+            true,
+            temporal_layer,
+            reference,
+        )
+    };
     let mut fun_frame = if use_funnel {
         let cq = c_quant.as_ref().unwrap();
         Some(crate::leaf_funnel::FunnelFrame {
@@ -495,6 +510,8 @@ pub(super) fn encode_one_tile_body(
             sharp_tx_active,
             noise_norm_strength: hdr_noise_norm,
             qm_levels,
+            qmpsnr,
+            allintra: matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
             tx_bias: hdr_tx_bias,
             mds0_ssd: hdr_complex_hvs,
             tune_ssim: hdr_alt_ssim,
