@@ -110,6 +110,7 @@ impl EncodePipeline {
             u8,
         )> {
             Self::entropy_walk(
+                self.reference,
                 self.speed_config.preset,
                 self.superres_denom,
                 self.chroma_format,

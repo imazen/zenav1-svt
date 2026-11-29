@@ -91,6 +91,7 @@ fn run_leaf(skip_mode: bool, committed: bool) -> (BlockDecision, alloc::vec::Vec
         src_stride: W,
         qt: &qt,
         allintra_rd_mult: false,
+        sharp_tx_active: false,
         rates: &rates,
         real_coeff_ctx: true,
         edge_filter: false,

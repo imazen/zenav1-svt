@@ -362,7 +362,7 @@ pub(super) fn search_tx_depths(
                     RateMode::Exact
                 },
                 TxtGate {
-                    force_dct: use_tx_shortcuts_mds3 || bypass_tx,
+                    force_dct: use_tx_shortcuts_mds3,
                     skip_tx: bypass_tx,
                     n4,
                 },

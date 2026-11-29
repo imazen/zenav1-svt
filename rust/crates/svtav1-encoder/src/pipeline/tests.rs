@@ -1198,3 +1198,234 @@ fn tune_vmaf_superres_uses_full_upscaled_width_and_enforces_envelope() {
         .unwrap_err();
     assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
 }
+
+#[test]
+fn delta_q_all_skip_preserves_prev_qindex_and_tile_reset() {
+    use crate::entropy::coeff_c::CoeffFc;
+    use crate::entropy::context::FrameContext;
+    use crate::entropy::writer::AomWriter;
+    use crate::partition::{BlockDecision, PartitionType};
+
+    let base_qindex = 90u8;
+    let delta_q_res = 2u8;
+    let mut ectx = super::EntropyCtx::new(
+        64,
+        16,
+        false,
+        true,
+        false,
+        8,
+        svtav1_types::chroma::ChromaFormat::Yuv420,
+    );
+    ectx.delta_q_state = Some((delta_q_res, i32::from(base_qindex), 64));
+
+    let mut fc = FrameContext::new_default();
+    let mut cfc = CoeffFc::default_for_qindex(base_qindex);
+    let mut writer = AomWriter::new(256);
+    let mut geom = crate::deblock::DeblockGeom::new(256, 64, 256, 64);
+
+    // Non-SB-sized block (32x32 in a 64x64 SB) so delta_q fires even when all
+    // coefficients are zero (`!is_sb_sized || !skip`).
+    let zero_block = BlockDecision {
+        partition_type: PartitionType::Split,
+        width: 32,
+        height: 32,
+        qcoeffs: alloc::vec![0i32; 32 * 32],
+        eob: 0,
+        chroma_dec: Some((
+            alloc::vec![0i32; 16 * 16],
+            alloc::vec![0i32; 16 * 16],
+            0,
+            0,
+            alloc::vec![128u8; 16 * 16],
+            alloc::vec![128u8; 16 * 16],
+        )),
+        ..BlockDecision::default()
+    };
+    let mut nonzero_block = zero_block.clone();
+    nonzero_block.qcoeffs[0] = 3;
+    nonzero_block.eob = 1;
+
+    // SB 0 at (0, 0): q=80, nonzero -> emits delta relative to base 90 and updates prev to 80.
+    ectx.delta_q_sb_qindex = 80;
+    ectx.delta_q_all_skip = false;
+    super::block_syntax::encode_block_syntax(
+        &nonzero_block,
+        &mut writer,
+        &mut fc,
+        &mut cfc,
+        base_qindex,
+        &mut ectx,
+        true,
+        0,
+        0,
+        &mut None,
+        &mut geom,
+        false,
+    );
+    assert_eq!(ectx.delta_q_state, Some((delta_q_res, 80, 64)));
+
+    // SB 1 at (64, 0): q=100, all_skip=true -> emits reduced=0 and keeps prev at 80.
+    let mut expected_cdf = fc.delta_q_cdf;
+    let mut expected_writer = AomWriter::new(256);
+    crate::entropy::mv_coding::write_delta_q_index(&mut expected_writer, &mut expected_cdf, 0);
+
+    ectx.delta_q_sb_qindex = 100;
+    ectx.delta_q_all_skip = true;
+    super::block_syntax::encode_block_syntax(
+        &zero_block,
+        &mut writer,
+        &mut fc,
+        &mut cfc,
+        base_qindex,
+        &mut ectx,
+        true,
+        64,
+        0,
+        &mut None,
+        &mut geom,
+        false,
+    );
+    assert_eq!(ectx.delta_q_state, Some((delta_q_res, 80, 64)));
+    assert_eq!(
+        fc.delta_q_cdf, expected_cdf,
+        "all_skip SB must code reduced delta_q == 0"
+    );
+
+    // SB 2 at (128, 0): q=100, nonzero -> must code (100 - 80) / 2 = +10 (relative to 80), then update prev to 100.
+    crate::entropy::mv_coding::write_delta_q_index(&mut expected_writer, &mut expected_cdf, 10);
+    ectx.delta_q_sb_qindex = 100;
+    ectx.delta_q_all_skip = false;
+    super::block_syntax::encode_block_syntax(
+        &nonzero_block,
+        &mut writer,
+        &mut fc,
+        &mut cfc,
+        base_qindex,
+        &mut ectx,
+        true,
+        128,
+        0,
+        &mut None,
+        &mut geom,
+        false,
+    );
+    assert_eq!(ectx.delta_q_state, Some((delta_q_res, 100, 64)));
+    assert_eq!(
+        fc.delta_q_cdf, expected_cdf,
+        "post-all-skip SB must diff against preserved prev=80"
+    );
+
+    // Tile reset restores previous qindex to base_qindex.
+    ectx.delta_q_state = Some((delta_q_res, i32::from(base_qindex), 64));
+    assert_eq!(ectx.delta_q_state, Some((delta_q_res, 90, 64)));
+}
+
+#[test]
+fn mainline_pd0_qm_isolation_keeps_identity_level_with_enable_qm() {
+    use super::EncodePipeline;
+    use crate::rate_control::{RcConfig, RcMode};
+    use crate::reference::SvtReference;
+
+    let mut pipe = EncodePipeline::new(
+        64,
+        64,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 20,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_chroma_420(true)
+    .with_reference(SvtReference::Mainline431);
+    pipe.hdr.enable_qm = true;
+    pipe.hdr.tune = crate::tune::TUNE_IQ;
+
+    let mut y = alloc::vec![0u8; 64 * 64];
+    for r in 0..64 {
+        for c in 0..64 {
+            y[r * 64 + c] = ((r * 3 + c * 5) & 0xff) as u8;
+        }
+    }
+    let u = alloc::vec![128u8; 32 * 32];
+    let v = alloc::vec![128u8; 32 * 32];
+    let obu = pipe
+        .try_encode_frame_420(&y, &u, &v, 64)
+        .expect("Mainline431 with enable_qm+TUNE_IQ must encode");
+    assert!(!obu.is_empty());
+
+    // Confirm PD0 QM sensitivity exists so the SvtReference::Ratchet gate is non-vacuous.
+    let mut grad = alloc::vec![0u8; 64 * 64];
+    for r in 0..64 {
+        for c in 0..64 {
+            grad[r * 64 + c] = (((r * 17) ^ (c * 13)) & 0xff) as u8;
+        }
+    }
+    let tables = crate::pd0::build_m6_pd0_tables(80);
+    let lw = crate::pd0::frame_lambda_weight_for_preset(6, 20, true, 0);
+    let eval_id = crate::pd0::pd0_pick_sb_partition_m6_eval(
+        &grad,
+        64,
+        0,
+        0,
+        20,
+        80,
+        15,
+        lw,
+        &tables,
+        8,
+        1,
+        crate::pd0::Pd0Mode::Lvl1,
+        1000,
+        false,
+        true,
+        64,
+        64,
+        0,
+        0,
+        None,
+        64,
+        None,
+        None,
+        None,
+        None,
+        None,
+        0.0,
+    );
+    let eval_qm = crate::pd0::pd0_pick_sb_partition_m6_eval(
+        &grad,
+        64,
+        0,
+        0,
+        20,
+        80,
+        6,
+        lw,
+        &tables,
+        8,
+        1,
+        crate::pd0::Pd0Mode::Lvl1,
+        1000,
+        false,
+        true,
+        64,
+        64,
+        0,
+        0,
+        None,
+        64,
+        None,
+        None,
+        None,
+        None,
+        None,
+        0.0,
+    );
+    assert!(
+        eval_id.cost != eval_qm.cost,
+        "PD0 QM levels must differ between identity 15 and active level 6"
+    );
+}

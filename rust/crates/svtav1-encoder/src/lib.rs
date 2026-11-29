@@ -175,7 +175,6 @@ pub(crate) mod port_tf_driver;
 pub mod port_tpl;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod port_tune_vmaf;
-#[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod qm;
 pub(crate) mod qm_tables;
 pub mod quant;

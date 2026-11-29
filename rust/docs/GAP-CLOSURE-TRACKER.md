@@ -11,8 +11,8 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 
 | ID | Gap | Scope | Target / Gate | Owner Lane | Workspace / Tab | Current Status |
 |---|---|---|---|---|---|---|
-| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `66/144` bd8 + `4/144` bd10 remaining | `tools/still_grid_gate.sh ratchet` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (Wave 1)** |
-| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `871/873` cparity | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (Wave 1)** |
+| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `bd8 113/144`, `bd10 78/144` landed (`97/288` remaining: bd8 p2/FH + bd10 noise-norm/FH) | `tools/still_grid_gate.sh ratchet` | `svt-ratchet-stills-v2` | `zenav1-svt--ratchet-stills` | **IN_PROGRESS (`191/288` on `main`, Wave 2 active)** |
+| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, video winner spatial recompute, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `cparity_ratchet` | `svt-ratchet-stills-v2` | `zenav1-svt--ratchet-stills` | **LANDED (`3/3 PASS` byte-identical: `490B`, `499B`, `813B`)** |
 | **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **LANDED** (`40/40 PASS`, tune-6 CDEF decode OK) |
 | **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`presets` 2/2, `288/288` mainline) |
 | **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU/hbd_mds tests | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`luminance_qp_bias`, raw `OBU_METADATA`, & explicit `hbd_mds` `0/1/2` control/validation wired; Ratchet 10-bit `luma-hbd` strict parity gated on `S1` `30e2e5efe`/`8dd708449` in `svt-ratchet-stills`) |
@@ -30,8 +30,8 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 
 ## Phase 1: Stills First — Strategy & Exact C Algorithms
 
-### S1 — Ratchet 4:2:0 Still Grid (`70/288 -> 288/288`)
-- **Current baseline (`2026-11-26`, `i265`):** `70/288` identical (`66/144` at 8-bit, `4/144` at 10-bit; `p2: 9/48, p4: 13/48, p6: 10/48, p8: 10/48, p10: 14/48, p13: 14/48`).
+### S1 — Ratchet 4:2:0 Still Grid (`191/288 -> 288/288`)
+- **Wave 1 landed (`2026-11-29`, `i265`):** `191/288` identical (`bd8 113/144`, `bd10 78/144`, `+121` promotions, `0` regressions via sharp-tx 10-bit TX search + HBD MD + bd10 encode pass, 8-bit PD0 frame QM, allintra `hbd_md` ladder, delta-q all-skip `8dd708449`, plus `hbd_mds 3/3 PASS`; `luma_qp_bias_50_ra` tracked to Phase 2 Ratchet CRF video rate control). `97/288` remaining (`bd8 31`, `bd10 66`: bd10 luma noise normalization + bypass-adjusted `enc_pass <= M7`, bd8 `p2` split drill, FH-diff bucket).
 - **Diagnostic harness:** `tools/ratchet_still_diag.py` (separates `FH_DIFF` vs `TILE_DIFF` and summarizes per `(bd, preset)`).
 - **Exact C commits & algorithms (`reference/svt-av1-hdr`):**
   1. **`9ff70375f` ("Generate 10-bit final coefficients without a reconstruction", fixes most of the `140/144` bd10 diffs):**

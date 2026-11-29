@@ -1,7 +1,7 @@
 # output pins, group references_tunes: cell<TAB>bytes:fnv1a128, or REFUSED:<reason>.
 # Regenerate only with UPDATE_OUTPUT_PINS=1 and say why in the commit.
 grad-64x64-b10-p6-q30-Mainline431-Mainline	611:eeac8b3c4f8b082a99b41b44814e26ff
-grad-64x64-b10-p6-q30-Ratchet-HdrFork	524:daa3aa3d22acb78277789c329b9f2c3c
+grad-64x64-b10-p6-q30-Ratchet-HdrFork	526:40cc2f5ccf0735aa56dce938186af973
 grad-64x64-b10-p6-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline
 grad-64x64-b8-p4-q30-Mainline431-Mainline	571:4dc9f09475c81c468dd531b5fab3fa2c
 grad-64x64-b8-p4-q30-Ratchet-HdrFork	514:ebe5b66e14ab54a6c035f4c97be75481
@@ -10,19 +10,19 @@ grad-64x64-b8-p9-q30-Mainline431-Mainline	658:83ccb65234a262789cdb4e99347096e0
 grad-64x64-b8-p9-q30-Ratchet-HdrFork	624:bedab1f45f1056ed7dcd9d3687046b1a
 grad-64x64-b8-p9-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline
 photo-64x64-b10-p6-q30-Mainline431-Mainline	1305:aa6ab708ca090144f8e2c0a7ba97e4be
-photo-64x64-b10-p6-q30-Ratchet-HdrFork	980:c77e769c6d8ef081b5378fa964f4199a
+photo-64x64-b10-p6-q30-Ratchet-HdrFork	984:4ee0240d5b4420ebe6f943c2cd9ea9f9
 photo-64x64-b10-p6-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline
 photo-64x64-b8-mono-p6-q30-Mainline431-Mainline	1145:defcd1f29347b833884f15dec8ff3a2d
 photo-64x64-b8-p4-q30-Mainline431-Mainline	1269:baa56b16f164e6537ba94d989bbf6232
-photo-64x64-b8-p4-q30-Ratchet-HdrFork	1119:8aa8be8093fa7f094d0bcddcf7f9dcbf
+photo-64x64-b8-p4-q30-Ratchet-HdrFork	959:e57f701148ae70362857749e1d6d663a
 photo-64x64-b8-p4-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune0	1363:6fff5ee6f0fb57a4bb4129b0de5621a2
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune1	1363:6450822879f2659233d8071c0512de62
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune2	1386:2ec186bab08057db99f3f2e021a40f82
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune3	1293:6c6f04aaeed37293126e26242bc88bb8
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune4	1370:42510586cc2b1d0f750c4171e332771e
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune5	1300:a17e6741840b4019b4a8d4acb1a229ca
-photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune6	1353:185ff600c532228324142c48de37a646
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune0	982:8ee51f07cbed1ec90b37c7cdbcc5de6b
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune1	982:71f4d6ad6cbcd86eb02a3bd645a007ab
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune2	982:71f4d6ad6cbcd86eb02a3bd645a007ab
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune3	991:518de451b4180ea2a550d9b00056fc24
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune4	955:88957012b9e35e163027f9e0e12bb187
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune5	1000:f22fb7e1d4e69dcce7a07b12bf2a6ba4
+photo-64x64-b8-p6-q30-Ratchet-HdrFork-tune6	974:c9cb7df46deda697a68660f1a87f058a
 photo-64x64-b8-p9-q30-Mainline431-Mainline	1488:9237e69ffe88152bb5c69600524bcbdb
 photo-64x64-b8-p9-q30-Ratchet-HdrFork	1065:a78750444373c41177947e44b96b3efc
 photo-64x64-b8-p9-q30-Ratchet-Mainline	REFUSED:unsupported config: Ratchet has no mainline mode: select SvtHdrMode::HdrFork, or SvtReference::Mainline431 for pristine mainline

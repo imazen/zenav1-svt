@@ -131,10 +131,9 @@ pub struct HdrForkConfig {
     /// decision from the preset; 0 (full 8-bit), 1 (full 10-bit) and 2
     /// (hybrid) force it.
     pub hbd_mds: i8,
-    /// C `enable_qmpsnr` (Ghost Robot only): -1 auto (on at tune IQ), 0 PSNR,
-    /// 1 QM-weighted PSNR. QM-PSNR is not ported (plan 3.5), so 1 is refused;
-    /// -1 at tune IQ under Ghost Robot is the known remaining divergence.
-    /// Must stay -1 for the other references, which have no such option.
+    /// C `enable_qmpsnr` (Ratchet only): -1 auto (on at tune IQ), 0 PSNR,
+    /// 1 QM-weighted PSNR. Must stay -1 for the other references, which have
+    /// no such option.
     pub enable_qmpsnr: i8,
     /// C `max_hierarchical_levels` (Ghost Robot only): 0 off; >0 allows RTC
     /// CBR low-delay mini-GOP resizing, which is not ported.

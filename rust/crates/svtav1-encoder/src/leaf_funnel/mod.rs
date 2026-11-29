@@ -388,11 +388,17 @@ pub(crate) fn evaluate_leaf(
     // `base_q_idx` (+chroma deltas) — see `FunnelFrame::quant_qindex`.
     let mut qt = crate::quant::build_quant_table_sharp(frame.quant_qindex(0), frame.sharpness);
     qt.qm_level = frame.qm_levels[0];
+    qt.qmpsnr = frame.qmpsnr;
+    qt.allintra = frame.allintra;
     // Per-plane chroma tables (== qt when the FH chroma deltas are 0).
     let mut qt_u = crate::quant::build_quant_table_sharp(frame.quant_qindex(1), frame.sharpness);
     qt_u.qm_level = frame.qm_levels[1];
+    qt_u.qmpsnr = frame.qmpsnr;
+    qt_u.allintra = frame.allintra;
     let mut qt_v = crate::quant::build_quant_table_sharp(frame.quant_qindex(2), frame.sharpness);
     qt_v.qm_level = frame.qm_levels[2];
+    qt_v.qmpsnr = frame.qmpsnr;
+    qt_v.allintra = frame.allintra;
 
     // bd10 LUMA mode funnel (task #94): when the bd10 recon canvas is present
     // (complete-SB eff-M9 bd10 — gated at construction) the MDS0 mode decision
@@ -626,18 +632,24 @@ pub(crate) fn evaluate_leaf(
             frame.sharpness,
         );
         qt10.qm_level = frame.qm_levels[0];
+        qt10.qmpsnr = frame.qmpsnr;
+        qt10.allintra = frame.allintra;
         let mut qt_u10 = crate::quant::build_quant_table_bd_sharp(
             frame.quant_qindex(1),
             frame.bit_depth,
             frame.sharpness,
         );
         qt_u10.qm_level = frame.qm_levels[1];
+        qt_u10.qmpsnr = frame.qmpsnr;
+        qt_u10.allintra = frame.allintra;
         let mut qt_v10 = crate::quant::build_quant_table_bd_sharp(
             frame.quant_qindex(2),
             frame.bit_depth,
             frame.sharpness,
         );
         qt_v10.qm_level = frame.qm_levels[2];
+        qt_v10.qmpsnr = frame.qmpsnr;
+        qt_v10.allintra = frame.allintra;
         // Block-local 10-bit chroma sources at stride cw (empty when the block
         // carries no chroma — C skips every chroma stage on !has_uv).
         let (mut u_src10, mut v_src10) = (Vec::new(), Vec::new());
@@ -1166,11 +1178,14 @@ pub(crate) fn evaluate_leaf(
             // identical `u8 << 2` widening this site did inline otherwise.
             let blk_src10 = blk_y_src10.clone();
             let tx_type = wc.txb_type.first().copied().unwrap_or(0) as usize;
-            let qt10 = crate::quant::build_quant_table_bd_sharp(
+            let mut qt10 = crate::quant::build_quant_table_bd_sharp(
                 frame.quant_qindex(0),
                 frame.bit_depth,
                 frame.sharpness,
             );
+            qt10.qm_level = frame.qm_levels[0];
+            qt10.qmpsnr = frame.qmpsnr;
+            qt10.allintra = frame.allintra;
             let out = tx_unit_hbd(
                 frame.coded_lossless,
                 &blk_src10,
@@ -1189,6 +1204,7 @@ pub(crate) fn evaluate_leaf(
                 frame.rdoq_level,
                 lambda_bd10_full,
                 0,
+                frame.sharp_tx_active,
                 frame.rdoq_allintra_rd_mult,
                 wc.inter.is_some(),
                 rates,

@@ -71,6 +71,13 @@ pub(crate) struct TxGate {
     /// is what keeps evaluation coefficients unnormalized — the phase
     /// C's winner selection actually saw.
     pub enc_pass: bool,
+    /// C `svt_use_qmpsnr`'s `tx_search` input. Only `tx_type_search` sets it;
+    /// full-loop MD and the encode pass rely on `scs->allintra` instead.
+    pub tx_search: bool,
+    /// Video `tx_type_search` restriction (`only_dct_dct`): when spatial mode
+    /// decision is active (`!allintra`), `DCT_DCT`-only searches retain spatial
+    /// costs instead of switching to QM-PSNR weights.
+    pub qmpsnr_only_dct: bool,
 }
 
 pub(super) struct TxUnitOut {
@@ -862,6 +869,291 @@ pub(super) fn tx_unit_screened_into(
 }
 
 #[allow(clippy::too_many_arguments)]
+
+/// C `svt_get_qmpsnr_matrix` for this tx unit. The allocation is the port's
+/// uncached equivalent of C's encoder-init `qmpsnr_weights` table; it is inert
+/// unless the resolved Ratchet QM-PSNR switch is on.
+/// C `svt_use_qmpsnr` (full_loop.c:688-695): transform-type-independent gate
+/// controlling coefficient-domain distortion, `DEFAULT_SHAPE`, and `skip_tx`
+/// suppression.
+pub(super) fn use_qmpsnr(
+    qmpsnr: bool,
+    coded_lossless: bool,
+    qm_level: u8,
+    allintra: bool,
+    tx_search: bool,
+) -> bool {
+    (allintra || tx_search) && qmpsnr && qm_level < 15 && !coded_lossless
+}
+
+/// C `svt_get_qmpsnr_matrix` (full_loop.c:697-704): returns `None` for
+/// non-2D transforms (`tx_type >= 9`, IDTX/1D), which stay in unweighted
+/// coefficient distortion when `qmpsnr_dist` is true rather than falling back
+/// to spatial SSE.
+fn qmpsnr_matrix_for(
+    qmpsnr_dist: bool,
+    qm_level: u8,
+    plane_type: usize,
+    tx_type: usize,
+    c_tx: usize,
+) -> Option<alloc::vec::Vec<u8>> {
+    if !qmpsnr_dist || tx_type >= 9 {
+        return None;
+    }
+    crate::qm::qmpsnr_weights(usize::from(qm_level), plane_type == 1, c_tx)
+}
+
+#[inline]
+fn bias_mode_class(intra_dir: usize) -> crate::tx_bias::BiasModeClass {
+    match intra_dir {
+        0 | 9 | 10 | 11 => crate::tx_bias::BiasModeClass::IntraBlurry,
+        1 | 2 | 12 => crate::tx_bias::BiasModeClass::IntraNeutral,
+        _ => crate::tx_bias::BiasModeClass::IntraOther,
+    }
+}
+
+#[inline]
+fn tx_bias_tuple(
+    intra_dir: usize,
+    w: usize,
+    h: usize,
+    ac_bias_eff: f64,
+    tx_bias: u8,
+) -> Option<(crate::tx_bias::BiasModeClass, u32, u32, f64, u8)> {
+    (tx_bias > 0).then(|| {
+        (
+            bias_mode_class(intra_dir),
+            w as u32,
+            h as u32,
+            if ac_bias_eff > 0.0 { 1.0 } else { 0.0 },
+            tx_bias,
+        )
+    })
+}
+
+/// Spatial `(residual_dist, pred_dist)` pair in pixel-space `<< 4` units for
+/// the 8-bit TX unit and video TX-search winner recomputation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spatial_dist_pair_u8(
+    src: &[u8],
+    src_off: usize,
+    src_stride: usize,
+    pred: &[u8],
+    pred_off: usize,
+    pred_stride: usize,
+    recon: &[u8],
+    recon_stride: usize,
+    crop_w: usize,
+    crop_h: usize,
+    intra_dir: usize,
+    frame: &FunnelFrame,
+    pred_tx_bias: bool,
+) -> (u64, u64) {
+    let mut sse: u64 = svtav1_dsp::variance::sse(
+        &src[src_off..],
+        src_stride,
+        recon,
+        recon_stride,
+        crop_w,
+        crop_h,
+    );
+    if frame.tx_bias > 0 {
+        sse = crate::tx_bias::facade_bias(
+            sse as i64,
+            bias_mode_class(intra_dir),
+            true,
+            crop_w as u32,
+            crop_h as u32,
+            0,
+            if frame.ac_bias_eff > 0.0 { 1.0 } else { 0.0 },
+            frame.tx_bias,
+        ) as u64;
+    }
+    if frame.ac_bias_eff > 0.0 {
+        sse += svtav1_dsp::ac_bias::psy_full_dist(
+            src,
+            src_off,
+            src_stride,
+            recon,
+            0,
+            recon_stride,
+            crop_w,
+            crop_h,
+            frame.ac_bias_eff,
+        );
+    }
+    let mut pd = svtav1_dsp::variance::sse(
+        &src[src_off..],
+        src_stride,
+        &pred[pred_off..],
+        pred_stride,
+        crop_w,
+        crop_h,
+    );
+    if pred_tx_bias && frame.tx_bias > 0 {
+        pd = crate::tx_bias::facade_bias(
+            pd as i64,
+            bias_mode_class(intra_dir),
+            true,
+            crop_w as u32,
+            crop_h as u32,
+            0,
+            if frame.ac_bias_eff > 0.0 { 1.0 } else { 0.0 },
+            frame.tx_bias,
+        ) as u64;
+    }
+    if frame.ac_bias_eff > 0.0 && frame.reference == crate::reference::SvtReference::Ratchet {
+        pd += svtav1_dsp::ac_bias::psy_full_dist(
+            src,
+            src_off,
+            src_stride,
+            pred,
+            pred_off,
+            pred_stride,
+            crop_w,
+            crop_h,
+            frame.ac_bias_eff,
+        );
+    }
+    (sse << 4, pd << 4)
+}
+
+/// Spatial `(residual_dist, pred_dist)` pair in pixel-space `<< 4` units for
+/// the HBD TX unit and video TX-search winner recomputation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spatial_dist_pair_hbd(
+    src: &[u16],
+    src_off: usize,
+    src_stride: usize,
+    pred: &[u16],
+    pred_off: usize,
+    pred_stride: usize,
+    recon: &[u16],
+    recon_stride: usize,
+    crop_w: usize,
+    crop_h: usize,
+    intra_dir: usize,
+    tx_bias: u8,
+    ac_bias_eff: f64,
+    pred_tx_bias: bool,
+) -> (u64, u64) {
+    let mut sse = svtav1_dsp::hbd::full_distortion_kernel16_bits(
+        src,
+        src_off,
+        src_stride,
+        recon,
+        0,
+        recon_stride,
+        crop_w,
+        crop_h,
+    );
+    if tx_bias > 0 {
+        sse = crate::tx_bias::facade_bias(
+            sse as i64,
+            bias_mode_class(intra_dir),
+            true,
+            crop_w as u32,
+            crop_h as u32,
+            0,
+            0.0,
+            tx_bias,
+        ) as u64;
+    }
+    if ac_bias_eff > 0.0 {
+        sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
+            src,
+            src_off,
+            src_stride,
+            recon,
+            0,
+            recon_stride,
+            crop_w,
+            crop_h,
+            ac_bias_eff,
+        );
+    }
+    let mut dp_sse = svtav1_dsp::hbd::full_distortion_kernel16_bits(
+        src,
+        src_off,
+        src_stride,
+        pred,
+        pred_off,
+        pred_stride,
+        crop_w,
+        crop_h,
+    );
+    if pred_tx_bias && tx_bias > 0 {
+        dp_sse = crate::tx_bias::facade_bias(
+            dp_sse as i64,
+            bias_mode_class(intra_dir),
+            true,
+            crop_w as u32,
+            crop_h as u32,
+            0,
+            0.0,
+            tx_bias,
+        ) as u64;
+    }
+    if ac_bias_eff > 0.0 {
+        dp_sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
+            src,
+            src_off,
+            src_stride,
+            pred,
+            pred_off,
+            pred_stride,
+            crop_w,
+            crop_h,
+            ac_bias_eff,
+        );
+    }
+    (sse << 4, dp_sse << 4)
+}
+
+/// Frequency-domain residual/prediction distortion pair for the packed
+/// coefficient corner, QM-PSNR weighted when `weights` is present.
+fn freq_dist_pair(
+    packed: &[i32],
+    dqcoeff: &[i32],
+    pw: usize,
+    ph: usize,
+    eob: u16,
+    weights: Option<&[u8]>,
+    three_quad_energy: u64,
+    log_scale: i32,
+    bias: Option<(crate::tx_bias::BiasModeClass, u32, u32, f64, u8)>,
+) -> (u64, u64) {
+    let (mut d, mut dp) = if let Some(wts) = weights {
+        crate::qm::qm_full_distortion(packed, dqcoeff, pw, pw, ph, u32::from(eob), Some(wts), pw)
+    } else if eob > 0 {
+        (
+            svtav1_dsp::residual::sse_i32(&packed[..pw * ph], &dqcoeff[..pw * ph]),
+            svtav1_dsp::residual::sq_sum_i32(&packed[..pw * ph]),
+        )
+    } else {
+        let energy = svtav1_dsp::residual::sq_sum_i32(&packed[..pw * ph]);
+        (energy, energy)
+    };
+    // The facade bias is part of the distortion kernel and therefore applies
+    // BEFORE C's caller adds the discarded 64-wide quadrant energy and scales
+    // the result (pic_operators.c:191-253, product_coding_loop.c:5138-5148).
+    if let Some((class, area_w, area_h, ac_bias, tx_bias)) = bias {
+        d = crate::tx_bias::facade_bias(d as i64, class, true, area_w, area_h, 0, ac_bias, tx_bias)
+            as u64;
+        dp = crate::tx_bias::facade_bias(
+            dp as i64, class, true, area_w, area_h, 0, ac_bias, tx_bias,
+        ) as u64;
+    }
+    d += three_quad_energy;
+    dp += three_quad_energy;
+    let shift = (1 - log_scale) * 2;
+    if shift < 0 {
+        (d << (-shift), dp << (-shift))
+    } else {
+        (d >> shift, dp >> shift)
+    }
+}
+
 pub(super) fn tx_unit_inner(
     sc: &mut TxScratch,
     src: &[u8],
@@ -895,6 +1187,16 @@ pub(super) fn tx_unit_inner(
     let n = w * h;
     let c_tx = cc::tx_size_from_dims(w, h);
     let rs_tx_type = TX_TYPE_FROM_C[tx_type];
+    let qmpsnr_enabled = use_qmpsnr(
+        frame.qmpsnr,
+        frame.coded_lossless,
+        qt.qm_level,
+        frame.allintra,
+        gate.tx_search,
+    );
+    // C `perform_dct_dct_tx` / `tx_type_search`: a spatial skip estimate has
+    // no transform coefficients to weight, so QM-PSNR disables tx_search_skip_flag.
+    let skip_tx = gate.skip_tx && !qmpsnr_enabled;
 
     // Build directly (clear + push, into the reused scratch) rather than
     // `vec![0; n]` + full overwrite: every element is written below, so the
@@ -914,7 +1216,7 @@ pub(super) fn tx_unit_inner(
     // skipped entirely and the quantized output is all-zero, producing
     // `eob = 0` (recon = pred copy, dist = sse(src,pred)) through the
     // normal zero-coeff path below.
-    let residual: &[i16] = if gate.skip_tx {
+    let residual: &[i16] = if skip_tx {
         // Under the shortcut C never fills `cand_bf->residual` — the
         // transform is skipped and `coeffs` stays zeroed. The residual
         // derivation is dead work here; return an empty slice (the
@@ -960,7 +1262,7 @@ pub(super) fn tx_unit_inner(
     // `zeroed` pays is the #1 allocator-side cost in the funnel (see
     // [`TxScratch::grown`]'s doc for the measured share); the transform's own
     // stores make it dead on the common path.
-    let coeffs = if gate.skip_tx {
+    let coeffs = if skip_tx {
         TxScratch::zeroed(coeffs, n)
     } else {
         TxScratch::grown(coeffs, n)
@@ -974,7 +1276,7 @@ pub(super) fn tx_unit_inner(
     // dst[(i << 2) + j]`. The lossless tx type is always DCT_DCT (asserted
     // in C; the injection filter and `txt_on = false` guarantee it here).
     let lossless_wht = frame.coded_lossless && w == 4 && h == 4;
-    if gate.skip_tx {
+    if skip_tx {
         // `tx_search_skip_flag` — C skips the transform; `coeffs` is
         // already zeroed. The quantizer below sees all-zero input and
         // produces eob = 0.
@@ -998,12 +1300,10 @@ pub(super) fn tx_unit_inner(
             rs_tx_type,
         );
         debug_assert!(ok, "fwd txfm {w}x{h} type {tx_type}");
-        // C `pf_shape == N4_SHAPE` (transforms.c `av1_fwd_txfm2d_N4`
-        // kernels): keep only the top-left `(w>>2) x (h>>2)` quadrant,
-        // zero the rest. The mask is applied after the full transform —
-        // the N4 kernels produce the same result by construction
-        // (transforms.c:7803-7807).
-        if gate.n4 {
+        // C `svt_get_qmpsnr_coeff_shape` (`full_loop.h:31-34`): QM-PSNR
+        // forces `DEFAULT_SHAPE` whenever `svt_use_qmpsnr` is true, regardless
+        // of transform type (`tx_type`).
+        if gate.n4 && !qmpsnr_enabled {
             let kw = w >> 2;
             let kh = h >> 2;
             for r in kh..h {
@@ -1218,6 +1518,19 @@ pub(super) fn tx_unit_inner(
             rdmult: o_rdmult,
             sharpness_flag: frame.sharp_tx_active && plane_type == 0,
             iwt: qm.map(|(_, iwt)| iwt),
+            // C RDOQ prices coefficients with the ORIGINAL quantization
+            // matrix (`qparam->qmatrix`, indexed at raster `ci`), not with the
+            // row-major QM-PSNR distortion weights reserved for full
+            // distortion (full_loop.c:1251 versus md_config_process.c:240).
+            // C optimize_b weights RDOQ whenever the resolved
+            // `enable_qmpsnr` config is on and a quantization matrix
+            // exists (full_loop.c:1251). It does NOT use the narrower
+            // `svt_use_qmpsnr` full-distortion gate (`qmpsnr_w`).
+            qmpsnr: if qt.qmpsnr {
+                qm.map(|(wt, _)| wt)
+            } else {
+                None
+            },
             tx_size: c_tx,
             tx_class,
             txb_skip_ctx,
@@ -1366,59 +1679,56 @@ pub(super) fn tx_unit_inner(
         }
     }
 
-    let dist = if spatial_dist {
-        // C `svt_spatial_full_distortion_kernel_facade(..., cropped_tx_width,
-        // cropped_tx_height, ...)`: the SSE walks the CROPPED extent (the recon
-        // keeps its full `w` stride), so a straddling boundary TX block is
-        // priced only over its in-frame part.
-        let mut sse: u64 =
-            svtav1_dsp::variance::sse(&src[src_off..], src_stride, recon, w, crop_w, crop_h);
-        // [SVT_HDR_MODE] fork tx-bias facade layer (pic_operators.c:252):
-        // the spatial SSE is biased by prediction-mode class + tx size
-        // BEFORE the psy add (the facade IS the SSE producer at the C call
-        // sites; get_svt_psy_full_dist is added by the caller after). The
-        // luma and chroma mode-class index sets are identical (DC/SMOOTH*
-        // blurry, V/H/PAETH neutral), so one mapping serves both planes.
-        // Stills are temporal layer 0, and the facade's ac_bias param only
-        // feeds an `== 0.0` gate, so the effective flag is equivalent.
-        if frame.tx_bias > 0 {
-            let class = match intra_dir {
-                0 | 9 | 10 | 11 => crate::tx_bias::BiasModeClass::IntraBlurry,
-                1 | 2 | 12 => crate::tx_bias::BiasModeClass::IntraNeutral,
-                _ => crate::tx_bias::BiasModeClass::IntraOther,
-            };
-            sse = crate::tx_bias::facade_bias(
-                sse as i64,
-                class,
-                true,
-                // The facade IS the cropped-dims call site in C
-                // (`svt_spatial_full_distortion_kernel_facade(...,
-                // cropped_tx_width, cropped_tx_height, ...)`), so its
-                // area/size inputs are the CROPPED ones too.
-                crop_w as u32,
-                crop_h as u32,
-                0,
-                if frame.ac_bias_eff > 0.0 { 1.0 } else { 0.0 },
-                frame.tx_bias,
-            ) as u64;
-        }
-        // [ac-bias] C adds llrint(psy_distortion * effective_ac_bias) to
-        // the spatial SSE BEFORE the <<4 (get_svt_psy_full_dist call sites
-        // in full_loop.c). tx_bias=0 (fork default) keeps the facade a
-        // plain SSE, so this is the whole fork-default delta here.
-        // Chroma TOO under Ratchet — `svt_aom_full_loop_uv` adds
-        // get_svt_psy_full_dist(input_pic->u_buffer/v_buffer, pred/recon)
-        // to both DIST_CALC_PREDICTION and DIST_CALC_RESIDUAL under
-        // `effective_ac_bias` (full_loop.c:2564/:2594 for Cb, the :2791
-        // block for Cr). Witnessed: photo_64 q45 p2 leaf (32,32) 32x16 —
-        // C's ind-uv table stored dist=50272 for the DC chroma eval where
-        // the psy-free port measured 45392; the 11% gap flipped the
-        // check_best_indepedant_cfl arbitration to DC where C codes CFL.
-        if frame.ac_bias_eff > 0.0 {
-            // C `get_svt_psy_full_dist(..., cropped_tx_width,
-            // cropped_tx_height, ...)` (product_coding_loop.c:4834/:4862,
-            // :5803/:5831) — cropped area, full recon stride.
-            sse += svtav1_dsp::ac_bias::psy_full_dist(
+    let spatial_mode_decision = !frame.allintra && spatial_dist;
+    let qmpsnr_search =
+        qmpsnr_enabled && (!spatial_mode_decision || (w < 64 && h < 64 && !gate.qmpsnr_only_dct));
+    let qmpsnr_dist = qmpsnr_search && (!spatial_mode_decision || eob > 0);
+    let qmpsnr_w = qmpsnr_matrix_for(qmpsnr_dist, qt.qm_level, plane_type, tx_type, c_tx);
+
+    let (dist, dist_pred) = if spatial_dist && !qmpsnr_dist {
+        spatial_dist_pair_u8(
+            src,
+            src_off,
+            src_stride,
+            pred,
+            pred_off,
+            pred_stride,
+            recon,
+            w,
+            crop_w,
+            crop_h,
+            intra_dir,
+            frame,
+            qmpsnr_enabled && spatial_mode_decision,
+        )
+    } else {
+        // Freq-domain: svt_aom_picture_full_distortion32_bits_single_facade's
+        // kernel arm. Ratchet QM-PSNR switches `svt_use_qmpsnr` channels into
+        // coefficient distortion (weighted when 2D, unweighted for IDTX/1D) and
+        // bypasses the plain spatial-SSE base.
+        freq_dist_pair(
+            packed,
+            dqcoeff,
+            pw,
+            ph,
+            eob,
+            qmpsnr_w.as_deref(),
+            three_quad_energy,
+            log_scale,
+            tx_bias_tuple(intra_dir, w, h, frame.ac_bias_eff, frame.tx_bias),
+        )
+    };
+    // Ratchet QM-PSNR keeps only the PSY part of the spatial-SSE arm: C
+    // zeroes the plain spatial facade under qmpsnr, but still adds
+    // `get_svt_psy_full_dist` for prediction and residual and carries both
+    // `<<4` values into the frequency-domain metric.
+    let (dist, dist_pred) = if qmpsnr_dist
+        && spatial_dist
+        && frame.ac_bias_eff > 0.0
+        && frame.reference == crate::reference::SvtReference::Ratchet
+    {
+        (
+            dist + (svtav1_dsp::ac_bias::psy_full_dist(
                 src,
                 src_off,
                 src_stride,
@@ -1428,62 +1738,22 @@ pub(super) fn tx_unit_inner(
                 crop_w,
                 crop_h,
                 frame.ac_bias_eff,
-            );
-        }
-        sse << 4
+            ) << 4),
+            dist_pred
+                + (svtav1_dsp::ac_bias::psy_full_dist(
+                    src,
+                    src_off,
+                    src_stride,
+                    pred,
+                    pred_off,
+                    pred_stride,
+                    crop_w,
+                    crop_h,
+                    frame.ac_bias_eff,
+                ) << 4),
+        )
     } else {
-        // Freq-domain: svt_aom_picture_full_distortion32_bits_single
-        // (RESIDUAL) + three_quad + RIGHT_SIGNED_SHIFT((1 - scale) * 2).
-        let mut d: u64 = if eob > 0 {
-            svtav1_dsp::residual::sse_i32(&packed[..pw * ph], &dqcoeff[..pw * ph])
-        } else {
-            svtav1_dsp::residual::sq_sum_i32(&packed[..pw * ph])
-        };
-        d += three_quad_energy;
-        let shift = (1 - log_scale) * 2;
-        if shift < 0 { d << (-shift) } else { d >> shift }
-    };
-    // C `y_distortion[DIST_SSD][DIST_CALC_PREDICTION]` — the skip arm's
-    // distortion input in `svt_aom_full_cost`'s `blk_skip_decision`
-    // (rd_cost.c:1380-1383). Freq arm: the unquantized coefficient energy,
-    // the `eob == 0` expression evaluated unconditionally. Spatial arm: the
-    // raw `sse(src, pred) << 4` (the facade's plain-SSE form — MDS3's skip_y
-    // is the same expression, leaf_funnel/mds3.rs).
-    let dist_pred = if spatial_dist {
-        let mut pd = svtav1_dsp::variance::sse(
-            &src[src_off..],
-            src_stride,
-            &pred[pred_off..],
-            pred_stride,
-            crop_w,
-            crop_h,
-        );
-        // [ac-bias] `y_full_distortion[DIST_CALC_PREDICTION] +=
-        // get_svt_psy_full_dist(input, pred)` — C adds the same term it
-        // adds to the residual arm above (perform_dct_dct_tx
-        // product_coding_loop.c:5961-5989 and the tx_type_search twin),
-        // also before <<4. Chroma included under the fork
-        // (full_loop.c:2564 — the uv arm adds the psy term to its
-        // PREDICTION dist exactly like the residual one).
-        if frame.ac_bias_eff > 0.0 && frame.reference == crate::reference::SvtReference::Ratchet {
-            pd += svtav1_dsp::ac_bias::psy_full_dist(
-                src,
-                src_off,
-                src_stride,
-                pred,
-                pred_off,
-                pred_stride,
-                crop_w,
-                crop_h,
-                frame.ac_bias_eff,
-            );
-        }
-        pd << 4
-    } else {
-        let mut d: u64 = svtav1_dsp::residual::sq_sum_i32(&packed[..pw * ph]);
-        d += three_quad_energy;
-        let shift = (1 - log_scale) * 2;
-        if shift < 0 { d << (-shift) } else { d >> shift }
+        (dist, dist_pred)
     };
 
     // ---- coefficient rate: C's `if / else if / else` tier, in C's order ----
@@ -1993,6 +2263,11 @@ pub(crate) fn tx_unit_hbd(
     rdoq_level: u8,
     lambda: u64,
     sharpness: i8,
+    // C `svt_av1_optimize_b`'s sharp-tx arm: `(use_sharpness || sharp_tx == 1)
+    // && delta_q_present && plane == 0` zeroes the RDOQ rate weight. The
+    // caller resolves the frame-level `sharp_tx_active`; the plane gate is
+    // applied inside. FALSE on mainline.
+    sharp_tx_active: bool,
     allintra_rd_mult: bool,
     // C `is_inter = (pred_mode >= NEARESTMV)` — the second PLANE_RD_MULT
     // axis (video luma 17 -> 16). The funnel's MDS callers carry it in
@@ -2024,6 +2299,7 @@ pub(crate) fn tx_unit_hbd(
         rdoq_level,
         lambda,
         sharpness,
+        sharp_tx_active,
         allintra_rd_mult,
         is_inter,
         rates,
@@ -2058,6 +2334,9 @@ pub(crate) fn tx_unit_hbd_gated(
     rdoq_level: u8,
     lambda: u64,
     sharpness: i8,
+    // See [`tx_unit_hbd`]'s `sharp_tx_active` — self-gates to plane 0, so
+    // chroma callers pass the frame flag unchanged.
+    sharp_tx_active: bool,
     allintra_rd_mult: bool,
     // See [`tx_unit_hbd`]'s `is_inter` — chroma follows the LUMA mode's
     // `pred_mode >= NEARESTMV` answer (C uses the block's own mode, and
@@ -2088,6 +2367,7 @@ pub(crate) fn tx_unit_hbd_gated(
         rdoq_level,
         lambda,
         sharpness,
+        sharp_tx_active,
         allintra_rd_mult,
         is_inter,
         rates,
@@ -2129,6 +2409,7 @@ pub(super) fn tx_unit_hbd_screened(
     rdoq_level: u8,
     lambda: u64,
     sharpness: i8,
+    sharp_tx_active: bool,
     // C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     // weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
@@ -2147,13 +2428,21 @@ pub(super) fn tx_unit_hbd_screened(
     let n = w * h;
     let c_tx = cc::tx_size_from_dims(w, h);
     let rs_tx_type = TX_TYPE_FROM_C[tx_type];
+    let qmpsnr_enabled = use_qmpsnr(
+        qt.qmpsnr,
+        coded_lossless,
+        qm_level,
+        qt.allintra,
+        gate.tx_search,
+    );
 
+    let skip_tx = gate.skip_tx && !qmpsnr_enabled;
     // Build directly (uninit capacity + push) rather than `vec![0; n]` + full
     // overwrite: every element is written below, so the zero-fill was dead. This
     // pushes exactly h*w = n values in row-major order — byte-identical contents,
     // no `calloc`/`memset`.
     let mut residual = Vec::with_capacity(n);
-    if !gate.skip_tx {
+    if !skip_tx {
         for r in 0..h {
             let srow = src_off + r * src_stride;
             let prow = pred_off + r * pred_stride;
@@ -2164,7 +2453,7 @@ pub(super) fn tx_unit_hbd_screened(
     }
     let mut coeffs = vec![0i32; n];
     let lossless_wht = coded_lossless && w == 4 && h == 4;
-    if gate.skip_tx {
+    if skip_tx {
         // `tx_search_skip_flag` — C skips the transform; `coeffs` is
         // already zeroed. The quantizer below sees all-zero input and
         // produces eob = 0.
@@ -2188,8 +2477,8 @@ pub(super) fn tx_unit_hbd_screened(
             rs_tx_type,
         );
         debug_assert!(ok, "bd10 fwd txfm {w}x{h} type {tx_type}");
-        // `pf_shape == N4_SHAPE` — see the u8 twin in `tx_unit_inner`.
-        if gate.n4 {
+        // `svt_get_qmpsnr_coeff_shape` — see the u8 twin in `tx_unit_inner`.
+        if gate.n4 && !qmpsnr_enabled {
             let kw = w >> 2;
             let kh = h >> 2;
             for r in kh..h {
@@ -2299,14 +2588,27 @@ pub(super) fn tx_unit_hbd_screened(
                     plane_type,
                     sharpness,
                     false,
-                    false,
+                    sharp_tx_active && plane_type == 0,
                     allintra_rd_mult,
                     is_inter,
                 ),
-                sharpness_flag: false,
+                sharpness_flag: sharp_tx_active && plane_type == 0,
                 // The trellis dequant must use the SAME matrix as the quantize
                 // (C optimize_b reads qparam->iqmatrix through get_dqv).
                 iwt: qm.map(|(_, iwt)| iwt),
+                // C RDOQ prices coefficients with the ORIGINAL quantization
+                // matrix (`qparam->qmatrix`, indexed at raster `ci`), not with the
+                // row-major QM-PSNR distortion weights reserved for full
+                // distortion (full_loop.c:1251 versus md_config_process.c:240).
+                // C optimize_b weights RDOQ whenever the resolved
+                // `enable_qmpsnr` config is on and a quantization matrix
+                // exists (full_loop.c:1251). It does NOT use the narrower
+                // `svt_use_qmpsnr` full-distortion gate (`qmpsnr_w`).
+                qmpsnr: if qt.qmpsnr {
+                    qm.map(|(wt, _)| wt)
+                } else {
+                    None
+                },
                 tx_size: c_tx,
                 tx_class,
                 txb_skip_ctx,
@@ -2405,43 +2707,47 @@ pub(super) fn tx_unit_hbd_screened(
         None => (0u64, 0u64, 0i32),
         Some(a) => {
             let (crop_w, crop_h) = a.crop;
-            let (dist, dist_pred) = if a.spatial_dist {
-                // Cropped area, FULL recon stride — the bd10 twin of the u8
-                // site (C passes `cropped_tx_width`/`_height` into the same
-                // facade at both depths).
-                debug_assert!(crop_w <= w && crop_h <= h, "crop must clip, never extend");
-                let mut sse = svtav1_dsp::hbd::full_distortion_kernel16_bits(
-                    src, src_off, src_stride, &recon, 0, w, crop_w, crop_h,
-                );
-                // [SVT_HDR_MODE] fork tx-bias facade (pic_operators.c:265-292):
-                // pure integer scaling of the SSE by prediction-mode class, so
-                // it is bit-depth-agnostic and mirrors the u8 site exactly.
-                if a.tx_bias > 0 {
-                    let class = match a.intra_dir {
-                        0 | 9 | 10 | 11 => crate::tx_bias::BiasModeClass::IntraBlurry,
-                        1 | 2 | 12 => crate::tx_bias::BiasModeClass::IntraNeutral,
-                        _ => crate::tx_bias::BiasModeClass::IntraOther,
-                    };
-                    sse = crate::tx_bias::facade_bias(
-                        sse as i64,
-                        class,
-                        true,
-                        crop_w as u32,
-                        crop_h as u32,
-                        0,
-                        0.0,
-                        a.tx_bias,
-                    ) as u64;
-                }
-                // [ac-bias] hbd `get_svt_psy_full_dist` — the u16 twin of
-                // the u8 site above: residual and prediction arms each get
-                // `svt_psy_distortion_hbd` (<<2-scaled energy gap) before
-                // the caller's `<<4` (perform_dct_dct_tx /
-                // tx_type_search under `SVT_EFFECTIVE_HBD_MD`). Chroma
-                // included — the hbd uv arm of `svt_aom_full_loop_uv`
-                // carries the same `effective_ac_bias` psy adds.
-                if a.ac_bias_eff > 0.0 {
-                    sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
+            debug_assert!(crop_w <= w && crop_h <= h, "crop must clip, never extend");
+            let spatial_mode_decision = !qt.allintra && a.spatial_dist;
+            let qmpsnr_search = qmpsnr_enabled
+                && (!spatial_mode_decision || (w < 64 && h < 64 && !gate.qmpsnr_only_dct));
+            let qmpsnr_dist = qmpsnr_search && (!spatial_mode_decision || eob > 0);
+            let qmpsnr_w = qmpsnr_matrix_for(qmpsnr_dist, qm_level, plane_type, tx_type, c_tx);
+            let (dist, dist_pred) = if a.spatial_dist && !qmpsnr_dist {
+                spatial_dist_pair_hbd(
+                    src,
+                    src_off,
+                    src_stride,
+                    pred,
+                    pred_off,
+                    pred_stride,
+                    &recon,
+                    w,
+                    crop_w,
+                    crop_h,
+                    a.intra_dir,
+                    a.tx_bias,
+                    a.ac_bias_eff,
+                    qmpsnr_enabled && spatial_mode_decision,
+                )
+            } else {
+                freq_dist_pair(
+                    &packed,
+                    &dqcoeff,
+                    pw,
+                    ph,
+                    eob,
+                    qmpsnr_w.as_deref(),
+                    three_quad_energy,
+                    log_scale,
+                    tx_bias_tuple(a.intra_dir, w, h, a.ac_bias_eff, a.tx_bias),
+                )
+            };
+            // Ratchet QM-PSNR keeps the PSY half of the spatial-SSE arm and
+            // drops only its plain-SSE base; mirror the u8 site at hbd.
+            let (dist, dist_pred) = if qmpsnr_dist && a.spatial_dist && a.ac_bias_eff > 0.0 {
+                (
+                    dist + (svtav1_dsp::ac_bias::psy_full_dist_hbd(
                         src,
                         src_off,
                         src_stride,
@@ -2451,57 +2757,21 @@ pub(super) fn tx_unit_hbd_screened(
                         crop_w,
                         crop_h,
                         a.ac_bias_eff,
-                    );
-                }
-                let mut dp_sse = svtav1_dsp::hbd::full_distortion_kernel16_bits(
-                    src,
-                    src_off,
-                    src_stride,
-                    pred,
-                    pred_off,
-                    pred_stride,
-                    crop_w,
-                    crop_h,
-                );
-                if a.ac_bias_eff > 0.0 {
-                    dp_sse += svtav1_dsp::ac_bias::psy_full_dist_hbd(
-                        src,
-                        src_off,
-                        src_stride,
-                        pred,
-                        pred_off,
-                        pred_stride,
-                        crop_w,
-                        crop_h,
-                        a.ac_bias_eff,
-                    );
-                }
-                let dist_pred = dp_sse << 4;
-                (sse << 4, dist_pred)
+                    ) << 4),
+                    dist_pred
+                        + (svtav1_dsp::ac_bias::psy_full_dist_hbd(
+                            src,
+                            src_off,
+                            src_stride,
+                            pred,
+                            pred_off,
+                            pred_stride,
+                            crop_w,
+                            crop_h,
+                            a.ac_bias_eff,
+                        ) << 4),
+                )
             } else {
-                let mut d: u64 = 0;
-                let mut dp: u64 = 0;
-                if eob > 0 {
-                    for i in 0..pw * ph {
-                        let e = (packed[i] - dqcoeff[i]) as i64;
-                        d += (e * e) as u64;
-                        dp += (packed[i] as i64 * packed[i] as i64) as u64;
-                    }
-                } else {
-                    for i in 0..pw * ph {
-                        d += (packed[i] as i64 * packed[i] as i64) as u64;
-                    }
-                    dp = d;
-                }
-                d += three_quad_energy;
-                dp += three_quad_energy;
-                let shift = (1 - log_scale) * 2;
-                let dist = if shift < 0 { d << (-shift) } else { d >> shift };
-                let dist_pred = if shift < 0 {
-                    dp << (-shift)
-                } else {
-                    dp >> shift
-                };
                 (dist, dist_pred)
             };
             // C `skip_chroma_rate_est`'s level-0 arm (full_loop.c:1798) —

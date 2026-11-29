@@ -506,6 +506,33 @@ impl PartitionTree {
                 .fold((false, true), |(ai, ask), (i, s)| (ai || i, ask && s)),
         }
     }
+
+    /// Ratchet `sb_ptr->all_skip` for this tree: true only when every leaf's
+    /// Y/U/V coefficient data is present and empty. This is intentionally
+    /// stricter than the bitstream skip flag: C accumulates
+    /// `!blk_ptr->block_has_coeff`, where `block_has_coeff` is the OR of the
+    /// actual y/u/v coefficient flags (coding_loop.c:1048/1344/1680). A leaf
+    /// without funnel-decided chroma is treated as potentially coefficient-
+    /// bearing, so the optimization is never applied from incomplete data.
+    pub(crate) fn sb_all_coeff_zero(&self) -> bool {
+        match self {
+            PartitionTree::Leaf(d) => {
+                let luma_zero = if d.tx_depth == 0 {
+                    d.eob == 0
+                } else {
+                    d.txb_eobs.iter().all(|e| *e == 0)
+                };
+                let chroma_zero = d
+                    .chroma_dec
+                    .as_ref()
+                    .is_some_and(|(_, _, u_eob, v_eob, _, _)| *u_eob == 0 && *v_eob == 0);
+                luma_zero && chroma_zero
+            }
+            PartitionTree::Split { children, .. } => {
+                children.iter().all(PartitionTree::sb_all_coeff_zero)
+            }
+        }
+    }
 }
 
 /// Per-block encoding decision record for bitstream encoding.

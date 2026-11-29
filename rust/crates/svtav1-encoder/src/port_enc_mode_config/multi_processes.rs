@@ -294,6 +294,27 @@ fn resolve_hbd_md_raw(
     }
 }
 
+/// Derive C `pcs->hbd_md` for the ALLINTRA signal derivation
+/// (`svt_aom_sig_deriv_mode_decision_config_allintra`,
+/// `enc_mode_config.c:2576-2590`). Mainline and Ratchet share the
+/// `enc_mode <= ENC_MR ? 1 : 2` default ladder; Ratchet additionally honors
+/// the explicit `hbd_mds` override before it. This is intentionally separate
+/// from [`resolve_hbd_md`]: Ratchet's video ladder keeps full 10-bit MD
+/// through M5 and then temporal-layer-bands M6..M9, which must not leak into
+/// stills.
+#[must_use]
+pub fn resolve_hbd_md_allintra(encoder_bit_depth: u8, config_hbd_mds: i8, enc_mode: i8) -> u8 {
+    if encoder_bit_depth == EB_EIGHT_BIT as u8 {
+        0
+    } else if i32::from(config_hbd_mds) != CONFIG_DEFAULT {
+        config_hbd_mds as u8
+    } else if enc_mode <= MR {
+        1
+    } else {
+        2
+    }
+}
+
 /// C `svt_aom_sig_deriv_multi_processes_default` (`enc_mode_config.c:1973`).
 /// EXPORTED.
 ///

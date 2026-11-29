@@ -316,7 +316,10 @@ const SURFACE: &[(&str, D)] = &[
     ("color_range_provided", NotApplicable("CLI bookkeeping")),
     ("noise_size", Hdr),
     ("noise_chroma_from_luma", Hdr),
-    ("enable_qmpsnr", Refused),
+    (
+        "enable_qmpsnr",
+        Api("HdrForkConfig::enable_qmpsnr (raw pipeline)"),
+    ),
     ("padding", NotApplicable("ABI padding")),
 ];
 

@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**14 CAPABILITY refusals** (unimplemented — this is DEBT) and **126
+**14 CAPABILITY refusals** (unimplemented — this is DEBT) and **125
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **9** name a configuration C v4.2.0 actually encodes — the
 only ones a byte-parity gate could ever close — and **1** carry no
@@ -155,7 +155,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports tune values 0 through 5 |
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports variance boost curves 0 through 2 |
 | `crates/svtav1-encoder/src/reference.rs` | tune must be 0 through 6 |
-| `crates/svtav1-encoder/src/reference.rs` | enable_qmpsnr = 1 (QM-weighted PSNR) is not ported |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
 | `svtav1/src/animation.rs` | AVIF pixel aspect ratio must be positive and 1:1 |
 | `svtav1/src/animation.rs` | amve needs nonzero illuminance and chromaticities in 0..=50000 |

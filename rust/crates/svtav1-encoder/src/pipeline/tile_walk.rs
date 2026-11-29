@@ -50,6 +50,7 @@ pub(super) fn encode_tile_rows(
     sharp_tx_active: bool,
     hdr_noise_norm: u8,
     qm_levels: [u8; 3],
+    qmpsnr: bool,
     hdr_tx_bias: u8,
     hdr_complex_hvs: bool,
     // Reuse the frame result: derive_sc is pure and encode_input is unchanged.
@@ -324,6 +325,7 @@ pub(super) fn encode_tile_rows(
             sharp_tx_active,
             hdr_noise_norm,
             qm_levels,
+            qmpsnr,
             hdr_tx_bias,
             hdr_complex_hvs,
             frame_sc,

@@ -315,8 +315,13 @@ fn light_luma_tx(
         true,
         tx_pipeline::RateMode::LightPd1(lvl),
     );
-    if crate::port_md::lpd1_loop::luma_eob_zero_takes_the_early_exit(out.eob, lvl) {
+    let qmpsnr_active =
+        fx.frame().qmpsnr && fx.frame().allintra && !fx.frame().coded_lossless && qt.qm_level < 15;
+    if !qmpsnr_active && crate::port_md::lpd1_loop::luma_eob_zero_takes_the_early_exit(out.eob, lvl)
+    {
         // :5495-5507 — dists 0, bits 6000, DCT_DCT, inter UV forced DCT_DCT.
+        // Ratchet QM-PSNR disables this shortcut: a zero-EOB block still has
+        // weighted prediction energy to price (aee5bd370).
         luma_eob_zero(cand);
         return (0, 0, 6000, false);
     }
