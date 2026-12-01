@@ -1108,9 +1108,14 @@ pub(super) fn encode_one_tile_body(
                     // picture-basis leaf input unchanged: `evaluate_leaf`
                     // applies the geometric-mean block factor separately.
                     f.lambda = sb_assigned;
-                    if sb_inter_lambda.is_none() {
-                        sb_md_full_lambda = sb_assigned;
-                    }
+                }
+                // Keep the tuned still partition snapshot independent of
+                // the leaf's picture-based SSIM lambda.
+                if sb_inter_lambda.is_none()
+                    && (ssim_rdmult.is_none()
+                        || matches!(sc_arm, crate::sc_detect::ScArm::Allintra))
+                {
+                    sb_md_full_lambda = sb_assigned;
                 }
                 // C snapshots `full_sb_lambda_md` from the planned-SB
                 // `av1_lambda_assign_md` BEFORE the per-block SSIM replacement
