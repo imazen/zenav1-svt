@@ -1231,6 +1231,66 @@ pub fn write_frame_header_full_lr_sb(
     // `Some(..)` -> INTER_FRAME. See [`InterSignal`].
     inter: Option<&InterSignal>,
 ) -> Vec<u8> {
+    write_frame_header_full_lr_sb_ss(
+        width,
+        height,
+        base_qindex,
+        reduced_sh,
+        monochrome,
+        lf_levels,
+        lf_sharpness,
+        cdef,
+        enable_cdef,
+        lr,
+        sc,
+        chroma_q,
+        delta_q_res,
+        delta_lf,
+        qm,
+        fgs,
+        tile_rows_log2,
+        tile_cols_log2,
+        tile_size_bytes_minus_1,
+        sb_size,
+        tx_mode_select,
+        inter,
+        // Historical callers are 4:2:0-shaped: chroma is subsampled in both
+        // directions, so lr_uv_shift exists whenever a chroma plane restores.
+        true,
+    )
+}
+
+/// Subsampling-aware form of [`write_frame_header_full_lr_sb`].
+///
+/// `chroma_subsampled_xy` is C's `scs->subsampling_x && scs->subsampling_y`
+/// gate for the `lr_uv_shift` bit. It is true for 4:2:0 and false for 4:2:2
+/// and 4:4:4. The compatibility wrapper keeps the historical 4:2:0 behavior.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_frame_header_full_lr_sb_ss(
+    width: u32,
+    height: u32,
+    base_qindex: u8,
+    reduced_sh: bool,
+    monochrome: bool,
+    lf_levels: [u8; 4],
+    lf_sharpness: u8,
+    cdef: &CdefSignal,
+    enable_cdef: bool,
+    lr: &LrSignal,
+    sc: ScSignal,
+    chroma_q: Option<ChromaQSignal>,
+    delta_q_res: Option<u8>,
+    delta_lf: bool,
+    qm: Option<[u8; 3]>,
+    fgs: Option<&FilmGrainParams>,
+    tile_rows_log2: u8,
+    tile_cols_log2: u8,
+    tile_size_bytes_minus_1: u8,
+    sb_size: u32,
+    tx_mode_select: bool,
+    inter: Option<&InterSignal>,
+    chroma_subsampled_xy: bool,
+) -> Vec<u8> {
     let mut wb = frame_header_bits_lr(
         width,
         height,
@@ -1254,6 +1314,7 @@ pub fn write_frame_header_full_lr_sb(
         sb_size,
         tx_mode_select,
         inter,
+        chroma_subsampled_xy,
     );
     // This header is embedded in an OBU_FRAME: the spec requires
     // byte_alignment() (zero bits only) between frame_header and tile_group —
@@ -1411,6 +1472,7 @@ fn key_frame_header_bits(
         64,
         true, // tx_mode_select: the allintra arm's unconditional TX_MODE_SELECT
         None, // inter: this test wrapper is key-frame only
+        true, // legacy test wrapper: 4:2:0 lr_uv_shift presence
     )
 }
 

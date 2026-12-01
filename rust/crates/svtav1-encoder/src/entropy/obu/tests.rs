@@ -895,6 +895,7 @@ fn fh_cdef_params_absent_when_sequence_disables_cdef() {
             64,
             true,
             None,
+            true,
         );
         // Deliberately nonzero: even a real strength must vanish with the block.
         let off_cdef = CdefSignal {
@@ -925,6 +926,7 @@ fn fh_cdef_params_absent_when_sequence_disables_cdef() {
             64,
             true,
             None,
+            true,
         );
         assert_eq!(
             on.bit_offset - off.bit_offset,
@@ -932,6 +934,54 @@ fn fh_cdef_params_absent_when_sequence_disables_cdef() {
             "sequence-level CDEF disable must remove the whole cdef_params block"
         );
     }
+}
+
+#[test]
+fn fh_lr_uv_shift_is_absent_without_bidirectional_subsampling() {
+    let lr = LrSignal {
+        enabled: true,
+        frame_types: [1, 1, 1],
+        unit_size: 256,
+        uv_size_differs: false,
+    };
+    let args = |present: bool| {
+        frame_header_bits_lr(
+            64,
+            64,
+            30,
+            true,
+            false,
+            [0; 4],
+            0,
+            &CdefSignal {
+                damping: 3,
+                bits: 0,
+                strengths: vec![(0, 0)],
+            },
+            false,
+            &lr,
+            ScSignal::default(),
+            None,
+            None,
+            false,
+            None,
+            None,
+            0,
+            0,
+            0,
+            64,
+            true,
+            None,
+            present,
+        )
+    };
+    let subsampled = args(true);
+    let unsubsampled = args(false);
+    assert_eq!(
+        subsampled.bit_offset - unsubsampled.bit_offset,
+        1,
+        "4:4:4/4:2:2 must omit lr_uv_shift rather than shifting tx_mode"
+    );
 }
 
 #[test]
