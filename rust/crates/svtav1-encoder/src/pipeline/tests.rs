@@ -1394,6 +1394,7 @@ fn mainline_pd0_qm_isolation_keeps_identity_level_with_enable_qm() {
         None,
         None,
         0.0,
+        false,
     );
     let eval_qm = crate::pd0::pd0_pick_sb_partition_m6_eval(
         &grad,
@@ -1423,6 +1424,7 @@ fn mainline_pd0_qm_isolation_keeps_identity_level_with_enable_qm() {
         None,
         None,
         0.0,
+        false,
     );
     assert!(
         eval_id.cost != eval_qm.cost,

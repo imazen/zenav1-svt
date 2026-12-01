@@ -33,9 +33,10 @@
 //!   max-square TX at depth 0 with optional row subsampling (subres
 //!   step 1; gated per SB by `check_is_subres_safe` on the 64x64 DC
 //!   prediction), `svt_aom_quantize_b` at `qindex + 8`
-//!   (rate_est_ctrls.lpd0_qp_offset), frequency-domain SSE distortion
-//!   (coeff vs dequantized coeff over the packed <=32x32 region plus
-//!   `three_quad_energy`), coefficient rate `5000 + 100*eob`
+//!   (rate_est_ctrls.lpd0_qp_offset), frequency-domain distortion over the
+//!   packed <=32x32 region plus `three_quad_energy` — QM-PSNR weighted when
+//!   C's allintra `svt_use_qmpsnr(..., tx_search = false)` gate is active,
+//!   plain SSE otherwise — coefficient rate `5000 + 100*eob`
 //!   (`coeff_rate_est_lvl == 0`, product_coding_loop.c:4568), and
 //!   `full_cost = RDCOST(lambda, bits + skip_bits + part_none_bits,
 //!   dist)` (svt_aom_full_cost_pd0, rd_cost.c:1335).
@@ -695,6 +696,13 @@ struct Pd0Ctx<'a> {
     /// encode applies QM (`svt_aom_quantize_inv_quantize_light`). Consumed by
     /// [`tx_quant_core`]; when 15 the non-QM `quantize_b` runs (byte-inert).
     qm_level: u8,
+    /// C `svt_use_qmpsnr` as PD0's DCT_DCT luma `perform_tx_pd0` reads it
+    /// (`full_loop.c:688-704`, with `tx_search = false`): the caller's
+    /// pre-resolved `(allintra && enable_qmpsnr && using_qmatrix &&
+    /// qm_level < 15 && !lossless)`. It selects the weighted QM-PSNR
+    /// distortion matrix only; coefficient quantization still follows
+    /// `qm_level` either way.
+    qmpsnr: bool,
     lambda: u64,
     mode: Pd0Mode,
     lvl1: Option<&'a M6Pd0Tables>,
@@ -1136,6 +1144,7 @@ impl<'a> Pd0Ctx<'a> {
             bh,
             qindex_off,
             self.qm_level,
+            self.qmpsnr,
             0,
             10,
             self.sharpness,
@@ -1318,6 +1327,7 @@ impl<'a> Pd0Ctx<'a> {
             tx_h,
             qindex_off,
             self.qm_level,
+            self.qmpsnr,
             step,
             8,
             0,

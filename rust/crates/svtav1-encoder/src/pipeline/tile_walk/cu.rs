@@ -12,6 +12,7 @@ pub(super) fn encode_coding_unit(
     qindex_u: u8,
     qindex_v: u8,
     qm_levels: [u8; 3],
+    qmpsnr: bool,
     sc_arm: crate::sc_detect::ScArm,
     cli_qp: u8,
     picture_qp: u8,
@@ -134,6 +135,15 @@ pub(super) fn encode_coding_unit(
     } else {
         15
     };
+    // C `svt_use_qmpsnr(..., PLANE_Y, false)` for PD0. `perform_tx_pd0`
+    // always passes `tx_search = false`, so the video arm is unweighted even
+    // when its later transform-type search uses QM-PSNR; only an allintra,
+    // non-lossless, explicitly/auto-enabled frame receives the matrix.
+    let pd0_qmpsnr = reference == crate::reference::SvtReference::Ratchet
+        && qmpsnr
+        && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+        && !coded_lossless
+        && pd0_qm_level < 15;
     // Ghost Robot `2c66d9ea` — the `hbd` arm bundle every PD0 entry
     // takes (`hbd_md` effective → `input_frame16bit` source, `quants_bd`
     // at `static_config.sharpness`, `full_sb_lambda_md[EB_10_BIT_MD]`,
@@ -292,6 +302,7 @@ pub(super) fn encode_coding_unit(
                         Some(sb_md_full_lambda),
                         pd0_hbd,
                         ac_bias_eff,
+                        pd0_qmpsnr,
                     )
                 } else if matches!(sc_arm, crate::sc_detect::ScArm::Video { .. }) {
                     // The VIDEO arm's PD0, which is a different
@@ -420,6 +431,7 @@ pub(super) fn encode_coding_unit(
                         // (svt_aom_full_cost_pd0's lambda).
                         Some(sb_md_full_lambda),
                         ac_bias_eff,
+                        pd0_qmpsnr,
                     )
                 };
                 // The same per-SB variance map C's picture analysis
@@ -822,6 +834,7 @@ pub(super) fn encode_coding_unit(
                             Some(sb_md_full_lambda),
                             pd0_hbd,
                             ac_bias_eff,
+                            pd0_qmpsnr,
                         )
                     }
                 };
@@ -1002,6 +1015,7 @@ pub(super) fn encode_coding_unit(
                                     Some(sb_md_full_lambda),
                                     pd0_hbd,
                                     ac_bias_eff,
+                                    pd0_qmpsnr,
                                 )
                                 .max_min_picked(&mut mx, &mut mn);
                             }
@@ -1488,6 +1502,7 @@ pub(super) fn encode_coding_unit(
                                 Some(sb_md_full_lambda),
                                 pd0_hbd,
                                 ac_bias_eff,
+                                pd0_qmpsnr,
                             )
                         }
                     };
