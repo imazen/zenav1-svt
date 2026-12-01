@@ -369,6 +369,24 @@ pub struct M6Pd0Tables {
     none_bits_ctx0: u64,
     /// `skip_fac_bits[0][0]`.
     skip0_bits: u64,
+    /// Ratchet `svt_aom_full_cost_pd0` omits the PARTITION_NONE rate at
+    /// BLOCK_4X4; mainline 4.3.1's older approximation still charges it.
+    /// Applied to Ratchet stills. 4x4 is unreachable on tableless paths, so the flag
+    /// lives with the LVL_1 table chain that low-preset PD0 already uses.
+    omit_4x4_partition_none: bool,
+}
+
+impl M6Pd0Tables {
+    /// Apply Ratchet's square 4x4 partition-rate rule on the still path.
+    pub(crate) fn with_partition_rate_policy(
+        mut self,
+        reference: crate::reference::SvtReference,
+        arm: crate::sc_detect::ScArm,
+    ) -> Self {
+        self.omit_4x4_partition_none = reference == crate::reference::SvtReference::Ratchet
+            && matches!(arm, crate::sc_detect::ScArm::Allintra);
+        self
+    }
 }
 
 /// Build the PD0_LVL_1 tables for a frame (default CDFs at `qindex`).
@@ -433,6 +451,7 @@ pub fn build_m6_pd0_tables_from_ctx(
         horz_alike_split_bits,
         none_bits_ctx0,
         skip0_bits: skip_costs[0] as u64,
+        omit_4x4_partition_none: false,
     }
 }
 
@@ -997,6 +1016,19 @@ fn skip0_bits() -> u64 {
     crate::entropy::context::av1_cost_symbol(32768 - 1097) as u64
 }
 
+/// `svt_aom_full_cost_pd0`'s PARTITION_NONE term. Ratchet special-cases
+/// `BLOCK_4X4` because a 4x4 leaf cannot split and therefore carries no
+/// partition flag; mainline 4.3.1 keeps the older always-charge
+/// approximation. Every larger or rectangular leaf pays the context-0 NONE
+/// rate in both oracles.
+fn partition_none_bits_pd0(bw: usize, bh: usize, none0: u64, omit_4x4: bool) -> u64 {
+    if omit_4x4 && bw == 4 && bh == 4 {
+        0
+    } else {
+        none0
+    }
+}
+
 /// `SVTAV1_ETXF=<px>,<py>` drill pin, parsed once.
 #[cfg(feature = "std")]
 fn etxf_pin() -> Option<(usize, usize)> {
@@ -1163,7 +1195,14 @@ impl<'a> Pd0Ctx<'a> {
             );
         }
         let (skip0, none0) = self.skip0_none0_bits();
-        let rate = bits + skip0 + none0;
+        let rate = bits
+            + skip0
+            + partition_none_bits_pd0(
+                bw,
+                bh,
+                none0,
+                self.lvl1.is_some_and(|t| t.omit_4x4_partition_none),
+            );
         let cost = rdcost(self.lambda, rate, dist);
         #[cfg(feature = "std")]
         if crate::dbgenv::pd0dbg() {
@@ -1354,10 +1393,18 @@ impl<'a> Pd0Ctx<'a> {
             );
         }
         // svt_aom_full_cost_pd0: rate = coeff bits + skip(0) bits +
-        // PARTITION_NONE bits at context 0 — read from the LIVE
-        // `md_rate_est_ctx` (chained tables when the video arm passed them).
+        // PARTITION_NONE bits at context 0 (omitted only at BLOCK_4X4) — read
+        // from the LIVE `md_rate_est_ctx` (chained tables when the video arm
+        // passed them).
         let (skip0, none0) = self.skip0_none0_bits();
-        let rate = bits + skip0 + none0;
+        let rate = bits
+            + skip0
+            + partition_none_bits_pd0(
+                bw,
+                bh,
+                none0,
+                self.lvl1.is_some_and(|t| t.omit_4x4_partition_none),
+            );
         let cost = rdcost(self.lambda, rate, dist);
         // C `md_encode_block_pd0` (product_coding_loop.c:8429): with
         // `pd0_use_src_samples` FALSE, PD0 generates the block's RECON so the

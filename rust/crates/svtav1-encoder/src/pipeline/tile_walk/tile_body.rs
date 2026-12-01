@@ -122,9 +122,12 @@ pub(super) fn encode_one_tile_body(
     // port's `SVTAV1_PD0DBG` reported 2423, at the same
     // `coeff_rate_est_lvl` and the same eob — the whole gap was the
     // tables.
-    let pd0_frame_tables = |qindex: u8| match md_frame_cdfs {
-        Some(prev) => crate::pd0::build_m6_pd0_tables_from_ctx(&prev.fc, &prev.coeff),
-        None => crate::pd0::build_m6_pd0_tables(qindex),
+    let pd0_frame_tables = |qindex: u8| {
+        let tables = match md_frame_cdfs {
+            Some(prev) => crate::pd0::build_m6_pd0_tables_from_ctx(&prev.fc, &prev.coeff),
+            None => crate::pd0::build_m6_pd0_tables(qindex),
+        };
+        tables.with_partition_rate_policy(reference, sc_arm)
     };
     // M6 leaf funnel state (preset 6, 4:2:0 still): decision-phase
     // chroma recon planes + neighbor-context state + rate tables.
