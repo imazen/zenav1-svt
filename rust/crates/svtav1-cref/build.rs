@@ -424,11 +424,25 @@ fn globalized_symbols_present(objcopy: &Path, obj: &Path, syms: &[&str]) -> Resu
     }
 }
 
+/// Drop the previous oracle selection's generated statics before probing this one.
+///
+/// Cargo reuses one build-script OUT_DIR when `SVT_ORACLE` changes inside a target
+/// directory. The directory stays on the link-search path for every statics group,
+/// so an archive left there by the ratchet object tree can satisfy `-lpd_statics`
+/// even when the current mainline build meant to use the fallback beside
+/// `Bin/Release/libSvtAv1Enc.a`. The two objects are not ABI-compatible; removing
+/// the stale outputs is what keeps oracle selection deterministic.
+fn clear_statics_outputs(out_dir: &Path, object: &str, archive: &str) {
+    let _ = fs::remove_file(out_dir.join(object));
+    let _ = fs::remove_file(out_dir.join(archive));
+}
+
 #[must_use]
 fn link_globalized_pd_statics(build_dir: &Path, out_dir: &Path) -> bool {
     println!("cargo:rustc-check-cfg=cfg(picstruct_statics)");
     println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_PICSTRUCT_STATICS");
     println!("cargo:rerun-if-env-changed=LLVM_OBJCOPY");
+    clear_statics_outputs(out_dir, "pd_process_globalized.o", "libpd_statics.a");
 
     // ONLY functions whose compiled ABI has been checked against the source
     // signature belong here. Globalizing makes a symbol linkable; it does NOT
@@ -548,6 +562,7 @@ fn link_globalized_pd_statics(build_dir: &Path, out_dir: &Path) -> bool {
 fn link_globalized_rc_vbr_statics(build_dir: &Path, out_dir: &Path) -> bool {
     println!("cargo:rustc-check-cfg=cfg(rc_vbr_statics)");
     println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_RC_VBR_STATICS");
+    clear_statics_outputs(out_dir, "rc_vbr_cbr_globalized.o", "librc_vbr_statics.a");
 
     // Every name here had its PROLOGUE DISASSEMBLED against the source
     // signature before being added (`otool -tV rc_vbr_cbr.c.o`, macOS arm64,
@@ -687,6 +702,11 @@ fn link_globalized_rc_vbr_statics(build_dir: &Path, out_dir: &Path) -> bool {
 fn link_globalized_enc_dec_statics(build_dir: &Path, out_dir: &Path) -> bool {
     println!("cargo:rustc-check-cfg=cfg(enc_dec_statics)");
     println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_ENC_DEC_STATICS");
+    clear_statics_outputs(
+        out_dir,
+        "enc_dec_process_globalized.o",
+        "libenc_dec_statics.a",
+    );
 
     const SYMS: [&str; 1] = ["aom_ssim2"];
 
@@ -780,6 +800,7 @@ fn link_globalized_enc_dec_statics(build_dir: &Path, out_dir: &Path) -> bool {
 fn link_globalized_me_statics(c_root: &Path, defs: &[String], out_dir: &Path) -> bool {
     println!("cargo:rustc-check-cfg=cfg(me_statics)");
     println!("cargo:rerun-if-env-changed=SVT_CREF_REQUIRE_ME_STATICS");
+    clear_statics_outputs(out_dir, "motion_estimation_globalized.o", "libme_statics.a");
 
     const SYMS: [&str; 2] = ["hme_level_2", "check_00_center"];
 
