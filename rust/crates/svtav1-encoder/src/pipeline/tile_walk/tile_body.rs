@@ -1141,6 +1141,18 @@ pub(super) fn encode_one_tile_body(
             {
                 f.lambda10 = sb_md_full_lambda10;
             }
+            // C's effective-hbd leaf stages read `full_lambda_md[EB_10_BIT_MD]`,
+            // which `svt_aom_mode_decision_configure_sb` derives at the same
+            // planned SB qindex as the `full_sb_lambda_md` snapshot before any
+            // per-block tune scaling (md_process.c:753-793). Keep that value on
+            // the funnel frame whenever the bd10 full-RD path is active; zero
+            // remains the fallback outside the established envelope.
+            if need_full_lambda10
+                && sb_inter_lambda.is_none()
+                && let Some(f) = fun_frame.as_mut()
+            {
+                f.lambda10 = sb_md_full_lambda10;
+            }
 
             let ref_ctx = ref_frame_data.map(|rf| crate::partition::RefFrameCtx {
                 y_padded: ref_padded.map(|p| &p.y),

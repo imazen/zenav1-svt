@@ -692,7 +692,12 @@ pub(crate) fn evaluate_leaf(
             // ssim override already carries as the per-block scale of
             // `pic_full_lambda[1]` when that tune runs. The still full-RD
             // arm keeps the kf-chain lambda.
-            lambda: if mds3_hbd {
+            lambda: if frame.lambda10 != 0 {
+                // The per-SB `full_lambda_md[EB_10_BIT_MD]` threaded for the
+                // active bd10 MD surface. On SSIM/Tune-IQ leaves the frame
+                // copy above has already applied C's per-block scale; on the
+                // untuned still full-RD path it is the same planned-SB value
+                // as `full_sb_lambda_md[EB_10_BIT_MD]`.
                 frame.lambda10
             } else {
                 lambda_bd10_full
