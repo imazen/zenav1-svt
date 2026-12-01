@@ -71,6 +71,15 @@ pub(crate) struct TxGate {
     /// is what keeps evaluation coefficients unnormalized — the phase
     /// C's winner selection actually saw.
     pub enc_pass: bool,
+    /// C `svt_aom_quantize_inv_quantize`'s encode-pass chroma light-RDOQ
+    /// (full_loop.c:2153-2168) exists only in the Ratchet fork — mainline
+    /// svt-av1 has no `light_rdoq` at all. FALSE on mainline and on every
+    /// mode-decision call.
+    pub hdr_fork: bool,
+    /// C `static_config.noise_norm_strength` — fork-only (mainline svt-av1
+    /// has no noise normalization at all), 0 outside the fork. Arms the
+    /// encode-pass luma noise normalization in the bd10 tx unit.
+    pub noise_norm_strength: u8,
     /// C `svt_use_qmpsnr`'s `tx_search` input. Only `tx_type_search` sets it;
     /// full-loop MD and the encode pass rely on `scs->allintra` instead.
     pub tx_search: bool,
@@ -2162,6 +2171,13 @@ pub(crate) struct TxUnitOutHbd {
     /// Coefficient bits (or skip-txb bits when `eob == 0`), matching
     /// [`TxUnitOut::bits`]. ZERO unless [`TxRdArgs`] was passed.
     pub bits: i32,
+    /// Diagnostic metadata for the active encode-pass RDOQ: the fp-quantized
+    /// pre-trellis EOB, whether the fork's chroma light-RDOQ row fired, and
+    /// the effective multiplier handed to `optimize_b`. Zero/false when no
+    /// trellis ran.
+    pub pre_trellis_eob: u16,
+    pub light_rdoq: bool,
+    pub rdoq_rdmult: i64,
 }
 
 /// Opt-in RD outputs for [`tx_unit_hbd`].
@@ -2556,6 +2572,7 @@ pub(super) fn tx_unit_hbd_screened(
     } else {
         None
     };
+    let mut rdoq_diag = (0u16, false, 0i64);
     let eob = if do_rdoq && !coded_lossless {
         let mut e = match qm {
             Some((wt, iwt)) => crate::qm::quantize_fp_hbd_qm(
@@ -2580,6 +2597,23 @@ pub(super) fn tx_unit_hbd_screened(
         if e != 0 {
             let (cut_off_num, cut_off_denum) = crate::quant::rdoq_cutoffs(rdoq_level);
             let tx_class = cc::TX_TYPE_TO_CLASS[tx_type];
+            // C `svt_aom_quantize_inv_quantize`'s encode-pass chroma light-RDOQ
+            // (full_loop.c:2153-2168): low-DC chroma blocks re-run the trellis
+            // with the rate weight cut to 10/100 so coefficients are not
+            // decimated into color blotching. Computed on the INITIAL fp
+            // coefficients, before `optimize_b` — exactly like the u8 still
+            // path (`quant.rs`'s `quantize_inv_quantize_still`). Ratchet-only;
+            // mode-decision callers never arm `gate.enc_pass`.
+            let n_coeffs = (cc::txb_wide(c_tx) * cc::txb_high(c_tx)) as u32;
+            let light_rdoq = crate::quant::light_rdoq_low_dc_chroma(
+                gate.hdr_fork,
+                gate.enc_pass,
+                tx_type == 9,
+                plane_type,
+                qcoeff[scan[0] as usize],
+                e,
+                n_coeffs,
+            );
             let o = crate::quant::OptimizeCtx {
                 txb_costs: rates.coeff.txb(cc::txsize_entropy_ctx(c_tx), plane_type),
                 eob_costs: &rates.coeff.eob[cc::TXSIZE_LOG2_MINUS4[c_tx]][plane_type],
@@ -2587,7 +2621,7 @@ pub(super) fn tx_unit_hbd_screened(
                     lambda as u32,
                     plane_type,
                     sharpness,
-                    false,
+                    light_rdoq,
                     sharp_tx_active && plane_type == 0,
                     allintra_rd_mult,
                     is_inter,
@@ -2616,6 +2650,7 @@ pub(super) fn tx_unit_hbd_screened(
                 cut_off_num,
                 cut_off_denum,
             };
+            rdoq_diag = (e, light_rdoq, o.rdmult);
             crate::quant::optimize_b(&packed, &mut qcoeff, &mut dqcoeff, &mut e, scan, qt, &o);
         }
         e
@@ -2643,6 +2678,27 @@ pub(super) fn tx_unit_hbd_screened(
             ),
         }
     };
+
+    // [SVT_HDR_MODE] fork noise normalization — encode-pass luma, non-IDTX,
+    // after ALL quantization/RDOQ and before reconstruction (C
+    // `svt_aom_quantize_inv_quantize` tail, full_loop.c:2206). Ratchet-only;
+    // `gate.enc_pass` is the bypass-adjusted activity flag, so at M8+ (where
+    // C ships mode-decision coefficients directly) this never fires.
+    let mut eob = eob;
+    if gate.noise_norm_strength > 0 && gate.enc_pass && plane_type == 0 && eob != 0 && tx_type != 9
+    {
+        crate::noise_norm::perform_noise_normalization(
+            &qt.dequant,
+            qm.map(|(_, iwt)| iwt),
+            &packed,
+            &mut qcoeff,
+            &mut dqcoeff,
+            &mut eob,
+            scan,
+            c_tx,
+            gate.noise_norm_strength,
+        );
+    }
 
     // 10-bit reconstruction (pred + inverse residual, clipped to [0, 2^bd-1]).
     let mut recon = vec![0u16; n];
@@ -2827,6 +2883,9 @@ pub(super) fn tx_unit_hbd_screened(
         dist,
         dist_pred,
         bits,
+        pre_trellis_eob: rdoq_diag.0,
+        light_rdoq: rdoq_diag.1,
+        rdoq_rdmult: rdoq_diag.2,
     })
 }
 

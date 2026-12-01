@@ -9,6 +9,10 @@ impl EncodePipeline {
         sharpness: i8,
         // C `svt_av1_optimize_b`'s sharp-tx arm — see `Bd10LumaFrame`.
         sharp_tx_active: bool,
+        // Ratchet-fork frame — see `Bd10LumaFrame::hdr_fork`.
+        hdr_fork: bool,
+        // C `static_config.noise_norm_strength` — see `Bd10LumaFrame`.
+        noise_norm_strength: u8,
         tune: u8,
         last_recon10_y: &mut Option<Vec<u16>>,
         last_recon10_uv: &mut Option<(Vec<u16>, Vec<u16>)>,
@@ -49,6 +53,15 @@ impl EncodePipeline {
         inter_md_frame: Option<crate::inter_md_arm::InterMdFrame<'_>>,
         sb_inter_lambda: Option<Vec<crate::pd0::SbInterLambda>>,
         sb_enc_rdoq: Vec<bool>,
+        // Signaled per-SB delta-q plan, its frame-header presence flag, and
+        // the frame chroma AC deltas. The encode pass must use the same
+        // quantizers the coefficient writer signals.
+        sb_qindex_plan: Option<&[u8]>,
+        fh_delta_q_present: bool,
+        chroma_ac_deltas: (i8, i8),
+        // C active-EncDec SSIM/IQ/MS-SSIM rdmult input, supplied only when
+        // TPL block-lambda tuning is absent.
+        ssim_rdmult: Option<&crate::tune::SsimRdmult>,
         all_trees: &mut [crate::partition::PartitionTree],
     ) -> Result<(), whereat::prelude::At<EncodeError>> {
         if bit_depth == 10 {
@@ -137,8 +150,22 @@ impl EncodePipeline {
             //   `is_encode_pass` quantize calls, and the MD-side `lam`
             //   equals the 10-bit chain exactly.
             // Either way the coded coefficients are a 10-bit re-quantize of
-            // the committed TUs, so the post-pass runs in both modes.
-            let bd10_postpass_runs = !bd10_full_rd
+            // the committed TUs, so the post-pass runs in both modes. On the
+            // full-RD arm the ordinary post-pass is redundant when EncDec is
+            // bypassed — MDS3 already quantized at true 10-bit — but when
+            // `hdr_fork` says C's encode pass is ACTIVE this same walk is the
+            // missing bd10 encode pass: it re-predicts on the evolving 10-bit
+            // recon canvas and applies the encode-pass-only quantization arms.
+            // Enable that overlap only on the verified allintra arm for now;
+            // video key frames need the same C architecture, but their funnel
+            // state and parity gates are a separate measured surface.
+            let bd10_allintra_encpass = hdr_fork
+                && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+                // Coded-lossless color is already native full-RD: its 4x4
+                // WHT leaf/chroma paths are not representable by this
+                // level-only overlap. Keep the committed full-RD result.
+                && !coded_lossless;
+            let bd10_postpass_runs = (!bd10_full_rd || bd10_allintra_encpass)
                 && all_trees
                     .iter()
                     .all(|t| bd10_tree_supported(t, bd10_edge_filter, coded_lossless));
@@ -243,6 +270,53 @@ impl EncodePipeline {
                 // commitment is collected into this set on the way through.
                 let mut committed_skip: alloc::collections::BTreeSet<(u32, u32)> =
                     alloc::collections::BTreeSet::new();
+                // Key/allintra frames have no inter lambda map, but C still
+                // recomputes `full_lambda_md[EB_10_BIT_MD]` per SB when
+                // delta-q is signaled. Build that map with the same tuned KF
+                // chain the mode-decision walk uses; inter frames keep their
+                // existing measured map.
+                let sb_key_lambda10 = if sb_inter_lambda.is_none() && fh_delta_q_present && is_key {
+                    sb_qindex_plan.map(|plan| {
+                        let tune_iq = tune == crate::tune::TUNE_IQ;
+                        let hdr_iq_lambda_weight = if tune_iq {
+                            Some(crate::tune::iq_lambda_weight(picture_qp as u32))
+                        } else if preset <= -1 {
+                            Some(0)
+                        } else {
+                            None
+                        };
+                        let lw_opt = match (hdr_iq_lambda_weight, lw_bump) {
+                            (Some(w), b) => Some(w + b),
+                            (None, 0) => None,
+                            (None, b) => Some(crate::pd0::frame_lambda_weight_for_preset(
+                                preset,
+                                picture_qp as u32,
+                                false,
+                                b,
+                            )),
+                        };
+                        plan.iter()
+                            .map(|&sbq| {
+                                let qdiff = i32::from(sbq) - i32::from(base_qindex);
+                                crate::pd0::SbInterLambda {
+                                    full_8bit: 0,
+                                    fast_8bit: 0,
+                                    me_qdiff: qdiff,
+                                    full_10bit: crate::pd0::kf_full_lambda_bd10_tuned(
+                                        sbq,
+                                        picture_qp as u32,
+                                        md_alt_lambda_factors,
+                                        qdiff,
+                                        lw_opt,
+                                    ),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                } else {
+                    None
+                };
+                let sb_lambda10_pass = sb_inter_lambda.as_deref().or(sb_key_lambda10.as_deref());
                 let recon10 = bd10_reencode_luma(
                     all_trees,
                     sb_cols,
@@ -264,6 +338,8 @@ impl EncodePipeline {
                     qmpsnr_encode,
                     sharpness,
                     sharp_tx_active,
+                    hdr_fork,
+                    noise_norm_strength,
                     // The DPB's reference pictures, whose 10-bit twin the INTER
                     // arm predicts from. `None` on a key frame, where no leaf
                     // can be inter.
@@ -274,12 +350,15 @@ impl EncodePipeline {
                     // md_config_process.c:292) — same source as `fun_rates`.
                     primary_ref_cdfs.as_deref(),
                     &mut committed_skip,
+                    sb_qindex_plan,
+                    fh_delta_q_present,
                     // Per-SB `full_lambda_md[EB_10_BIT_MD]` — C's encode pass
                     // re-runs `av1_lambda_assign_md` for every superblock
                     // (mode_decision_configure_sb), so the RDOQ lambda varies
                     // by SB through `me_q_index - base_q_idx` even with
                     // `delta_q_present == 0`.
-                    sb_inter_lambda.as_deref(),
+                    sb_lambda10_pass,
+                    ssim_rdmult,
                     // Per-SB `rdoq_ctrls->enabled` — the light-PD1 encode arm
                     // can turn RDOQ off where `pcs->rdoq_level` kept it
                     // (`sig_deriv_enc_dec_light_pd1_default`, lpd1 > L4 →
@@ -368,6 +447,8 @@ impl EncodePipeline {
                         cq.rdoq_level,
                         lambda_bd10,
                         cq.allintra_rd_mult,
+                        hdr_fork,
+                        noise_norm_strength,
                         matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
                         postpass_real_ctx,
                         bd10_edge_filter,
@@ -378,7 +459,11 @@ impl EncodePipeline {
                         inter_md_frame.as_ref().map(|f| &f.padded_by_ref),
                         primary_ref_cdfs.as_deref(),
                         &committed_skip,
-                        sb_inter_lambda.as_deref(),
+                        sb_qindex_plan,
+                        fh_delta_q_present,
+                        chroma_ac_deltas,
+                        sb_lambda10_pass,
+                        ssim_rdmult,
                         Some(&sb_enc_rdoq),
                     )?;
                     // Crop the SB-extent canvases to the in-frame planes every

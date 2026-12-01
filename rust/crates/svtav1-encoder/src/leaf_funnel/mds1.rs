@@ -707,5 +707,8 @@ fn lossless_mds1_txbs_hbd(
         dist_pred: dist_pred_total,
         bits: bits_total as i32,
         cul: 0,
+        pre_trellis_eob: 0,
+        light_rdoq: false,
+        rdoq_rdmult: 0,
     }
 }

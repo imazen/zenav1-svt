@@ -149,6 +149,34 @@ fn plane_rd_mult_matches_c() {
     );
 }
 
+/// Ratchet tuned-RDOQ arithmetic (`full_loop.c`, `rweight=10` light-RDOQ
+/// arm). Lambda 337568 is the measured Tune-IQ bd10 post-pass lambda in the
+/// light-RDOQ witness. Product stills select the allintra intra-chroma row
+/// (`plane_rd_mult` weight 13), not the legacy video weight-20 row. At
+/// resolved sharpness 7 the normal multiplier is 34284 and the low-DC
+/// sparse-chroma light-RDOQ multiplier is exactly one tenth, 3428.
+#[test]
+fn tuned_light_rdoq_rdmult_matches_c() {
+    assert_eq!(
+        rdoq_rdmult_full(337568, 1, 7, false, false, true, false),
+        34284
+    );
+    assert_eq!(
+        rdoq_rdmult_full(337568, 1, 7, true, false, true, false),
+        3428
+    );
+    // The sharpness the bd10 post-pass used to hard-code priced the same
+    // light-RDOQ chroma TU 32x higher (109,710), which is the regression
+    // this value pins against.
+    assert_eq!(
+        rdoq_rdmult_full(337568, 1, 0, true, false, true, false),
+        109710
+    );
+    assert!(light_rdoq_low_dc_chroma(true, true, false, 1, 1, 1, 16));
+    assert!(!light_rdoq_low_dc_chroma(true, true, false, 1, 5, 1, 16));
+    assert!(!light_rdoq_low_dc_chroma(true, false, false, 1, 1, 1, 16));
+}
+
 /// COEFFLVL captures: g64 pav=5425 -> HIGH/NORMAL/NORMAL at qp
 /// 20/40/55; g128 pav=1483 -> LOW at qp 20. Thresholds 42/85/255.
 #[test]
