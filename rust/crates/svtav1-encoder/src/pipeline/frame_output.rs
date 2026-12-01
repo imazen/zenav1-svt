@@ -286,7 +286,7 @@ impl EncodePipeline {
             // base_qindex is the SAME value used for quantization, CDF
             // bucket selection and the deblock picker above — the decoder's
             // dequant/CDF init must match the encoder's exactly.
-            let fh_bytes = crate::entropy::obu::write_frame_header_full_lr_sb(
+            let fh_bytes = crate::entropy::obu::write_frame_header_full_lr_sb_ss(
                 self.width,
                 self.height,
                 base_qindex,
@@ -390,6 +390,16 @@ impl EncodePipeline {
                 frame_tx_mode_select,
                 // `None` on a key frame -> exactly the previous bit layout.
                 inter_signal.as_ref(),
+                // C gates the lr_uv_shift bit on subsampling in BOTH directions.
+                // At 4:4:4 no such bit exists; emitting it makes the decoder
+                // consume it as tx_mode and infer TX_MODE_LARGEST, after which
+                // the real tx-depth symbols desynchronize the tile.
+                {
+                    let fmt = self
+                        .chroma_format
+                        .unwrap_or(svtav1_types::chroma::ChromaFormat::Yuv420);
+                    fmt.subsampling_x() != 0 && fmt.subsampling_y() != 0
+                },
             );
             // Diagnostic (SVTAV1_FHDUMP=<path>): dump the raw frame-header
             // bytes (the OBU_FRAME payload prefix before tile data — the FH

@@ -39,6 +39,10 @@ pub(super) fn frame_header_bits_lr(
     tx_mode_select: bool,
     // `None` -> KEY_FRAME, the historical layout. `Some(..)` -> INTER_FRAME.
     inter: Option<&InterSignal>,
+    // Whether the sequence subsamples chroma in BOTH directions. C gates the
+    // `lr_uv_shift` bit on `subsampling_x && subsampling_y`; at 4:4:4 (and
+    // 4:2:2) no such bit exists, and writing one shifts tx_mode out of place.
+    chroma_subsampled_xy: bool,
 ) -> BitWriter {
     let mut wb = BitWriter::new();
 
@@ -459,7 +463,7 @@ pub(super) fn frame_header_bits_lr(
                 wb.write_bit(lr.unit_size > 128);
             }
         }
-        if !chroma_none {
+        if !chroma_none && chroma_subsampled_xy {
             wb.write_bit(lr.uv_size_differs);
         }
     }
