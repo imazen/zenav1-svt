@@ -49,6 +49,11 @@ pub fn pd0_pick_sb_partition(
     // C's `svt_psy_adjust_rate_light` subtraction on the PD0 coeff
     // bits inside `perform_tx_pd0`. 0.0 under mainline.
     ac_bias_eff: f64,
+    // C `svt_use_qmpsnr` for this allintra PD0 luma transform
+    // (`tx_search = false`, DCT_DCT): already conjuncted with the frame's
+    // allintra/non-lossless state by the caller. False on video and on
+    // mainline/QM-off, where the distortion remains unweighted.
+    qmpsnr: bool,
 ) -> Pd0Tree {
     let vars = match stale_vars {
         Some(v) => *v,
@@ -76,6 +81,7 @@ pub fn pd0_pick_sb_partition(
         // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
         // whenever using_qmatrix, on the 8-bit arm too.
         qm_level,
+        qmpsnr,
         lambda,
         mode,
         lvl1: None,
@@ -200,6 +206,11 @@ pub fn pd0_pick_sb_partition_lvl0(
     // C's `svt_psy_adjust_rate_light` subtraction on the PD0 coeff
     // bits inside `perform_tx_pd0`. 0.0 under mainline.
     ac_bias_eff: f64,
+    // C `svt_use_qmpsnr` for this allintra PD0 luma transform
+    // (`tx_search = false`, DCT_DCT): already conjuncted with the frame's
+    // allintra/non-lossless state by the caller. False on video and on
+    // mainline/QM-off, where the distortion remains unweighted.
+    qmpsnr: bool,
 ) -> Pd0Tree {
     let vars = match stale_vars {
         Some(v) => *v,
@@ -230,6 +241,7 @@ pub fn pd0_pick_sb_partition_lvl0(
         qp,
         qindex,
         qm_level: hbd.as_ref().map_or(qm_level, |h| h.qm_level),
+        qmpsnr,
         lambda,
         mode: Pd0Mode::Lvl0,
         lvl1: None,
@@ -324,6 +336,11 @@ pub fn pd0_pick_sb_partition_m6(
     // C's `svt_psy_adjust_rate_light` subtraction on the PD0 coeff
     // bits inside `perform_tx_pd0`. 0.0 under mainline.
     ac_bias_eff: f64,
+    // C `svt_use_qmpsnr` for this allintra PD0 luma transform
+    // (`tx_search = false`, DCT_DCT): already conjuncted with the frame's
+    // allintra/non-lossless state by the caller. False on video and on
+    // mainline/QM-off, where the distortion remains unweighted.
+    qmpsnr: bool,
 ) -> Pd0Tree {
     let vars = match stale_vars {
         Some(v) => *v,
@@ -345,6 +362,7 @@ pub fn pd0_pick_sb_partition_m6(
         // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
         // whenever using_qmatrix, on the 8-bit arm too.
         qm_level,
+        qmpsnr,
         lambda,
         mode: Pd0Mode::Lvl1,
         lvl1: Some(tables),
@@ -534,6 +552,11 @@ pub(crate) fn pd0_pick_sb_partition_m6_eval(
     // C's `svt_psy_adjust_rate_light` subtraction on the PD0 coeff
     // bits inside `perform_tx_pd0`. 0.0 under mainline.
     ac_bias_eff: f64,
+    // C `svt_use_qmpsnr` for this allintra PD0 luma transform
+    // (`tx_search = false`, DCT_DCT): already conjuncted with the frame's
+    // allintra/non-lossless state by the caller. False on video and on
+    // mainline/QM-off, where the distortion remains unweighted.
+    qmpsnr: bool,
 ) -> Pd0Eval {
     let vars = match stale_vars {
         Some(v) => *v,
@@ -580,6 +603,7 @@ pub(crate) fn pd0_pick_sb_partition_m6_eval(
         // `svt_aom_quantize_inv_quantize_light` reads the frame luma QM
         // whenever using_qmatrix (full_loop.c:1300), on the 8-bit arm too.
         qm_level: hbd.map_or(qm_level, |h| h.qm_level),
+        qmpsnr,
         lambda,
         mode,
         lvl1: Some(tables),
@@ -930,6 +954,10 @@ pub fn pd0_pick_sb_partition_video_eval(
         qp,
         qindex,
         qm_level,
+        // `svt_use_qmpsnr(..., tx_search = false)` is false on this arm:
+        // `pcs->scs->allintra` is false for a video sequence even on its
+        // key frame. QM still quantizes coefficients through `qm_level`.
+        qmpsnr: false,
         lambda,
         mode,
         lvl1: Some(tables),

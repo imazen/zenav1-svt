@@ -372,6 +372,7 @@ pub(super) fn tx_quant_core(
     tx_h: usize,
     qindex_off: u8,
     qm_level: u8,
+    qmpsnr: bool,
     subres_step: u32,
     bit_depth: u8,
     sharpness: i8,
@@ -495,9 +496,25 @@ pub(super) fn tx_quant_core(
         }
     };
 
-    // svt_aom_picture_full_distortion32_bits_single: freq-domain SSE
-    // (or plain coeff energy when eob == 0) over the packed region.
-    let mut dist = if eob > 0 {
+    // svt_aom_picture_full_distortion32_bits_single_facade: Ratchet's
+    // QM-PSNR path weights the frequency-domain error by the row-major
+    // matrix; otherwise it is the plain 32-bit SSE / cbf-zero energy.
+    let weights = qmpsnr
+        .then(|| crate::qm::qmpsnr_weights(usize::from(qm_level), false, c_tx_size))
+        .flatten();
+    let mut dist = if let Some(w) = weights.as_deref() {
+        crate::qm::qm_full_distortion(
+            &s.coeffs[..used],
+            &s.dqcoeff[..used],
+            packed_w,
+            packed_w,
+            packed_h,
+            u32::from(eob),
+            Some(w),
+            packed_w,
+        )
+        .0
+    } else if eob > 0 {
         svtav1_dsp::residual::sse_i32(&s.coeffs[..used], &s.dqcoeff[..used])
     } else {
         energy(&s.coeffs, packed_w, packed_w, packed_h)

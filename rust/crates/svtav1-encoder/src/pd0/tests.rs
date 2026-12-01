@@ -131,6 +131,7 @@ fn lvl0_block_costs_match_c() {
         qp: 20,
         qindex: 80,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(80, 20) as u64,
         mode: Pd0Mode::Lvl0,
         coeff_rate_est_lvl: 0,
@@ -200,6 +201,7 @@ fn lvl0_gradient64_tree_matches_c() {
         None,
         None,
         0.0,
+        false,
     );
     assert_eq!(tree.leaf_sizes(), vec![32, 32, 32, 32]);
     // q40 / q55 keep the same 4x32 shape here (the parent still wins);
@@ -222,6 +224,7 @@ fn lvl0_gradient64_tree_matches_c() {
         None,
         None,
         0.0,
+        false,
     );
     assert_eq!(t55.leaf_sizes(), vec![64]);
 }
@@ -269,6 +272,7 @@ fn lvl5_block_costs_match_c_q40() {
         qp: 40,
         qindex: 160,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(160, 40) as u64,
         mode: Pd0Mode::Lvl5,
         coeff_rate_est_lvl: 0,
@@ -329,6 +333,7 @@ fn lvl5_block_costs_match_c_q55_with_subres() {
         qp: 55,
         qindex: 220,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(220, 55) as u64,
         mode: Pd0Mode::Lvl5,
         coeff_rate_est_lvl: 0,
@@ -431,6 +436,7 @@ fn gradient64_trees_match_c() {
         64,
         None,
         0.0,
+        false,
     );
     assert_eq!(t20.leaf_sizes(), vec![16; 16]);
     // q40 (qindex 160): LVL_5, max 32 -> forced SPLIT at 64, all four
@@ -451,6 +457,7 @@ fn gradient64_trees_match_c() {
         64,
         None,
         0.0,
+        false,
     );
     assert_eq!(t40.leaf_sizes(), vec![32; 4]);
     // q55 (qindex 220): LVL_5, 64 in set and PARENT wins outright.
@@ -470,6 +477,7 @@ fn gradient64_trees_match_c() {
         64,
         None,
         0.0,
+        false,
     );
     assert_eq!(t55, Pd0Tree::Leaf(64));
     // Uniform: LVL_5 with zero residual everywhere -> 64x64 NONE.
@@ -490,8 +498,81 @@ fn gradient64_trees_match_c() {
         64,
         None,
         0.0,
+        false,
     );
     assert_eq!(tu, Pd0Tree::Leaf(64));
+}
+
+#[test]
+fn tx_quant_core_qmpsnr_gate_and_packed_geometry() {
+    for (bw, bh) in [(16usize, 16usize), (32, 32), (16, 8), (8, 16), (64, 64)] {
+        let n = bw * bh;
+        let mut scratch = Pd0Scratch::default();
+        scratch.residual.resize(n, 0);
+        for i in 0..n {
+            let r = i / bw;
+            let c = i % bw;
+            scratch.residual[i] = (((r * 37 + c * 91 + bw * 13 + bh * 7) % 211) as i16) - 105;
+        }
+        let (eob_weighted, dist_weighted, c_tx) =
+            tx_quant_core(&mut scratch, bw, bh, 131, 6, true, 0, 8, 0);
+        let used = bw.min(32) * bh.min(32);
+        let qcoeff = scratch.qcoeff[..used].to_vec();
+        let dqcoeff = scratch.dqcoeff[..used].to_vec();
+        let coeffs = scratch.coeffs[..used].to_vec();
+        let (eob_plain, dist_plain, c_tx_plain) =
+            tx_quant_core(&mut scratch, bw, bh, 131, 6, false, 0, 8, 0);
+        assert_eq!(c_tx_plain, c_tx);
+        assert_eq!(eob_plain, eob_weighted);
+        assert_eq!(&scratch.qcoeff[..used], &qcoeff[..]);
+        assert_eq!(&scratch.dqcoeff[..used], &dqcoeff[..]);
+
+        if bw <= 32 && bh <= 32 {
+            let pw = bw.min(32);
+            let ph = bh.min(32);
+            let weights = crate::qm::qmpsnr_weights(6, false, c_tx).expect("active qm level");
+            let mut weighted = 0u64;
+            let mut plain = 0u64;
+            for y in 0..ph {
+                for x in 0..pw {
+                    let i = y * pw + x;
+                    let diff = i64::from(coeffs[i]) - i64::from(dqcoeff[i]);
+                    plain += (diff * diff) as u64;
+                    if eob_weighted != 0 {
+                        let wdiff = diff * i64::from(weights[i]);
+                        weighted += ((wdiff * wdiff + (1i64 << 9)) >> 10) as u64;
+                    } else {
+                        let ediff = i64::from(coeffs[i]) * i64::from(weights[i]);
+                        weighted += ((ediff * ediff + (1i64 << 9)) >> 10) as u64;
+                    }
+                }
+            }
+            if eob_weighted == 0 {
+                plain = 0;
+                for (i, &co) in coeffs.iter().enumerate() {
+                    let _ = i;
+                    let diff = i64::from(co);
+                    plain += (diff * diff) as u64;
+                }
+            }
+            let shift = (1 - TX_SCALE_TAB[c_tx]) * 2;
+            for (actual, expected, label) in [
+                (dist_weighted, weighted, "weighted"),
+                (dist_plain, plain, "plain"),
+            ] {
+                let expected = if shift < 0 {
+                    expected << (-shift)
+                } else {
+                    expected >> shift
+                };
+                assert_eq!(actual, expected, "{label} {bw}x{bh}");
+            }
+        }
+        assert_ne!(
+            dist_weighted, dist_plain,
+            "QM-PSNR must change distortion while leaving quantizer output unchanged at {bw}x{bh}"
+        );
+    }
 }
 
 /// PD0_LVL_1 per-block costs pinned from the instrumented M6 run
@@ -514,6 +595,7 @@ fn lvl1_block_costs_match_c() {
         qp: 55,
         qindex: 220,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(220, 55) as u64,
         mode: Pd0Mode::Lvl1,
         coeff_rate_est_lvl: 1,
@@ -570,6 +652,7 @@ fn lvl1_block_costs_match_c() {
         qp: 40,
         qindex: 160,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(160, 40) as u64,
         mode: Pd0Mode::Lvl1,
         coeff_rate_est_lvl: 1,
@@ -622,6 +705,7 @@ fn lvl1_block_costs_match_c() {
         qp: 20,
         qindex: 80,
         qm_level: 15,
+        qmpsnr: false,
         lambda: kf_full_lambda_8bit(80, 20) as u64,
         mode: Pd0Mode::Lvl1,
         coeff_rate_est_lvl: 1,
@@ -685,6 +769,7 @@ fn m6_gradient64_trees_match_c() {
         None,
         64,
         0.0,
+        false,
     );
     assert_eq!(t20.leaf_sizes(), vec![32; 4]);
     let t40 = pd0_pick_sb_partition_m6(
@@ -704,6 +789,7 @@ fn m6_gradient64_trees_match_c() {
         None,
         64,
         0.0,
+        false,
     );
     assert_eq!(t40.leaf_sizes(), vec![32; 4]);
     let t55 = pd0_pick_sb_partition_m6(
@@ -723,6 +809,7 @@ fn m6_gradient64_trees_match_c() {
         None,
         64,
         0.0,
+        false,
     );
     assert_eq!(t55, Pd0Tree::Leaf(64));
     // Uniform content: exact DC prediction, zero residual -> 64 NONE
@@ -745,6 +832,7 @@ fn m6_gradient64_trees_match_c() {
         None,
         64,
         0.0,
+        false,
     );
     assert_eq!(tu, Pd0Tree::Leaf(64));
 }

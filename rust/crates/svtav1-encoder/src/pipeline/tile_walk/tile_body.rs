@@ -1805,6 +1805,7 @@ pub(super) fn encode_one_tile_body(
                 qindex_u,
                 qindex_v,
                 qm_levels,
+                qmpsnr,
                 sc_arm,
                 cli_qp,
                 picture_qp,
