@@ -1050,77 +1050,82 @@ pub(super) fn encode_one_tile_body(
                 f.base_qindex = sbq;
                 f.qindex_u = (i32::from(sbq) + i32::from(chroma_ac_deltas.0)).clamp(0, 255) as u8;
                 f.qindex_v = (i32::from(sbq) + i32::from(chroma_ac_deltas.1)).clamp(0, 255) as u8;
+                // Frame `lambda_weight` + the extended-CRF bump.
+                // `None` with a zero bump keeps the pre-existing
+                // per-SB PSNR ladder this site has always used.
+                let lw_opt = match (hdr_iq_lambda_weight, lw_bump) {
+                    (Some(w), b) => Some(w + b),
+                    (None, 0) => None,
+                    (None, b) => Some(crate::pd0::frame_lambda_weight_for_preset(
+                        speed_config.preset,
+                        u32::from(picture_qp),
+                        false,
+                        b,
+                    )),
+                };
+                let sb_assigned = u64::from(crate::pd0::kf_full_lambda_8bit_tuned(
+                    sbq,
+                    // C keys `pcs->lambda_weight` on `ppcs->picture_qp`
+                    // — the FRAME qp (enc_mode_config.c:10101-10107),
+                    // constant across SBs. A per-SB `qindex_to_qp(sbq)`
+                    // here drops the weight to 0 on SBs whose delta-q
+                    // falls under the >=16 rung while the frame qp
+                    // stays above it (measured: sbq=62/base=71 -> qp15
+                    // vs frame qp18, lambda 9718 where C has 11388).
+                    u32::from(picture_qp),
+                    hdr_alt_lambda,
+                    i32::from(sbq) - i32::from(fh_base_qindex),
+                    lw_opt,
+                ));
+                let sb_assigned10 = if need_full_lambda10 {
+                    u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
+                        sbq,
+                        u32::from(picture_qp),
+                        hdr_alt_lambda,
+                        i32::from(sbq) - i32::from(fh_base_qindex),
+                        lw_opt,
+                    ))
+                } else {
+                    0
+                };
                 // [SVT_HDR_MODE] per-SB lambda: alt KF factor (fork
                 // default) + the delta-q qdiff stats factor
                 // (rc_process.c:437-446; this path is fork-only).
                 #[cfg(feature = "std")]
                 if crate::dbgenv::lambda_dbg_set() {
                     std::eprintln!(
-                        "sb lam alt={} sbq={} base={} -> {}",
+                        "sb lam alt={} sbq={} base={} assigned8={} part10={}",
                         hdr_alt_lambda,
                         sbq,
                         fh_base_qindex,
-                        crate::pd0::kf_full_lambda_8bit_ex(
-                            sbq,
-                            u32::from(picture_qp),
-                            hdr_alt_lambda,
-                            i32::from(sbq) - i32::from(fh_base_qindex),
-                        )
+                        sb_assigned,
+                        sb_assigned10,
                     );
                 }
                 if ssim_rdmult.is_none() {
-                    // Frame `lambda_weight` + the extended-CRF bump.
-                    // `None` with a zero bump keeps the pre-existing
-                    // per-SB PSNR ladder this site has always used.
-                    let lw_opt = match (hdr_iq_lambda_weight, lw_bump) {
-                        (Some(w), b) => Some(w + b),
-                        (None, 0) => None,
-                        (None, b) => Some(crate::pd0::frame_lambda_weight_for_preset(
-                            speed_config.preset,
-                            u32::from(picture_qp),
-                            false,
-                            b,
-                        )),
-                    };
-                    let sb_assigned = u64::from(crate::pd0::kf_full_lambda_8bit_tuned(
-                        sbq,
-                        // C keys `pcs->lambda_weight` on `ppcs->picture_qp`
-                        // — the FRAME qp (enc_mode_config.c:10101-10107),
-                        // constant across SBs. A per-SB `qindex_to_qp(sbq)`
-                        // here drops the weight to 0 on SBs whose delta-q
-                        // falls under the >=16 rung while the frame qp
-                        // stays above it (measured: sbq=62/base=71 -> qp15
-                        // vs frame qp18, lambda 9718 where C has 11388).
-                        u32::from(picture_qp),
-                        hdr_alt_lambda,
-                        i32::from(sbq) - i32::from(fh_base_qindex),
-                        lw_opt,
-                    ));
+                    // Without per-block SSIM tuning the leaf lambda is the
+                    // per-SB assignment itself. With SSIM tuning, keep the
+                    // picture-basis leaf input unchanged: `evaluate_leaf`
+                    // applies the geometric-mean block factor separately.
                     f.lambda = sb_assigned;
-                    // C `full_sb_lambda_md` (md_process.c:763-764): the
-                    // per-SB `av1_lambda_assign_md` snapshot, priced on
-                    // EVERY block in this SB's partition/depth walk and
-                    // in the `blk_ptr->cost` recompute after winner
-                    // select (mode_decision.c:3880-3883). On a frame
-                    // with `sb_inter_lambda` the per-SB inter assign
-                    // already bound the correct value above — this arm
-                    // is the key/allintra-frame path.
                     if sb_inter_lambda.is_none() {
                         sb_md_full_lambda = sb_assigned;
-                        // Ghost Robot `2c66d9ea` / Ratchet `9ff70375f`: the
-                        // same per-SB snapshot at `EB_10_BIT_MD` whenever the
-                        // 16-bit PD0 arm or Ratchet bypass-EncDec MDS3 bump
-                        // consumes `full_sb_lambda_md[EB_10_BIT_MD]`.
-                        if need_full_lambda10 {
-                            sb_md_full_lambda10 = u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
-                                sbq,
-                                u32::from(picture_qp),
-                                hdr_alt_lambda,
-                                i32::from(sbq) - i32::from(fh_base_qindex),
-                                lw_opt,
-                            ));
-                        }
                     }
+                }
+                // C snapshots `full_sb_lambda_md` from the planned-SB
+                // `av1_lambda_assign_md` BEFORE the per-block SSIM replacement
+                // updates `full_lambda_md` (md_process.c:753-793,828-839;
+                // mode_decision.c:4200-4226). The bd10 partition/depth phases
+                // must therefore not consume the nonzero frame-base seed on a
+                // tuned variance-boost SB. On a frame with `sb_inter_lambda`
+                // the per-SB inter assign already bound the correct value
+                // above — this arm is the key/allintra path.
+                if sb_inter_lambda.is_none() && need_full_lambda10 {
+                    // Ghost Robot `2c66d9ea` / Ratchet `9ff70375f`: the
+                    // per-SB snapshot at `EB_10_BIT_MD` whenever the 16-bit
+                    // PD0 arm or Ratchet bypass-EncDec MDS3 bump consumes
+                    // `full_sb_lambda_md[EB_10_BIT_MD]`.
+                    sb_md_full_lambda10 = sb_assigned10;
                 }
             }
 

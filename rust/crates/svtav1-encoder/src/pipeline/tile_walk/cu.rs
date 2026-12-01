@@ -907,17 +907,20 @@ pub(super) fn encode_coding_unit(
                         Some(e) => e,
                         None => eval_pd0(),
                     };
-                    // 8-BIT lambda even at bd10 — deliberate, not an
-                    // oversight. C's `perform_pred_depth_refinement`
-                    // (enc_dec_process.c:3017) runs INSIDE the window
-                    // where `hbd_md` is forced to 0 (:2965, restored at
-                    // :3023), so `is_parent_to_current_deviation_small`
-                    // / `is_child_to_current_deviation_small` select
-                    // `full_lambda_md[EB_8_BIT_MD]` /
-                    // `full_sb_lambda_md[EB_8_BIT_MD]` at BOTH bit
-                    // depths, over PD0 costs that are themselves
-                    // bit-depth-identical. The bd10 lambda belongs to
-                    // the PD1 WALK below, not to this scan.
+                    // C `perform_pred_depth_refinement` runs BEFORE the
+                    // MDS3 bypass window that forces `hbd_md` back to 8
+                    // bits; at an effective-10bit picture it selects
+                    // `full_lambda_md[EB_10_BIT_MD]` /
+                    // `full_sb_lambda_md[EB_10_BIT_MD]` in
+                    // `set_start_end_depth` (enc_dec_process.c:1583,
+                    // :1608, :1629, :1703, :1781). The scan therefore
+                    // needs the per-SB bd10 lambda whenever that value is
+                    // live. An 8-bit lambda under-prices the parent's
+                    // SPLIT rate by 16x and fires `lower_depth_split_cost_th`
+                    // where C keeps the parent depth admitted — measured on
+                    // CID22 photo256 q20 p2 bd10 mi(0,8), where every PD0
+                    // square cost already matched C exactly but the port
+                    // dropped the 32x32 parent from the refined scan.
                     // Whole-128-SB PD0 max/min fold (C
                     // `get_max_min_pd0_depths`). At SB128 (units.len() >
                     // 1) fold every coding-unit quadrant's PD0 eval;
@@ -1014,10 +1017,15 @@ pub(super) fn encode_coding_unit(
                     // frame, where `set_depth_removal_level_controls`
                     // leaves `enabled = 0`.
                     let sb_dr_res = pd0_dr_res.and_then(|v| v.get(sb_index).copied());
+                    let scan_lambda = if pic_hbd_md != 0 && sb_md_full_lambda10 != 0 {
+                        sb_md_full_lambda10
+                    } else {
+                        sb_md_full_lambda
+                    };
                     let scan = crate::depth_refine::build_refined_scan_at(
                         &eval,
                         &dr,
-                        sb_md_full_lambda,
+                        scan_lambda,
                         tables,
                         x0,
                         y0,
@@ -1243,7 +1251,15 @@ pub(super) fn encode_coding_unit(
                         // NOTE the refinement SCAN above deliberately
                         // keeps the 8-bit lambda — see
                         // `build_refined_scan_at`'s call site.
-                        if bd10_full_rd {
+                        if bd10_full_rd && sb_md_full_lambda10 != 0 {
+                            // `full_sb_lambda_md[EB_10_BIT_MD]` was already
+                            // resolved for this SB above, including its
+                            // planned qindex and delta-q stats modulation.
+                            // Recomputing from the frame base qindex here
+                            // priced photo256's first SB at λ=240608 where C
+                            // uses λ=118640 for the same rate/distortion.
+                            sb_md_full_lambda10
+                        } else if bd10_full_rd {
                             u64::from(crate::pd0::kf_full_lambda_bd10(
                                 base_qindex,
                                 cli_qp as u32,
