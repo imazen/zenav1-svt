@@ -549,7 +549,8 @@ pub(super) fn encode_coding_unit(
                 // SB's PD0 runs — the drifting SPLIT rates).
                 let chained_tables = if funnel_chain {
                     Some(match &chain_base {
-                        Some((fc, cfc)) => crate::pd0::build_m6_pd0_tables_from_ctx(fc, cfc),
+                        Some((fc, cfc)) => crate::pd0::build_m6_pd0_tables_from_ctx(fc, cfc)
+                            .with_partition_rate_policy(reference, sc_arm),
                         None => pd0_frame_tables(sb_qindex),
                     })
                 } else {

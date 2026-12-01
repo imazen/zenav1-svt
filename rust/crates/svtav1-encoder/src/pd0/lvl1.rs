@@ -295,7 +295,14 @@ impl<'a> Pd0Ctx<'a> {
                 self.ac_bias_eff,
             );
         }
-        let rate = bits + tables.skip0_bits + tables.none_bits_ctx0;
+        let rate = bits
+            + tables.skip0_bits
+            + partition_none_bits_pd0(
+                bw,
+                bh,
+                tables.none_bits_ctx0,
+                tables.omit_4x4_partition_none,
+            );
         let cost = rdcost(self.lambda, rate, dist);
         // C `md_encode_block_pd0` (product_coding_loop.c:8429): on the VIDEO
         // arm PD0 generates the block's RECON so the next block can predict
@@ -457,7 +464,14 @@ impl<'a> Pd0Ctx<'a> {
                 self.ac_bias_eff,
             );
         }
-        let rate = bits + tables.skip0_bits + tables.none_bits_ctx0;
+        let rate = bits
+            + tables.skip0_bits
+            + partition_none_bits_pd0(
+                bw,
+                bh,
+                tables.none_bits_ctx0,
+                tables.omit_4x4_partition_none,
+            );
         let cost = rdcost(self.lambda, rate, dist);
         #[cfg(feature = "std")]
         if crate::dbgenv::pd0dbg() {

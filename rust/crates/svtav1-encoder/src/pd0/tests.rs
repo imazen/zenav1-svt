@@ -91,6 +91,50 @@ fn rate_constants_match_c() {
 }
 
 #[test]
+fn pd0_4x4_omits_partition_none_rate() {
+    use crate::{reference::SvtReference, sc_detect::ScArm};
+
+    let none = partition_none_bits_ctx0();
+
+    let tables = || build_m6_pd0_tables(131);
+    assert!(!tables().omit_4x4_partition_none);
+    assert!(
+        tables()
+            .with_partition_rate_policy(SvtReference::Ratchet, ScArm::Allintra)
+            .omit_4x4_partition_none
+    );
+    assert!(
+        !tables()
+            .with_partition_rate_policy(SvtReference::Mainline431, ScArm::Allintra)
+            .omit_4x4_partition_none
+    );
+    assert!(
+        !tables()
+            .with_partition_rate_policy(SvtReference::Ratchet, ScArm::Video { is_islice: true })
+            .omit_4x4_partition_none
+    );
+    assert_eq!(partition_none_bits_pd0(4, 4, none, true), 0);
+    assert_eq!(partition_none_bits_pd0(4, 4, none, false), none);
+    assert_eq!(partition_none_bits_pd0(8, 8, none, true), none);
+    assert_eq!(partition_none_bits_pd0(8, 4, none, true), none);
+    assert_eq!(partition_none_bits_pd0(4, 8, none, true), none);
+
+    // Measured photo256 q35 p0 Tune-IQ witness at `(16,0)`: coefficient
+    // estimation rawrate 7574, ac-bias floors it to 1, skip0 is 26,
+    // distortion 10762 at lambda 123398. C's 4x4 cost excludes the 400-unit
+    // PARTITION_NONE flag; adding it reproduces the prior Rust cost exactly.
+    let coeff_plus_skip = 1 + skip0_bits();
+    assert_eq!(
+        svtav1_types::math::rd::rdcost_u64(123398, coeff_plus_skip, 10762),
+        1384043
+    );
+    assert_eq!(
+        svtav1_types::math::rd::rdcost_u64(123398, coeff_plus_skip + none, 10762),
+        1480448
+    );
+}
+
+#[test]
 fn max_block_size_and_detector_match_c() {
     let y = gradient64();
     let v = compute_b64_variance(&y, 64, 0, 0);
