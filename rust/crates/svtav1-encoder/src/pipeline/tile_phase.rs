@@ -304,12 +304,38 @@ impl EncodePipeline {
             *last_recon10_y = Some(cy);
             *last_recon10_uv = Some((cu, cv));
         }
+        // Active bd10 EncDec, not merely a level-only post-pass: C's
+        // SSIM/IQ/MS-SSIM block-lambda assignment is made in the active
+        // encode loop (`coding_loop.c:373-390`). Keep that input out of the
+        // bypass/MDS3 level-only path until that independent phase has its
+        // own oracle comparison.
+        let active_bd10_encdec = hdr.is_fork()
+            && if matches!(sc_arm, crate::sc_detect::ScArm::Allintra) {
+                speed_config.preset <= 3
+            } else {
+                speed_config.preset <= 7
+            };
         Self::bd10_post_pass(
             bit_depth,
             hdr.hbd_mds,
             speed_config.preset,
             hdr.sharpness,
             sharp_tx_active,
+            // C `pic_bypass_encdec` (enc_mode_config.c): the 10-bit
+            // encode-decode pass RUNS at enc_mode <= M7 on the video arms
+            // (`svt_aom_get_bypass_encdec_default`, :8656) but only at
+            // enc_mode <= M3 on the allintra arm
+            // (`svt_aom_get_bypass_encdec_allintra`, :8696) — the allintra
+            // derivation has no bit-depth term. Above those limits
+            // coefficients ship straight from mode decision, so the
+            // encode-pass-only quantization arms (light-RDOQ chroma, noise
+            // normalization) must not fire there even in the fork.
+            active_bd10_encdec,
+            if hdr.is_fork() {
+                hdr.noise_norm_strength
+            } else {
+                0
+            },
             hdr.tune,
             &mut (*last_recon10_y),
             &mut (*last_recon10_uv),
@@ -348,6 +374,18 @@ impl EncodePipeline {
             inter_md_frame,
             sb_inter_lambda,
             sb_enc_rdoq,
+            md_sb_qindex.map(|p| p.sb_qindex.as_slice()),
+            delta_q_plan.is_some(),
+            (chroma_deltas.u_ac, chroma_deltas.v_ac),
+            // C coding_loop.c:373-390: TPL block-lambda tuning owns the
+            // first lambda assignment when present; otherwise the SSIM/IQ/
+            // MS-SSIM arm scales the PICTURE lambda per block. Keeping the
+            // input out under TPL preserves that mutual order exactly.
+            if tpl_rdmult.is_none() && active_bd10_encdec {
+                ssim_rdmult.as_ref()
+            } else {
+                None
+            },
             &mut all_trees,
         )?;
         crate::stop_check(stop)?;

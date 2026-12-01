@@ -208,6 +208,9 @@ struct Bd10LumaFrame<'a> {
     src10: &'a [u16],
     src_stride: usize,
     qt: &'a crate::quant::QuantTable,
+    /// Resolved loop-filter sharpness used both to build `qt` and as
+    /// `svt_av1_optimize_b`'s trellis shift input.
+    sharpness: i8,
     /// C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     /// weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
@@ -218,6 +221,12 @@ struct Bd10LumaFrame<'a> {
     /// The frame-level resolution is the caller's; plane 0 is the only
     /// plane it can fire on. FALSE on mainline.
     sharp_tx_active: bool,
+    /// Ratchet-fork frame: arms the encode-pass chroma light-RDOQ in the
+    /// tx unit (`light_rdoq` does not exist in mainline svt-av1).
+    hdr_fork: bool,
+    /// C `static_config.noise_norm_strength` — encode-pass luma noise
+    /// normalization (full_loop.c:2206). 0 on mainline.
+    noise_norm_strength: u8,
     rates: &'a crate::leaf_funnel::MdRates,
     /// C `rate_est_ctrls.update_skip_ctx_dc_sign_ctx` — a real
     /// `(txb_skip_ctx, dc_sign_ctx)` per TU via the neighbour arrays, vs the
@@ -228,6 +237,10 @@ struct Bd10LumaFrame<'a> {
     frame_h: usize,
     bd: u8,
     qm_level: u8,
+    /// C's active-EncDec SSIM/IQ/MS-SSIM rdmult input. When present (and
+    /// TPL block-lambda tuning is absent), each leaf reprices from the
+    /// picture lambda by the geometric mean of the 16x16 factors it covers.
+    ssim_rdmult: Option<&'a crate::tune::SsimRdmult>,
     /// The DPB's 10-bit reference pictures the INTER arm predicts from.
     /// `None` on a key frame, where no leaf can be inter.
     inter_refs: Option<&'a [Option<&'a crate::picture::PaddedRef>; 8]>,
@@ -253,6 +266,34 @@ struct Bd10Sb {
     tile_mi: crate::intra_edge::TileMi,
 }
 
+/// C `aom_av1_set_ssim_rdmult` on the active EncDec path
+/// (`coding_loop.c:377-390`): when TPL block-lambda tuning is absent, the
+/// SSIM/IQ/MS-SSIM geometric mean scales the PICTURE lambda, replacing the
+/// per-SB `av1_lambda_assign_md` value. Every TU in one block uses that
+/// block lambda; the caller passes the leaf's LUMA geometry even on chroma.
+fn bd10_block_lambda10(
+    ssim_rdmult: Option<&crate::tune::SsimRdmult>,
+    x: usize,
+    y: usize,
+    bw: usize,
+    bh: usize,
+    sb_lambda: u64,
+) -> u64 {
+    let Some(s) = ssim_rdmult else {
+        return sb_lambda;
+    };
+    let scale = crate::tune::ssim_scale_for_block(
+        &s.factors,
+        s.num_cols,
+        s.num_rows,
+        y / 4,
+        x / 4,
+        bw / 4,
+        bh / 4,
+    );
+    (f64::from(s.pic_full10) * scale + 0.5) as u64
+}
+
 /// Frame-level invariants for the bd10 CHROMA re-encode walk — the luma
 /// twin of [`Bd10LumaFrame`]. Plane-indexed fields (`qt`, `qm`, recon and
 /// source canvases) are passed per-plane to the leaf helper, which is the
@@ -275,9 +316,19 @@ struct Bd10ChromaFrame<'a> {
     /// in mainline (deltas 0) -> byte-inert.
     qt_u: &'a crate::quant::QuantTable,
     qt_v: &'a crate::quant::QuantTable,
+    /// Resolved loop-filter sharpness used both to build the per-plane
+    /// tables and as `svt_av1_optimize_b`'s trellis shift input.
+    sharpness: i8,
     /// C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     /// weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
+    /// Ratchet-fork frame: arms the encode-pass chroma light-RDOQ in the
+    /// tx unit (`light_rdoq` does not exist in mainline svt-av1).
+    hdr_fork: bool,
+    /// C `static_config.noise_norm_strength` — 0 on mainline. Chroma never
+    /// normalizes (C gates on `COMPONENT_LUMA`); carried so the shared gate
+    /// construction matches the luma twin.
+    noise_norm_strength: u8,
     rates: &'a crate::leaf_funnel::MdRates,
     /// C `rate_est_ctrls.update_skip_ctx_dc_sign_ctx` + the two per-plane NA
     /// grids (`cb_`/`cr_dc_sign_level_coeff_na`) it gates
@@ -291,6 +342,9 @@ struct Bd10ChromaFrame<'a> {
     /// them separately from `base_qindex + delta_q_ac[plane]`, so they can
     /// differ between Cb and Cr (md_config_process.c:271-279).
     qm_uv: [u8; 2],
+    /// C's active-EncDec SSIM/IQ/MS-SSIM rdmult input — the same leaf
+    /// lambda the luma walk resolves, applied to both chroma planes.
+    ssim_rdmult: Option<&'a crate::tune::SsimRdmult>,
     /// Frame lossless (chroma_qindex == 0): `av1_get_tx_type`'s early return
     /// forces DCT_DCT for the inter chroma-follows-luma read too.
     lossless: bool,
@@ -344,6 +398,10 @@ pub(super) fn bd10_reencode_luma(
     sharpness: i8,
     // C `svt_av1_optimize_b`'s sharp-tx arm — see `Bd10LumaFrame`.
     sharp_tx_active: bool,
+    // Ratchet-fork frame — see `Bd10LumaFrame::hdr_fork`.
+    hdr_fork: bool,
+    // C `static_config.noise_norm_strength` — see `Bd10LumaFrame`.
+    noise_norm_strength: u8,
     // The DPB's reference pictures, whose `hbd` twin the INTER arm predicts
     // from. `None` on a key frame.
     inter_refs: Option<&[Option<&crate::picture::PaddedRef>; 8]>,
@@ -359,6 +417,11 @@ pub(super) fn bd10_reencode_luma(
     // coding_loop.c:387/1796). Collected here because the chroma pass runs
     // after this walk overwrites the leaf's eob fields.
     committed_skip: &mut alloc::collections::BTreeSet<(u32, u32)>,
+    // Signaled per-SB delta-q plan. The encode pass quantizes and
+    // reconstructs at the same qindex the bitstream signals; when the frame
+    // header does not signal delta-q every SB stays at `base_qindex`.
+    sb_qindex_plan: Option<&[u8]>,
+    fh_delta_q_present: bool,
     // C `ctx->full_lambda_md[EB_10_BIT_MD]`, which `av1_lambda_assign_md`
     // resolves PER SUPERBLOCK (`svt_aom_mode_decision_configure_sb`,
     // md_process.c:796) — `update_lambda`'s stats-based arm modulates by
@@ -366,6 +429,9 @@ pub(super) fn bd10_reencode_luma(
     // `Some` on an inter frame; `None` keeps the frame-level `lambda_bd10`
     // (every SB's factor is the identity 128 on a key frame anyway).
     sb_lambda10: Option<&[crate::pd0::SbInterLambda]>,
+    // C active-EncDec SSIM/IQ/MS-SSIM block rdmult input. This is passed
+    // only when TPL block-lambda tuning is absent, preserving C's call order.
+    ssim_rdmult: Option<&crate::tune::SsimRdmult>,
     // Per-SB `rdoq_ctrls->enabled` collected during the mode-decision walk:
     // C's encode pass quantizes under the SAME `sig_deriv_enc_dec` arm the
     // SB ran, and the light-PD1 row disables RDOQ outright
@@ -437,31 +503,54 @@ pub(super) fn bd10_reencode_luma(
             );
         }
     }
-    let cfg = Bd10LumaFrame {
-        coded_lossless: base_qindex == 0,
-        sb_mi_size: sb_size / 4,
-        src10,
-        src_stride,
-        qt: &qt,
-        allintra_rd_mult,
-        sharp_tx_active,
-        rates: &rates,
-        real_coeff_ctx,
-        edge_filter,
-        frame_w: w,
-        frame_h: h,
-        bd,
-        qm_level,
-        inter_refs,
-        mi_grid: &mi_grid,
-        mi_stride,
-    };
     for (sb_idx, tree) in all_trees.iter_mut().enumerate() {
         let sb_col = sb_idx % sb_cols;
         let sb_row = sb_idx / sb_cols;
         let tile_mi = tile_grid.tile_mi_for_sb(sb_row, sb_col, sb_size, w, h);
         coeff_neighbors.enter_sb(sb_col * sb_size, sb_row * sb_size, sb_size, tile_mi);
         mode_neighbors.enter_sb(sb_col * sb_size, sb_row * sb_size, sb_size, tile_mi);
+        // C `svt_aom_mode_decision_configure_sb` selects `sb_qp` whenever the
+        // frame header signals delta-q; otherwise the block qindex is the
+        // frame base. The encode pass must quantize and reconstruct at the
+        // same qindex the coefficient writer signals for this SB.
+        let sb_qindex = if fh_delta_q_present {
+            sb_qindex_plan.map_or(base_qindex, |plan| plan[sb_idx])
+        } else {
+            base_qindex
+        };
+        let mut qt_sb;
+        let qt_for_sb = if sb_qindex == base_qindex {
+            &qt
+        } else {
+            qt_sb = crate::quant::build_quant_table_bd_sharp(sb_qindex, bd, sharpness);
+            qt_sb.qm_level = qm_level;
+            qt_sb.qmpsnr = qmpsnr_encode;
+            qt_sb.allintra = allintra;
+            &qt_sb
+        };
+        let cfg = Bd10LumaFrame {
+            coded_lossless: sb_qindex == 0,
+            sb_mi_size: sb_size / 4,
+            src10,
+            src_stride,
+            qt: qt_for_sb,
+            sharpness,
+            allintra_rd_mult,
+            sharp_tx_active,
+            hdr_fork,
+            noise_norm_strength,
+            rates: &rates,
+            real_coeff_ctx,
+            edge_filter,
+            frame_w: w,
+            frame_h: h,
+            bd,
+            qm_level,
+            ssim_rdmult,
+            inter_refs,
+            mi_grid: &mi_grid,
+            mi_stride,
+        };
         // C's encode-pass lambda is per-SB (mode_decision_configure_sb
         // recomputes `full_lambda_md` for every superblock) — resolve it
         // here, where `sb_idx` is known, so every leaf of this SB
@@ -518,8 +607,11 @@ fn bd10_reencode_node(
         src10,
         src_stride,
         qt,
+        sharpness,
         allintra_rd_mult,
         sharp_tx_active,
+        hdr_fork,
+        noise_norm_strength,
         rates,
         real_coeff_ctx,
         edge_filter,
@@ -527,6 +619,7 @@ fn bd10_reencode_node(
         frame_h,
         bd,
         qm_level,
+        ssim_rdmult,
         inter_refs,
         mi_grid,
         mi_stride,
@@ -544,6 +637,7 @@ fn bd10_reencode_node(
         Tr::Leaf(d) => {
             let bw = d.width as usize;
             let bh = d.height as usize;
+            let lambda = bd10_block_lambda10(ssim_rdmult, x, y, bw, bh, lambda);
             if coded_lossless {
                 assert_eq!((bw, bh, d.tx_depth), (8, 8, 1));
                 let geom = crate::leaf_funnel::UnitGeom {
@@ -593,7 +687,7 @@ fn bd10_reencode_node(
                     } else {
                         (0, 0)
                     };
-                    let out = crate::leaf_funnel::tx_unit_hbd(
+                    let out = crate::leaf_funnel::tx_unit_hbd_gated(
                         true,
                         src10,
                         src_stride,
@@ -619,6 +713,12 @@ fn bd10_reencode_node(
                         bd,
                         qm_level,
                         None,
+                        crate::leaf_funnel::TxGate {
+                            enc_pass: hdr_fork,
+                            hdr_fork,
+                            noise_norm_strength,
+                            ..crate::leaf_funnel::TxGate::default()
+                        },
                     );
                     coeff_neighbors.record(x + dx, y + dy, 4, 4, out.cul);
                     d.eob += out.eob;
@@ -835,7 +935,7 @@ fn bd10_reencode_node(
             } else {
                 (0, 0)
             };
-            let out = crate::leaf_funnel::tx_unit_hbd(
+            let out = crate::leaf_funnel::tx_unit_hbd_gated(
                 false, // This level-only post-pass currently accepts only lossy depth-0 trees.
                 src10,
                 src_stride,
@@ -852,7 +952,7 @@ fn bd10_reencode_node(
                 qt,
                 rdoq_level,
                 lambda,
-                0, // sharpness
+                sharpness,
                 sharp_tx_active,
                 allintra_rd_mult,
                 d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
@@ -861,6 +961,12 @@ fn bd10_reencode_node(
                 bd,
                 qm_level,
                 None, // level-only re-encode: no RD terms
+                crate::leaf_funnel::TxGate {
+                    enc_pass: hdr_fork,
+                    hdr_fork,
+                    noise_norm_strength,
+                    ..crate::leaf_funnel::TxGate::default()
+                },
             );
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass dump joining C's
             // QLEV `co=` — the pre-quant coefficients recomputed from the same
@@ -922,18 +1028,12 @@ fn bd10_reencode_node(
                         .filter(|&(_, &v)| v != 0)
                         .map(|(i, v)| alloc::format!("{i}:{v}"))
                         .collect();
-                    let rdm = crate::quant::rdoq_rdmult_full(
-                        lambda as u32,
-                        0,
-                        0,
-                        false,
-                        false,
-                        allintra_rd_mult,
-                        d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
-                    );
+                    let rdm = out.rdoq_rdmult;
                     std::eprintln!(
-                        "PQLEV10 org=({x},{y}) {bw}x{bh} txt={} tsc={txb_skip_ctx} dsc={dc_sign_ctx} lam={lambda} rdm={rdm} rdoq={rdoq_level} qm={qm_level} eob={} nz=[{}] co=[{co}]",
+                        "PQLEV10 org=({x},{y}) {bw}x{bh} txt={} tsc={txb_skip_ctx} dsc={dc_sign_ctx} lam={lambda} rdm={rdm} sharp={sharpness} pre_eob={} light={} rdoq={rdoq_level} qm={qm_level} eob={} nz=[{}] co=[{co}]",
                         d.tx_type,
+                        out.pre_trellis_eob,
+                        out.light_rdoq,
                         out.eob,
                         nz.join(","),
                     );
@@ -1328,6 +1428,11 @@ pub(super) fn bd10_reencode_chroma(
     // C `scs->allintra || scs->static_config.rtc` — the RDOQ plane rate
     // weight arm (`crate::quant::PLANE_RD_MULT`). FALSE on a video frame.
     allintra_rd_mult: bool,
+    // Ratchet-fork frame — arms the encode-pass chroma light-RDOQ
+    // (`light_rdoq` does not exist in mainline svt-av1).
+    hdr_fork: bool,
+    // C `static_config.noise_norm_strength` — see `Bd10ChromaFrame`.
+    noise_norm_strength: u8,
     // C `scs->allintra` proper — see `bd10_reencode_luma`.
     allintra: bool,
     // C `ctx->rate_est_ctrls.update_skip_ctx_dc_sign_ctx` — derives a real
@@ -1358,10 +1463,18 @@ pub(super) fn bd10_reencode_chroma(
     // the chroma TUs too (coding_loop.c:464) when MD committed the block as
     // skip, so those leaves must not re-quantize chroma either.
     committed_skip: &alloc::collections::BTreeSet<(u32, u32)>,
+    // Signaled per-SB delta-q plan plus the frame chroma AC deltas. C forms
+    // each plane's block qindex from the SB qindex when delta-q is signaled.
+    sb_qindex_plan: Option<&[u8]>,
+    fh_delta_q_present: bool,
+    chroma_ac_deltas: (i8, i8),
     // Per-SB encode-pass lambda — see `bd10_reencode_luma`'s `sb_lambda10`.
     // C hands the chroma quantizer the same `full_lambda_md[EB_10_BIT_MD]`
     // (coding_loop.c:517/564), per-SB like the luma value.
     sb_lambda10: Option<&[crate::pd0::SbInterLambda]>,
+    // C active-EncDec SSIM/IQ/MS-SSIM block rdmult input — same leaf lambda
+    // as the luma walk, applied to both chroma planes.
+    ssim_rdmult: Option<&crate::tune::SsimRdmult>,
     // Per-SB `rdoq_ctrls->enabled` — see `bd10_reencode_luma`'s
     // `sb_enc_rdoq`. The chroma quantize gates on the same per-SB row
     // (coding_loop.c's chroma TU loop reads `ctx->rdoq_ctrls` too).
@@ -1436,35 +1549,70 @@ pub(super) fn bd10_reencode_chroma(
             );
         }
     }
-    let cfg = Bd10ChromaFrame {
-        sb_mi_size: sb_size / 4,
-        u_src10,
-        v_src10,
-        cstride,
-        y_recon10,
-        y_stride,
-        qt_u: &qt_u,
-        qt_v: &qt_v,
-        allintra_rd_mult,
-        rates: &rates,
-        real_coeff_ctx,
-        edge_filter,
-        cframe_w,
-        cframe_h,
-        bd,
-        qm_uv,
-        lossless: chroma_qindex == 0,
-        inter_refs,
-        mi_grid: &mi_grid,
-        mi_stride,
-        committed_skip,
-    };
     for (sb_idx, tree) in all_trees.iter_mut().enumerate() {
         let sb_col = sb_idx % sb_cols;
         let sb_row = sb_idx / sb_cols;
         // The grid is LUMA-indexed, so it takes the LUMA tile bounds.
         let tile_mi_l =
             tile_grid.tile_mi_for_sb(sb_row, sb_col, sb_size, cframe_w * 2, cframe_h * 2);
+        // Same signaled block-qindex selection as the luma pass. C applies
+        // the plane AC delta to that block qindex when delta-q is signaled;
+        // without delta-q every SB uses the frame's per-plane qindex.
+        let sb_base_q = if fh_delta_q_present {
+            sb_qindex_plan.map_or(chroma_qindex, |plan| plan[sb_idx])
+        } else {
+            chroma_qindex
+        };
+        let (sb_qindex_u, sb_qindex_v) = if fh_delta_q_present {
+            (
+                (i32::from(sb_base_q) + i32::from(chroma_ac_deltas.0)).clamp(0, 255) as u8,
+                (i32::from(sb_base_q) + i32::from(chroma_ac_deltas.1)).clamp(0, 255) as u8,
+            )
+        } else {
+            (qindex_u, qindex_v)
+        };
+        let mut qt_sb_u;
+        let mut qt_sb_v;
+        let (qt_for_u, qt_for_v) = if (sb_qindex_u, sb_qindex_v) == (qindex_u, qindex_v) {
+            (&qt_u, &qt_v)
+        } else {
+            qt_sb_u = crate::quant::build_quant_table_bd_sharp(sb_qindex_u, bd, sharpness);
+            qt_sb_u.qm_level = qm_uv[0];
+            qt_sb_u.qmpsnr = qmpsnr_encode;
+            qt_sb_u.allintra = allintra;
+            qt_sb_v = crate::quant::build_quant_table_bd_sharp(sb_qindex_v, bd, sharpness);
+            qt_sb_v.qm_level = qm_uv[1];
+            qt_sb_v.qmpsnr = qmpsnr_encode;
+            qt_sb_v.allintra = allintra;
+            (&qt_sb_u, &qt_sb_v)
+        };
+        let cfg = Bd10ChromaFrame {
+            sb_mi_size: sb_size / 4,
+            u_src10,
+            v_src10,
+            cstride,
+            y_recon10,
+            y_stride,
+            qt_u: qt_for_u,
+            qt_v: qt_for_v,
+            sharpness,
+            allintra_rd_mult,
+            hdr_fork,
+            noise_norm_strength,
+            rates: &rates,
+            real_coeff_ctx,
+            edge_filter,
+            cframe_w,
+            cframe_h,
+            bd,
+            qm_uv,
+            ssim_rdmult,
+            lossless: sb_qindex_u == 0 && sb_qindex_v == 0,
+            inter_refs,
+            mi_grid: &mi_grid,
+            mi_stride,
+            committed_skip,
+        };
         mode_neighbors.enter_sb(sb_col * sb_size, sb_row * sb_size, sb_size, tile_mi_l);
         if real_coeff_ctx {
             // Chroma-domain tile bounds: the coeff grids index chroma 4x4
@@ -1556,12 +1704,15 @@ fn bd10_reencode_chroma_plane(
     // `get_txb_ctx(COMPONENT_CHROMA, ..)` output (full_loop.c:2286-2296) or
     // `0,0` when `update_skip_ctx_dc_sign_ctx` is off.
     txb_ctx: (usize, usize),
+    plane_idx: usize,
     pred_sel: ChromaPred<'_>,
 ) -> (alloc::vec::Vec<i32>, u16, alloc::vec::Vec<u8>, u8) {
     let Bd10ChromaFrame {
         cstride,
         edge_filter,
         allintra_rd_mult,
+        hdr_fork,
+        noise_norm_strength,
         rates,
         bd,
         ..
@@ -1616,7 +1767,7 @@ fn bd10_reencode_chroma_plane(
         }
     }
     let src_off = cy * cstride + cx;
-    let out = crate::leaf_funnel::tx_unit_hbd(
+    let out = crate::leaf_funnel::tx_unit_hbd_gated(
         false, // This level-only post-pass currently accepts only lossy depth-0 trees.
         src10,
         cstride,
@@ -1633,7 +1784,7 @@ fn bd10_reencode_chroma_plane(
         qt,
         rdoq_level,
         lambda,
-        0, // sharpness
+        cfg.sharpness,
         // C gates the sharp-tx arm on `plane == 0` (full_loop.c:1275) —
         // chroma can never fire it, so `false` is the exact value here.
         false,
@@ -1646,7 +1797,38 @@ fn bd10_reencode_chroma_plane(
         bd,
         qm_level,
         None, // level-only re-encode: no RD terms
+        crate::leaf_funnel::TxGate {
+            enc_pass: hdr_fork,
+            hdr_fork,
+            noise_norm_strength,
+            ..crate::leaf_funnel::TxGate::default()
+        },
     );
+    #[cfg(feature = "std")]
+    if let Ok(pin) = crate::dbgenv::raw_var("SVTAV1_QLEV_XY") {
+        let fire = pin.trim() == "all" || pin.trim() == alloc::format!("{},{}", cx * 2, cy * 2);
+        if fire {
+            std::eprintln!(
+                "PQLEV10C org=({},{}) plane={} {}x{} tt={} tsc={} dsc={} lam={} rdm={} sharp={} pre_eob={} light={} rdoq={} qm={} eob={}",
+                cx * 2,
+                cy * 2,
+                plane_idx,
+                cw,
+                ch,
+                uv_tt,
+                txb_ctx.0,
+                txb_ctx.1,
+                lambda,
+                out.rdoq_rdmult,
+                cfg.sharpness,
+                out.pre_trellis_eob,
+                out.light_rdoq,
+                rdoq_level,
+                qm_level,
+                out.eob,
+            );
+        }
+    }
     // Straddle clip — see the luma twin in `bd10_reencode_node`. A no-op
     // wherever `cx + cw <= cstride`.
     let cwr = cw.min(cstride.saturating_sub(cx));
@@ -1740,6 +1922,10 @@ fn bd10_reencode_chroma_node(
         Tr::Leaf(d) => {
             let bw = d.width as usize;
             let bh = d.height as usize;
+            let sb = Bd10Sb {
+                lambda: bd10_block_lambda10(cfg.ssim_rdmult, x, y, bw, bh, sb.lambda),
+                ..sb
+            };
             // Chroma reference? (walk `blk_has_uv`, pipeline.rs). With the
             // min-8x8 luma policy every leaf is a reference; kept for safety.
             let bw_mi = bw / 4;
@@ -1979,6 +2165,7 @@ fn bd10_reencode_chroma_node(
                     qt_u,
                     qm_uv[0],
                     u_ctx,
+                    1,
                     if let Some(p) = inter_u.as_deref() {
                         ChromaPred::Inter(p)
                     } else if let Some((ac, alpha_q3)) = cfl_u {
@@ -2029,6 +2216,7 @@ fn bd10_reencode_chroma_node(
                     qt_v,
                     qm_uv[1],
                     v_ctx,
+                    2,
                     if let Some(p) = inter_v.as_deref() {
                         ChromaPred::Inter(p)
                     } else if let Some((ac, alpha_q3)) = cfl_v {
@@ -2184,8 +2372,11 @@ fn bd10_reencode_leaf_txs(
         src10,
         src_stride,
         qt,
+        sharpness,
         allintra_rd_mult,
         sharp_tx_active,
+        hdr_fork,
+        noise_norm_strength,
         rates,
         real_coeff_ctx,
         edge_filter,
@@ -2196,6 +2387,7 @@ fn bd10_reencode_leaf_txs(
         inter_refs,
         mi_grid,
         mi_stride,
+        ssim_rdmult,
         coded_lossless: _,
     } = *cfg;
     let Bd10Sb {
@@ -2207,6 +2399,7 @@ fn bd10_reencode_leaf_txs(
     let stride = frame_w;
     let bw = d.width as usize;
     let bh = d.height as usize;
+    let lambda = bd10_block_lambda10(ssim_rdmult, x, y, bw, bh, lambda);
     let (txw, txh) = crate::leaf_funnel::txb_dims_at_depth(bw, bh, d.tx_depth);
     let cols = bw / txw;
     let txbs = cols * (bh / txh);
@@ -2337,7 +2530,7 @@ fn bd10_reencode_leaf_txs(
                 (0, 0)
             };
             let tt = committed_types.get(txb).copied().unwrap_or(0) as usize;
-            let out = crate::leaf_funnel::tx_unit_hbd(
+            let out = crate::leaf_funnel::tx_unit_hbd_gated(
                 false,
                 src10,
                 src_stride,
@@ -2354,7 +2547,7 @@ fn bd10_reencode_leaf_txs(
                 qt,
                 rdoq_level,
                 lambda,
-                0,
+                sharpness,
                 sharp_tx_active,
                 allintra_rd_mult,
                 d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
@@ -2363,6 +2556,12 @@ fn bd10_reencode_leaf_txs(
                 bd,
                 qm_level,
                 None,
+                crate::leaf_funnel::TxGate {
+                    enc_pass: hdr_fork,
+                    hdr_fork,
+                    noise_norm_strength,
+                    ..crate::leaf_funnel::TxGate::default()
+                },
             );
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass per-txb dump
             // joining C's QLEV `co=` — the pre-quant coefficients recomputed
@@ -2419,17 +2618,11 @@ fn bd10_reencode_leaf_txs(
                         .filter(|&(_, &v)| v != 0)
                         .map(|(i, v)| alloc::format!("{i}:{v}"))
                         .collect();
-                    let rdm = crate::quant::rdoq_rdmult_full(
-                        lambda as u32,
-                        0,
-                        0,
-                        false,
-                        false,
-                        allintra_rd_mult,
-                        d.inter.as_deref().is_some_and(|ic| ic.mode as usize >= 13),
-                    );
+                    let rdm = out.rdoq_rdmult;
                     std::eprintln!(
-                        "PQLEV10 org=({x},{y}) tx=({tx_x},{tx_y}) {txw}x{txh} tt={tt} tsc={tsc} dsc={dsc} lam={lambda} rdm={rdm} rdoq={rdoq_level} qm={qm_level} eob={} nz=[{}] co=[{}]",
+                        "PQLEV10 org=({x},{y}) tx=({tx_x},{tx_y}) {txw}x{txh} tt={tt} tsc={tsc} dsc={dsc} lam={lambda} rdm={rdm} sharp={sharpness} pre_eob={} light={} rdoq={rdoq_level} qm={qm_level} eob={} nz=[{}] co=[{}]",
+                        out.pre_trellis_eob,
+                        out.light_rdoq,
                         out.eob,
                         nz.join(","),
                         co.join(",")
