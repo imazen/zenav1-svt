@@ -166,20 +166,18 @@ fn main() {
                 // The canceller records the ask-instant itself, so the measured
                 // interval starts where the CALLER asked, not where the main
                 // thread noticed.
-                let stamp = Arc::new(std::sync::Mutex::new(None::<Instant>));
-                let stamp_w = Arc::clone(&stamp);
                 let flag_w = flag.clone();
                 let hdl = std::thread::spawn(move || {
                     std::thread::sleep(delay);
-                    *stamp_w.lock().expect("stamp mutex poisoned") = Some(Instant::now());
+                    let asked = Instant::now();
                     flag_w.stop();
+                    asked
                 });
                 let t = Instant::now();
                 let res = p.try_encode_frame_420(&y, &u, &v, n);
                 let ret = Instant::now();
-                hdl.join().expect("canceller thread panicked");
+                let asked = hdl.join().expect("canceller thread panicked");
                 let total_ns = ret.duration_since(t).as_nanos();
-                let asked = *stamp.lock().expect("stamp mutex poisoned");
                 let honoured =
                     matches!(&res, Err(e) if matches!(e.error(), EncodeError::Cancelled(_)));
                 if let Err(e) = &res {
@@ -190,9 +188,7 @@ fn main() {
                 }
                 // Only cells where the ask genuinely preceded the return say
                 // anything about cancellation latency.
-                let latency_ns = asked
-                    .filter(|a| *a <= ret)
-                    .map(|a| ret.duration_since(a).as_nanos());
+                let latency_ns = ret.checked_duration_since(asked).map(|d| d.as_nanos());
                 if verbose {
                     eprintln!(
                         "  {n}x{n} f={frac:.3} total={:.3}ms wait={} {}",
