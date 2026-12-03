@@ -1,9 +1,11 @@
-# Current status — implementation main 0cbd1279
+# Historical status snapshot — implementation main 0cbd1279
+
+> For live 2026-12-03 parity and release status, see [README.md](../README.md), [ORACLES.md](docs/ORACLES.md), [IDENTITY-STATUS.md](docs/IDENTITY-STATUS.md), and [GAP-CLOSURE-TRACKER.md](docs/GAP-CLOSURE-TRACKER.md).
 
 The support tables in [README.md](../README.md), [IDENTITY-STATUS.md](docs/IDENTITY-STATUS.md),
-[source-backed support table](docs/API-SUPPORT-AUDIT-2026-09-08.md),
-[identity status](docs/IDENTITY-STATUS.md), and
-[issue audit](docs/OPEN-ISSUES-AUDIT-2026-09-08.md) are the status sources.
+[source-backed support table (2026-09-08 archive)](docs/history/2026-09-archive/API-SUPPORT-AUDIT-2026-09-08.md),
+and
+[issue audit (2026-09-08 archive)](docs/history/2026-09-archive/OPEN-ISSUES-AUDIT-2026-09-08.md) are the status sources.
 The old module-by-module chronology is [archived](docs/history/2026-09-08/rust/STATUS.md).
 
 Still/all-intra APIs, native8/10 inputs, odd-size paths, supported lossless,

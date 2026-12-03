@@ -54,13 +54,13 @@ ignored. On the Rust side, `SvtReference::validate_hdr_config` refuses the
 same knobs for `Mainline431`, and `Ratchet` refuses the mainline mode,
 because the fork has none.
 
-Where each oracle stands (measured 2026-11-26, `i265`). Re-measure a row in
+Where each oracle stands (measured **2026-12-03**, `Core Ultra 7 265K`). Re-measure a row in
 the change that moves it.
 
-| oracle | still grid, 288 cells (`tools/oracle_still_grid.sh`) | function-level C parity (`just cparity-oracle`) |
-|---|---|---|
-| `mainline-4.3.1` | 288/288; also `identity_full_8bit` 1100/1100, `bd10_photo_gate` 191/191, `bd10_nonflat_gate` 309/309 under `SVT_ORACLE=mainline-4.3.1` | 866/866, 8 fork-only tests excluded by the caller |
-| `ratchet` | 70/288 (every cell's verdict pinned by `tools/still_grid_gate.sh` in CI shard 1) | 870/873 on main (`oracles/divergent/ratchet.txt`, checked by `tools/cparity_ratchet.sh` in CI shard 1) |
+| oracle | still grid, 288 cells (`tools/oracle_still_grid.sh`) | function-level C parity (`just cparity-oracle`) | additional still gates |
+|---|---|---|---|
+| `mainline-4.3.1` | **288/288**; also `identity_full_8bit` 1100/1100, `bd10_photo_gate` 191/191, `bd10_nonflat_gate` 309/309 under `SVT_ORACLE=mainline-4.3.1` | **866/866**, 8 fork-only tests excluded by the caller | — |
+| `ratchet` | **288/288** (`tools/still_grid_gate.sh ratchet` in CI shard 1) | **874/874, 0 divergent** (`oracles/divergent/ratchet.txt` empty, checked by `tools/cparity_ratchet.sh` in CI shard 1) | `ratchet_444_still_gate.sh` **14/14**, `ratchet_lossless_still_gate.sh` **40/40**, `hdr_bd10_gate.sh` **64/64** |
 
 ## How an oracle is built
 

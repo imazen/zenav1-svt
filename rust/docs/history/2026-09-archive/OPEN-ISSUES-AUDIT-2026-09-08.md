@@ -1,14 +1,14 @@
 # GitHub issue handoff audit — 2026-09-08
 
 > **SNAPSHOT — an open-issues audit, dated in its own filename.** It describes the day it was written, not the current state. Current support is in
-> [README.md](../../README.md), current parity in
-> [IDENTITY-STATUS.md](IDENTITY-STATUS.md), and current refusals in
-> [REFUSED-CONFIGS.md](REFUSED-CONFIGS.md). Re-derive anything here against
+> [README.md](../../../../README.md), current parity in
+> [IDENTITY-STATUS.md](../../IDENTITY-STATUS.md), and current refusals in
+> [REFUSED-CONFIGS.md](../../REFUSED-CONFIGS.md). Re-derive anything here against
 > source before acting on it.
 
 Audited all 15 SVT issue bodies/states, all 13 comments on the seven initially
 open issues, current source and main ancestry. Implementation main: `0cbd1279`.
-The original reports and open-issue comments are [preserved](history/2026-09-08/github/issue-21.md)
+The original reports and open-issue comments are [preserved](../2026-09-08/github/issue-21.md)
 under the adjacent `github/issue-N.md` files. Historical closed reports retain
 their closed state; this audit does not claim every historical experiment was
 rerun or every old external artifact remains retrievable.
@@ -27,7 +27,7 @@ rerun or every old external artifact remains retrievable.
 | #3, #5, #6, #9, #11, #13, #15, #16 | Remain closed; bodies marked historical | Original reports retained, no new closure or universal parity claim |
 
 No open PR remains in SVT after #20 merged. Its implementation uses published
-0.9.29; [validation record](../benchmarks/arm_pairwise_release_2026-09-08.md).
+0.9.29; [validation record](../../../benchmarks/arm_pairwise_release_2026-09-08.md).
 Issue bodies are rewritten to current scope; old discussion comments remain
 attributed history and should not override the current body.
 
@@ -50,8 +50,8 @@ attributed history and should not override the current body.
 - No fleet jobs/images, new corpus sweep, missing-vector installation or new CI
   run was performed by this docs audit. Those claims remain unverified.
 
-The [current handoff](../../CONTEXT-HANDOFF.md), [support table](API-SUPPORT-AUDIT-2026-09-08.md)
-and [documentation index](DOCUMENTATION-INDEX.md) replace the older competing
+The [current handoff](../../../../CONTEXT-HANDOFF.md), [support table](API-SUPPORT-AUDIT-2026-09-08.md)
+and [documentation index](../../DOCUMENTATION-INDEX.md) replace the older competing
 status queues. Historical measurements and source/trace receipts were preserved.
 
 ## Publication and documentation checks

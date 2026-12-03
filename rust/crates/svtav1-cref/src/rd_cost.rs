@@ -14,7 +14,7 @@
 //! make both sides depend on C's field OFFSETS — the same ABI coupling that
 //! `-DNDEBUG` layout skew is made of. Instead each side walks the SAME
 //! ORDERED LIST of tables and packs them end to end; the shim exposes its own
-//! element count ([`inter_table_len`] / [`intra_table_len`]) so a mismatch is
+//! element count (`inter_table_len` / `intra_table_len`) so a mismatch is
 //! an assertion, not a silent misread.
 
 /// Number of `i32`s describing one neighbour to the shim — the same encoding

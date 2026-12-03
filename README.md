@@ -2,6 +2,7 @@
 
 <!-- crates.io:skip-start -->
 [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenav1-svt/mirror-svt-av1.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenav1-svt/actions/workflows/mirror-svt-av1.yml)
+[![Rust Gates](https://img.shields.io/github/actions/workflow/status/imazen/zenav1-svt/rust-gates.yml?branch=main&style=flat-square&label=rust-gates)](https://github.com/imazen/zenav1-svt/actions/workflows/rust-gates.yml)
 <!-- crates.io:skip-end -->
 
 <a href="#license--support">
@@ -11,6 +12,8 @@
     <img alt="Imazen-Supported zenav1-svt spec plate" src="https://www.imazen.io/badges/zenav1-svt.svg">
   </picture>
 </a>
+
+[![License](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20commercial-blue)](#license--support)
 
 Pure-Rust port of SVT-AV1 v4.3.1 — `#![forbid(unsafe_code)]`, no C in the
 product library path — with explicit C-reference selection and opt-in
@@ -22,8 +25,9 @@ envelope an inter frame is refused rather than approximated. Monochrome and
 alpha are Rust extensions beyond C's envelope.
 
 **The support tables below are the answer to "does it do X?"** — every row
-names the gate that backs it, and every gate runs in CI. Remaining work is
-tracked in [issue 21](https://github.com/imazen/zenav1-svt/issues/21).
+names the gate that backs it; most run in CI
+(`.github/workflows/rust-gates.yml`), and local-only gates/sweeps are labeled
+inline. Remaining work is tracked in [issue 21](https://github.com/imazen/zenav1-svt/issues/21).
 
 ## Choosing the C target
 
@@ -42,11 +46,13 @@ let p = EncodePipeline::new(w, h, 8, rc, 0, 1).with_reference(SvtReference::Ratc
 switch the same way with one variable, `SVT_ORACLE=mainline-4.3.1` or
 `SVT_ORACLE=ratchet`, which drives both the port and the pinned C build
 ([rust/docs/ORACLES.md](rust/docs/ORACLES.md)). Byte parity status differs:
-mainline stills are byte-identical (below), and mainline video is ratcheted
+mainline stills are byte-identical (below), mainline video is ratcheted
 cell by cell against C (`tools/video_census_gate.sh`, 298 of 540 real-video
-cells identical through 8 frames on `i265` on 2026-11-26, 0 TU0); Ratchet is
-in progress (function-level suite 870/873, still grid 70/288, HDR bd10
-64/64; ORACLES.md has the current numbers).
+cells identical through 8 frames on `Core Ultra 7 265K` on 2026-11-26, 0 TU0), and
+**Ratchet** is at full still & function-level C parity (**function-level
+suite 874/874 with 0 divergent**, **still grid 288/288**, **High Profile
+4:4:4 stills 14/14**, **QP 0 coded-lossless stills 40/40**, HDR bd10
+64/64; [ORACLES.md](rust/docs/ORACLES.md) has the full table).
 
 ## References, policy and coverage
 
@@ -57,26 +63,39 @@ in progress (function-level suite 870/873, still grid 70/288, HDR bd10
 - `SvtReference::Mainline431` names pristine v4.3.1. `SvtParity(reference)`
   restricts the request to the named C envelope and rejects Zen enhancements.
   It does not certify every untested combination or erase known divergences.
-- Checked native presets include **−1 through 13**. Effort currently resolves
-  to native buckets; fractional adaptive search is not implemented.
+- Checked native presets span **−3 through 13** (`-1..=13` on `Mainline431`,
+  `-3..=13` on `Ratchet` stills). Effort currently resolves to native
+  buckets; fractional adaptive search is not implemented.
 - Grain modeling/denoising/tables/synthesis are wired in their documented
   envelopes. Two opt-in Zen enhancements remain: `AomScreenTools` (screen content:
   -23% ssim2 BD-rate at preset 8 and -29% at 10/12, 9/10 images better and none
   worse, 31-98% slower; byte-identical below preset 8 and under tune IQ;
   `benchmarks/aom_keep_or_drop_2026-09-25.meta`) and `DeepSearch`. Six others were removed on 2026-09-25 for showing no gain.
-- 4:4:4 chroma ships on a measured decoder-verified envelope (8-bit key AND
-  inter frames, SB64, no superres) as a Zen extension. Mainline C refuses
-  it; Ratchet accepts it (High profile), and `SVT_CHROMA=444` now drives
-  both encoders, so a byte oracle for it is in progress (plan 3.6). 4:2:2
-  and 12-bit remain rejected, matching C.
+- 4:4:4 chroma ships on a measured decoder-verified envelope: 8-bit key and
+  inter frames (`sb_size 64`, no superres; legacy Mainline chroma loop
+  filters off) and native 10-bit Ratchet High Profile stills (`hbd_mds != 0`,
+  `preset <= 8` or coded-lossless QP 0, `sb_size 64`, no superres;
+  `tools/ratchet_444_still_gate.sh` 14/14 C-exact + three-way decoder parity).
+  Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts
+  4:4:4 at `enc_settings.c:548-558` (forcing `sb_size 64` at `enc_handle.c:4220-4222`,
+  with IntraBC disabled by derivation). 4:2:2, 12-bit, explicit `with_sb_size(128)` on
+  4:4:4, 4:4:4 superres, Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video,
+  `hbd_mds = 0` on 10-bit 4:4:4, and lossy 10-bit 4:4:4 at `preset >= 9` remain rejected.
 
-Measured 2026-11-26 on `i265`: the workspace nextest
-suite passed **2767/2767, zero skips** (with `SVT_CREF_REQUIRE_ME_STATICS=1`);
+Measured 2026-12-03 on `Core Ultra 7 265K`: the workspace nextest suite passed
+**2,855/2,855, zero skips** (+ **3/3** doctests, with
+`SVT_CREF_REQUIRE_ME_STATICS=1`); `still_grid_gate.sh mainline-4.3.1`
+**288/288**, `still_grid_gate.sh ratchet` **288/288**,
+`ratchet_444_still_gate.sh` **14/14**, `ratchet_lossless_still_gate.sh`
+**40/40**, `cparity_ratchet.sh ratchet` **874/874** (`0` divergent),
 `identity_full_8bit.sh` **1100/1100**, `bd10_photo_gate.sh` **191/191**,
 `bd10_nonflat_gate.sh` **309/309**, `real_video_inter_gate.sh` **24/24**, and
-`bd10_video_gate.sh` **24/24** byte-identical to their C oracle. CI
-(`.github/workflows/rust-gates.yml`) runs the same suites; read `gh run list` for
-its current state rather than this paragraph. ARM: archmage/magetypes **0.9.33**;
+`bd10_video_gate.sh` **24/24** byte-identical to their C oracle;
+`tools/review/incant_tiers.py --check` reports **0** SIMD tier gaps in
+`INCANT-TIER-GAPS.tsv` and public crate APIs expose **0** `archmage`/`magetypes`
+tokens. CI (`.github/workflows/rust-gates.yml`) runs the same suites; read
+`gh run list` for its current state rather than this paragraph. ARM:
+archmage/magetypes **0.9.33**;
 [verification and pre-existing ARM Clippy/MSRV debt](rust/benchmarks/arm_pairwise_release_2026-09-08.md). The four formerly deferred **native10 parity cells closed
 byte-identical on 2026-09-17**. See
 [identity status](rust/docs/IDENTITY-STATUS.md).
@@ -109,8 +128,11 @@ alpha-plane decision (a plane is written only if some pixel is non-opaque) and
 the container muxing. The output carries a still poster image and a timed AV1
 sequence track, and decodes in `avifdec`, `dav1d` and `ffmpeg`.
 
-MP4 input and true inter-frame AV1 output are not wired yet — see the table
-below.
+Animated AVIF inter-codes by default (`Keyframes::Every(120)`), including lossy
+8-bit monochrome (`monochrome_inter_codes`), and falls back to all-intra for
+10-bit, coded-lossless, or monochrome QP 0 inputs. `examples/gif_to_avif.rs`
+and `examples/mp4_to_avif.rs` are included; see the support table below for
+current video and container limits.
 
 ## Support status
 
@@ -132,18 +154,19 @@ CAPABILITY (debt) and CONTRACT (permanent caller misuse).
 
 | Feature | Status | Evidence / limit |
 |---|---|---|
-| 8-bit 4:2:0 still, presets −1…13, full qp range | **Validated** | `identity_full_8bit.sh` — 1100/1100 byte-identical to C |
-| 10-bit 4:2:0 still (photographic) | **Validated** | `bd10_photo_gate.sh` 191/191, `bd10_nonflat_gate.sh` 309/309 |
+| 8-bit 4:2:0 still, presets −1…13 (`-3..=13` Ratchet), full qp range | **Validated** | `identity_full_8bit.sh` — 1100/1100 (Mainline); `still_grid_gate.sh mainline-4.3.1` 288/288; `still_grid_gate.sh ratchet` 288/288; `still_knobs_iqa_gate.sh` (local gate) presets `-3..-2`, `qmpsnr`, `luma-hbd`, `vmaf` |
+| 10-bit 4:2:0 still (photographic & HDR) | **Validated** | `bd10_photo_gate.sh` 191/191, `bd10_nonflat_gate.sh` 309/309 (Mainline); `still_grid_gate.sh ratchet` 288/288 & `hdr_bd10_gate.sh` (local gate) 64/64 (Ratchet); `ratchet_lossless_still_gate.sh` 40/40 (QP 0 coded-lossless) |
 | Non-64-aligned / partial superblocks | **Validated** | `bd10_partial_sb_gate.sh` 159/159, `partial_sb_gate.sh`, `alignment_gate.sh` |
 | Palette (screen content) | **Validated** | `screen_palette_gate.sh` 50/50, `screen_palette_bd_gate.sh` |
 | Intra block copy | **Validated** | `screen_ibc_byte_gate.sh` 152/152 |
-| Tiles, SB128, lossless | **Validated** | `tile_gate.sh`, `sb128_gate.sh`, `lossless_gate.sh` |
+| Tiles, SB128, lossless | **Validated** | `tile_gate.sh`, `sb128_gate.sh`, `lossless_gate.sh`, `ratchet_lossless_still_gate.sh` (40/40) |
 | Superres | **Validated** | 8-bit: `superres_gate.sh`. 10-bit: `superres_bd10_gate.sh` — byte-identical to C AND `last_recon10_final` == `aomdec` at the upscaled size (u16 downscale + u16 normative upscale, both C-pinned). Stills/KEY frames only: mono, inter frames and bd10+film-grain-denoise refuse |
 | Film grain | **Supported** | 8/10-bit 4:2:0 only (C's own limit) |
-| Animated AVIF, inter-coded | **Validated** | `AnimationOptions::keyframes` defaults to one key frame every 120 pictures; only key frames are marked `stss`. MEASURED on eight 256x256 frames of `fourpeople` at quality 70: 58,823 B all-intra against 21,104 B as one closed GOP. Monochrome, lossless and 10-bit animations fall back to all-intra rather than failing |
-| All-intra animated AVIF | **Validated** | CI `animation` job with a PINNED decoder (libavif 1.3.0): 9 in-module tests plus `tests/animation_e2e.rs`, which re-parses the written file with an independent container parser and checks frame count, per-frame durations, the alpha-track decision and that frames differ |
+| **`zenpixels 0.5` interop** | **Validated** | `AvifEncoder::{encode_planar, with_cicp, encode_yuv444}`, `EncodePipeline::try_encode_planar`, and `avif-container` `encode_pixels_animation` / `encode_animation_planar` support `zenpixels 0.5` `PlanarView`/`PixelView`/`Cicp`/`ChromaSubsampling` (8/10-bit 4:2:0, mono, 8/10-bit Ratchet 4:4:4, RGB `MC_IDENTITY`, alpha association checks) |
+| Animated AVIF, inter-coded | **Validated** | `AnimationOptions::keyframes` defaults to one key frame every 120 pictures; only key frames are marked `stss`. MEASURED on eight 256x256 frames of `fourpeople` at quality 70: 58,823 B all-intra against 21,104 B as one closed GOP. Lossy 8-bit monochrome inter-codes; 10-bit, lossless, and monochrome QP 0 animations fall back to all-intra rather than failing |
+| Animated AVIF container muxing | **Validated** | CI `animation` job with a PINNED decoder (libavif 1.3.0): in-module tests (`animation::tests`), `tests/animation_e2e.rs`, and `tests/svtav1_suite.rs` (`zenpixels_interop`), re-parsing written files with `zenavif-parse` and checking frame count, durations, alpha track, CICP/alpha metadata, and pixels |
 | Monochrome / alpha | **Supported** | Rust extension beyond C's envelope |
-| Per-plane chroma delta-q override (`__expert`: `AvifEncoder::with_chroma_q_override`, `EncodePipeline::chroma_q_override`) | **Validated (decoder)** | Zen extension with no C byte oracle: fixed U/V qindex deltas replace the derived chroma delta-q, for decorrelated-plane research stimuli (not a quality knob). `tools/chroma_q_override_gate.sh` 73/73 (2026-09-24) — recon == `aomdec` == `dav1d` across mainline, tune IQ and the fork, including U != V (`separate_uv_delta_q = 1` on a mainline stream); anti-vacuity on per-plane chroma error; monochrome and a mid-sequence U/V-separation flip are refused. Gated on 8-bit 4:2:0 stills plus a 2-frame low-delay decode; 10-bit and 4:4:4 take the same qindex path without an isolating cell |
+| Per-plane chroma delta-q override (`__expert`: `AvifEncoder::with_chroma_q_override`, `EncodePipeline::chroma_q_override`) | **Validated (decoder)** | Zen extension with no C byte oracle: fixed U/V qindex deltas replace the derived chroma delta-q, for decorrelated-plane research stimuli (not a quality knob). `tools/chroma_q_override_gate.sh` (local gate) 73/73 (2026-09-24) — recon == `aomdec` == `dav1d` across mainline, tune IQ and the fork, including U != V (`separate_uv_delta_q = 1` on a mainline stream); anti-vacuity on per-plane chroma error; monochrome and a mid-sequence U/V-separation flip are refused. Gated on 8-bit 4:2:0 stills plus a 2-frame low-delay decode; 10-bit and 4:4:4 take the same qindex path without an isolating cell |
 
 ### Inter / video — validated in a measured envelope
 
@@ -178,7 +201,7 @@ content. Both claims are measured below; neither is inferred from the other.
 | Motion estimation / MVP | **Validated** | `inter_me_join_gate.sh`, `fctx_gate.sh` |
 | Sub-8 inter chroma (`inter_chroma_4xn_pred`) | **Supported** | Ported 2026-09-10; covered by the inter recon gates, no isolating gate |
 | Compound / bipred | **Validated** | two-reference prediction wired end to end (`predict_inter_yuv_compound`, `allow_bipred`, skip-mode signalling); compound blocks code where C enables them and the video gates' decoder comparison covers them |
-| Masked compound (diffwtd/wedge) / inter-intra | **Validated** | Search + prediction + packing wired end to end (`inter_intra_search`, `calc_pred_masked_compound`, `search_compound_diff_wedge`, `predict_inter_yuv_compound_md` incl. per-ref warp + distwtd, `IiPreds` precompute, IFS/MDS3 rebuild). `tools/inter_intra_masked_census.sh` — 44 inter-intra and 138 compound coded blocks (incl. COMPOUND_WEDGE + COMPOUND_DIFFWTD) over 3 real-video cells at preset 0, every frame recon-identical to `aomdec`; the video selfcheck matrices cover them on every preset |
+| Masked compound (diffwtd/wedge) / inter-intra | **Validated** | Search + prediction + packing wired end to end (`inter_intra_search`, `calc_pred_masked_compound`, `search_compound_diff_wedge`, `predict_inter_yuv_compound_md` incl. per-ref warp + distwtd, `IiPreds` precompute, IFS/MDS3 rebuild). `tools/inter_intra_masked_census.sh` (local census; the CI video selfcheck matrices cover masked compound and inter-intra on every preset) — 44 inter-intra and 138 compound coded blocks (incl. COMPOUND_WEDGE + COMPOUND_DIFFWTD) over 3 real-video cells at preset 0, every frame recon-identical to `aomdec` |
 | Hierarchical (random-access) GOP | **Validated (decoder); byte-identical to C on unambiguous synthetic cells** | `ra_selfcheck_gate.sh` — 11/11 cells at 256x256 p6 q40 across hierarchical_levels 1..5, complete mini-GOPs plus trailing partial windows: every display frame's reconstruction byte-identical to `aomdec`, with a hidden-frame (`show_existing`) anti-vacuity pin. Byte-identity vs C (`aq_mode 0`): measured 2026-09-24 — `uniform`/`screen` streams byte-identical end-to-end at hier 1..5 incl. TU batching, `show_existing` OBUs and the reordered CDF chain; real video keeps the generic inter envelope (docs/IDENTITY-STATUS.md §2026-09-24) |
 | Temporal filtering | **Validated (decoder)** | Live under random access: `derive_tf_params`/`tf_params_per_type`, TF-window assembly (`calc_ahd`, noise carry), the full subpel-ladder driver, and filtered-source substitution into the encode + decimated PA refs. Key frames take C's delayed-intra path — held until the next buffer is available, filtered with `tf_params_per_type[0]` against future POC-matched members, emitted ahead of that window. Covered by `ra_selfcheck_gate.sh` (TF is on at these presets) and the `tf_traced`/`c_parity_port_tf_pred` unit tests. BD-rate vs C's own RA+TF output on the 2026-09-24 sweep (pd-derf-720p 256x256, p6, qp {25,40,55}, hier 3, one complete GOP): johnny +0.37%, vidyo4 -0.03%, fourpeople +0.55% |
 | Scene change / adaptive GOP | **Not supported** | `port_picstruct.rs`, ~85 of 119 items unwired |
@@ -189,7 +212,7 @@ content. Both claims are measured below; neither is inferred from the other.
 | QP 0 (coded-lossless) on inter | **Validated, 8-bit 4:2:0** | Real inter-coded blocks + WHT residuals; `tools/qp0_inter_gate.sh` 7/7 — every frame byte-identical to source in `aomdec`, presets {0,6,13}, sb64+sb128, with an inter-usage anti-vacuity leg. 10-bit and 4:4:4 qp0 inter still refuse |
 | 10-bit OBMC | **Not supported** | `bd10_tree_supported` drops such a frame back to the 8-bit output rather than miscoding it |
 | Monochrome inter | **Validated** | `tools/mono_inter_gate.sh` — encoder recon == `aomdec` == `dav1d`, all frames byte-identical across {diag,screen,gradient} content x {64x64..256x128} x presets {0,6,8,13} under a 13-px-per-frame shift, plus the unaligned defect table (65x64, 64x67, 65x67, 66x66, 70x64, 64x70, 96x100, 100x96, a 64x65 control and a 6-frame unaligned chain), sb64+sb128, bd10 legs and a real-clip leg (fourpeople), with anti-vacuity legs requiring real inter blocks and nonzero MVs. The earlier mono streams both decoders rejected were produced before the format-agnostic inter correctness landings (write-time `overlappable_neighbors`/`num_proj_ref`, recon-only eob preservation, OBMC on `SimpleTranslation`). Mono qp0 inter refuses (no inter WHT residual arm); a mono animation that hits that refusal is coded all-intra |
-| **4:4:4 chroma, 8-bit key/inter** | **Validated** | Zen extension — C refuses non-4:2:0 (`enc_settings.c:470`), so there is no byte oracle. Envelope: 8-bit, `sb_size 64`, no superres; 10-bit/SB128/superres/IntraBC/film-grain refuse. Stills: byte-identical to `aomdec` AND `dav1d` on 10/10 cells (36..200 px, qp 0/20/30/35/45, incl. coded-lossless). Inter (non-funnel arm: luma-ME MV + motion-compensated chroma prediction, no `uv_mode`): byte-identical to `aomdec` on 45/45 matrix cells (dup/rand/shift × 64x64..256x128 × p{0,6,13}) + 4/4 moving-content + 6/6 inter-chain frames, all planes — `tools/chroma_444_inter_gate.sh` over `examples/probe_444*.rs`. Chroma loop filters signal off until ported. RD quality measured, not assumed: `tools/rd_ext_sweep.sh` (SSIMULACRA2 + per-plane PSNR vs `aomenc --i444 --profile=1`) — 396 cells, 0 failures, monotonic RD everywhere; chroma earns its bits (U/V PSNR +1.3..+15.3 dB vs own 4:2:0 at matched qp); frontier x1.74 vs libaom vs the 4:2:0 baseline's x1.46 |
+| **4:4:4 chroma, 8-bit key/inter & native 10-bit Ratchet stills** | **Validated** | Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts 4:4:4 (`enc_settings.c:548-558`, forcing `sb_size 64` at `enc_handle.c:4220-4222`) with IntraBC disabled by derivation. Envelope: `sb_size 64` (derived `sb_size` clamps to 64; explicit `with_sb_size(128)` overrides refuse), no superres, 8-bit key/inter (legacy Mainline 4:4:4 keeps chroma loop filters off) plus native 10-bit Ratchet stills (`hbd_mds != 0`, `preset <= 8` or coded-lossless QP 0); Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video, `hbd_mds = 0`, lossy `preset >= 9`, explicit SB128, and superres refuse. Ratchet High Profile 8/10-bit stills: `tools/ratchet_444_still_gate.sh` (14/14 C byte-identical and `recon == aomdec == dav1d`, run in CI shard 1; monotonic `zenmetrics` scores validated locally via `--iqa`). Legacy 8-bit stills: byte-identical to `aomdec` AND `dav1d` on 10/10 cells (36..200 px, qp 0/20/30/35/45, incl. coded-lossless). 8-bit inter (non-funnel arm: luma-ME MV + motion-compensated chroma prediction, no `uv_mode`): byte-identical to `aomdec` on 45/45 matrix cells (dup/rand/shift × 64x64..256x128 × p{0,6,13}) + 4/4 moving-content + 6/6 inter-chain frames, all planes — `tools/chroma_444_inter_gate.sh` (local gate) over `examples/probe_444*.rs`. RD quality measured locally (`tools/rd_ext_sweep.sh`, local RD sweep, SSIMULACRA2 + per-plane PSNR vs `aomenc --i444 --profile=1`) — 396 cells, 0 failures, monotonic RD everywhere; chroma earns its bits (U/V PSNR +1.3..+15.3 dB vs own 4:2:0 at matched qp); frontier x1.74 vs libaom vs the 4:2:0 baseline's x1.46 |
 
 ### Outside the envelope by design
 
@@ -199,8 +222,10 @@ adaptive effort are all rejected at the API.
 
 ### How to read a "Validated" row
 
-Every gate named above is run in CI (`.github/workflows/rust-gates.yml`) and
-asserts one of two things: **byte-identity with the C reference**, or, where
+Every CI gate named above runs in `.github/workflows/rust-gates.yml`
+(local-only gates, `--iqa` (`zenmetrics`), and RD sweeps are marked explicitly
+in their rows) and asserts one of two things: **byte-identity with the C
+reference**, or, where
 the port deliberately diverges from C's search, **reconstruction identical to
 an independent decoder** (dav1d/aomdec). The second is not weaker for the
 tools it covers — a motion-mode blend depends on neighbour state that is never
@@ -210,25 +235,44 @@ if they measured nothing.
 
 ## Use
 
-The crates are not published to crates.io. Pin a reviewed Git revision:
+The workspace crates (`zenav1-svt`, `zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`) are being prepared for `crates.io` publication (note: optional `avif-container` currently pins `zenavif-serialize 0.2.0` from git until released on `crates.io`). Until published, depend directly from Git:
 
 ```toml
 [dependencies]
-svtav1 = { package = "zenav1-svt", git = "https://github.com/imazen/zenav1-svt", rev = "0cbd1279f1e9e70ee62e051e56315e10f8b7f969" }
+svtav1 = { package = "zenav1-svt", git = "https://github.com/imazen/zenav1-svt" }
 ```
 
 ```rust
-use svtav1::avif::AvifEncoder;
+use svtav1::avif::{AvifEncoder, SvtReference};
 let pixels = vec![128u8; 16 * 16];
 let encoded = AvifEncoder::new().with_quality(80.0).with_speed(6)
     .encode_y8(&pixels, 16, 16, 16).unwrap();
 // encoded.data is an AV1 OBU sequence, not an AVIF container.
 ```
 
-Use zenavif for RGB/RGBA conversion, AVIF still muxing and backend routing.
-The optional `avif-container` feature provides the all-intra animation API.
-Raw native-u16 inputs are available through `EncodePipeline`'s HBD methods;
-do not infer a Gray16 zenavif entry point from that raw support.
+Or encode a `zenpixels 0.5` `PlanarView` directly — configure `with_chroma_subsampling` and `with_bit_depth` to match the view (defaults are 8-bit 4:2:0; monochrome 1-plane views auto-detect):
+
+```rust,no_run
+use svtav1::avif::{AvifEncoder, ChromaSubsampling, SvtReference};
+use svtav1::zenpixels::PlanarView;
+
+# fn encode_444_10bit(view: &PlanarView<'_>) -> Result<Vec<u8>, svtav1::avif::EncodeError> {
+let encoded = AvifEncoder::new()
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_subsampling(ChromaSubsampling::Yuv444)
+    .with_bit_depth(10)
+    .with_quality(75.0)
+    .encode_planar(view)?;
+Ok(encoded.data)
+# }
+```
+
+Use `zenavif` for RGB/RGBA conversion, AVIF still muxing and backend routing.
+The optional `avif-container` feature adds inter-coded animated AVIF muxing
+(falling back to all-intra for 10-bit, lossless, or monochrome QP 0 inputs).
+Raw native-u16 inputs are available through `AvifEncoder::encode_planar` and
+`EncodePipeline`'s HBD methods; do not infer a Gray16 `zenavif` entry point
+from that raw support.
 
 ## Develop
 
@@ -253,8 +297,8 @@ Dual-licensed under a [commercial permissive license](https://github.com/imazen/
 - **AGPL-3.0:** Free for open use; requires sharing source if you distribute or serve over a network/SaaS.
 
 The Rust port (`rust/`, and everything outside the submodule) is dual-licensed
-**AGPL-3.0-only OR a commercial license** — the standard Imazen "zen" model
-(same as zenavif et al.): [LICENSE-AGPL3](https://github.com/imazen/zenav1-svt/blob/main/LICENSE-AGPL3) /
+under **AGPL-3.0-only OR a commercial license** — the standard Imazen "zen" model
+(same as `zenavif` et al.): [LICENSE-AGPL3](https://github.com/imazen/zenav1-svt/blob/main/LICENSE-AGPL3) /
 [LICENSE-COMMERCIAL](https://github.com/imazen/zenav1-svt/blob/main/LICENSE-COMMERCIAL). Use it under the AGPL, or
 [contact Imazen](https://imazen.io) for a commercial license.
 

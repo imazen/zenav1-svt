@@ -33,14 +33,7 @@
 //! and is gated directly as well.
 //! [`init_mv_cost_params`] is `static` in C — **tier 4**.
 
-use archmage::prelude::*;
-use svtav1_dsp::me_sad::block_sad_scalar;
-#[cfg(target_arch = "x86_64")]
-use svtav1_dsp::me_sad::block_sad_v3;
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use svtav1_dsp::me_sad::block_sad_v4;
-#[cfg(target_arch = "aarch64")]
-use svtav1_dsp::me_sad::{block_sad_arm_v2, block_sad_neon};
+use svtav1_dsp::me_sad::{BlockSadVisitor, with_block_sad};
 use svtav1_types::motion::Mv;
 
 // ---------------------------------------------------------------------------
@@ -344,90 +337,59 @@ fn pme_sad_loop_kernel_generic<F>(
 }
 
 // ---------------------------------------------------------------------------
-// Tier wrappers for `pme_sad_loop_kernel`.
+// Visitor wrapper for `pme_sad_loop_kernel`.
 //
-// The generic body above is `#[inline(always)]` and takes the block SAD as a
-// closure; the closure inherits the `#[arcane]` wrapper's target features, so
-// the search loop runs with ONE target-feature boundary per call instead of
-// one per search position.
+// The generic body above is `#[inline(always)]` and runs inside
+// `svtav1_dsp::me_sad::with_block_sad`, so the search loop runs with ONE
+// target-feature boundary per call instead of one per search position.
 // ---------------------------------------------------------------------------
 
-macro_rules! pme_sad_loop_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $k:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            params: &MvCostParams<'_>,
-            src: &[u8],
-            src_stride: usize,
-            ref_buf: &[u8],
-            ref_stride: usize,
-            block_height: usize,
-            block_width: usize,
-            best: &mut PmeBest,
-            search_position_start_x: i16,
-            search_position_start_y: i16,
-            search_area_width: i16,
-            search_area_height: i16,
-            search_step: i16,
-            mvx: i16,
-            mvy: i16,
-        ) {
-            let sad = |a: &[u8], sa: usize, b: &[u8], sb: usize, w: usize, h: usize| {
-                $k(token, a, sa, b, sb, w, h)
-            };
-            pme_sad_loop_kernel_generic(
-                &sad,
-                params,
-                src,
-                src_stride,
-                ref_buf,
-                ref_stride,
-                block_height,
-                block_width,
-                best,
-                search_position_start_x,
-                search_position_start_y,
-                search_area_width,
-                search_area_height,
-                search_step,
-                mvx,
-                mvy,
-            );
-        }
-    };
+struct PmeSadLoopVisitor<'a, 'b> {
+    params: &'a MvCostParams<'b>,
+    src: &'a [u8],
+    src_stride: usize,
+    ref_buf: &'a [u8],
+    ref_stride: usize,
+    block_height: usize,
+    block_width: usize,
+    best: &'a mut PmeBest,
+    search_position_start_x: i16,
+    search_position_start_y: i16,
+    search_area_width: i16,
+    search_area_height: i16,
+    search_step: i16,
+    mvx: i16,
+    mvy: i16,
 }
 
-pme_sad_loop_variant!(pme_sad_loop_dispatch_scalar, ScalarToken, block_sad_scalar);
-#[cfg(target_arch = "aarch64")]
-pme_sad_loop_variant!(
-    #[arcane]
-    pme_sad_loop_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-pme_sad_loop_variant!(
-    #[arcane]
-    pme_sad_loop_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-pme_sad_loop_variant!(
-    #[arcane]
-    pme_sad_loop_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-pme_sad_loop_variant!(
-    #[arcane]
-    pme_sad_loop_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+impl BlockSadVisitor for PmeSadLoopVisitor<'_, '_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn visit<F>(self, sad: F)
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        pme_sad_loop_kernel_generic(
+            &sad,
+            self.params,
+            self.src,
+            self.src_stride,
+            self.ref_buf,
+            self.ref_stride,
+            self.block_height,
+            self.block_width,
+            self.best,
+            self.search_position_start_x,
+            self.search_position_start_y,
+            self.search_area_width,
+            self.search_area_height,
+            self.search_step,
+            self.mvx,
+            self.mvy,
+        )
+    }
+}
 
 /// C `svt_pme_sad_loop_kernel_c` (product_coding_loop.c:1775-1826, EXPORTED).
 ///
@@ -451,26 +413,23 @@ pub fn pme_sad_loop_kernel(
     mvx: i16,
     mvy: i16,
 ) {
-    incant!(
-        pme_sad_loop_dispatch(
-            params,
-            src,
-            src_stride,
-            ref_buf,
-            ref_stride,
-            block_height,
-            block_width,
-            best,
-            search_position_start_x,
-            search_position_start_y,
-            search_area_width,
-            search_area_height,
-            search_step,
-            mvx,
-            mvy
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(PmeSadLoopVisitor {
+        params,
+        src,
+        src_stride,
+        ref_buf,
+        ref_stride,
+        block_height,
+        block_width,
+        best,
+        search_position_start_x,
+        search_position_start_y,
+        search_area_width,
+        search_area_height,
+        search_step,
+        mvx,
+        mvy,
+    })
 }
 
 #[cfg(test)]

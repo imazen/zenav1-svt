@@ -150,7 +150,7 @@ pub struct FrameContext {
     pub intra_inter_cdf: [[AomCdfProb; 3]; INTRA_INTER_CONTEXTS],
 
     // --- Intra prediction ---
-    /// Y-mode CDFs for keyframes [KF_MODE_CONTEXTS][KF_MODE_CONTEXTS][INTRA_MODES+1]
+    /// Y-mode CDFs for keyframes `[KF_MODE_CONTEXTS][KF_MODE_CONTEXTS][INTRA_MODES+1]`
     pub kf_y_mode_cdf: [[[AomCdfProb; INTRA_MODES + 1]; KF_MODE_CONTEXTS]; KF_MODE_CONTEXTS],
 
     /// Y-mode CDFs for inter frames [BLOCK_SIZE_GROUPS][INTRA_MODES+1]

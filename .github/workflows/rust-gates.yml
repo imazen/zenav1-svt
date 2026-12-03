@@ -265,22 +265,34 @@ jobs:
       - name: Ratchet (SVT-AV1-HDR v4.3.1) C-parity ratchet (function level)
         if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
-        # The Ratchet (SVT-AV1-HDR v4.3.1) port is in progress (plan phase 3),
-        # so "all green" is not yet reachable; this pins the open divergences
-        # instead (oracles/divergent/ratchet.txt). A new failure is a
-        # regression, and a listed test that passes must leave the list, so the
-        # list only shrinks. 870/873 at 2026-11-26 on i265 (3 divergent).
+        # Pins any open Ratchet function divergences (oracles/divergent/ratchet.txt).
+        # 874/874 at 2026-12-03 on Core Ultra 7 265K (0 divergent; V1 closed the final items).
+        # A regression or an unlisted pass fails so the list cannot drift.
         run: tools/cparity_ratchet.sh ratchet
 
-      - name: still-grid ratchets (Ratchet 70/288, mainline 288/288)
+      - name: still-grid ratchets (Ratchet 288/288, mainline 288/288)
         if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # The oracle still grid per cell, pinned in tools/pins/still_grid.*.tsv:
         # an IDENTICAL cell that differs fails as regressed, a DIFFERS cell that
-        # matches fails as promoted until the pin moves. ~30 s each on i265.
+        # matches fails as promoted until the pin moves. ~30 s each on Core Ultra 7 265K.
         run: |
           tools/still_grid_gate.sh ratchet
           tools/still_grid_gate.sh mainline-4.3.1
+
+      - name: Ratchet High Profile 4:4:4 stills (14/14 C-exact + recon)
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: rust
+        run: |
+          AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" DAV1D="$(command -v dav1d)" \
+            tools/ratchet_444_still_gate.sh
+
+      - name: Ratchet coded-lossless QP 0 stills (40/40 C-exact + decode)
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: rust
+        run: |
+          AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" DAV1D="$(command -v dav1d)" \
+            tools/ratchet_lossless_still_gate.sh
 
       - name: Workspace tests (differential parity suites vs C)
         if: ${{ !cancelled() && matrix.shard == 3 }}
@@ -339,7 +351,7 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # The ledger number rust/CLAUDE.md cites (191/191) came from this gate,
-        # which no CI job ran until 2026-09-25; it ran 211 s locally (i265).
+        # which no CI job ran until 2026-09-25; it ran 211 s locally (Core Ultra 7 265K).
         run: |
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/bd10_photo_gate.sh
 
@@ -734,7 +746,7 @@ jobs:
         working-directory: rust
         env:
           AOMDEC: ${{ github.workspace }}/aom-build/aomdec
-        # Three short gates (~16 s together on i265) that had never run in CI.
+        # Three short gates (~16 s together on Core Ultra 7 265K) that had never run in CI.
         # film_grain_gate.py had gone red unseen: the multi-frame recon queue
         # was filled before grain synthesis, so its inter cells compared a
         # clean recon with grained decoder output (fixed 2026-09-26). The
@@ -759,7 +771,7 @@ jobs:
         #
         # Since 2026-09-26 the cells run in parallel on cellrun, so CI runs
         # the default tiers (synthetic at 64 and 128 + dims: 1100 cells, about
-        # a minute on i265) instead of synthetic at 64 alone. The real-corpus
+        # a minute on Core Ultra 7 265K) instead of synthetic at 64 alone. The real-corpus
         # tier stays local (corpora not in the sparse fetch). See the header.
         run: |
           ./tools/identity_full_8bit.sh target/identity_full_8bit_ci.tsv
@@ -1031,7 +1043,7 @@ jobs:
         working-directory: rust
         # tools/video_key_matrix.sh existed but was in NO CI step. It is the
         # inter campaign's key-frame scoreboard: 60 cells, all IDENTICAL, 11.6 s
-        # measured on i265. Wiring it costs nothing and stops the video-mode
+        # measured on Core Ultra 7 265K. Wiring it costs nothing and stops the video-mode
         # key-frame envelope from regressing unobserved. The preset list is
         # pinned here: the tool's default grew -1, 1 and 2 (2026-09-26), whose
         # video key frames differ from C on gradient/diag/screenrep — that
@@ -1053,7 +1065,7 @@ jobs:
         #
         # First measurement: 88/88 byte-identical across a wider grid than this one
         # (benchmarks/research_matrix_2026-09-09.meta). The committed default grid
-        # is 64 cells and takes 34 s measured on i265, so it is nearly free here.
+        # is 64 cells and takes 34 s measured on Core Ultra 7 265K, so it is nearly free here.
         run: ./tools/research_matrix.sh
 
       - name: superres identity + conformance (chunk B.3)
@@ -1281,6 +1293,11 @@ jobs:
       - name: no duplicated function bodies (encoder, dsp)
         working-directory: rust
         run: python3 tools/dup_fns_check.py
+      - name: rustdoc (-D warnings)
+        working-directory: rust
+        run: |
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+          RUSTDOCFLAGS="-D warnings" cargo doc -p zenav1-svt --no-deps --locked --features avif-container
 
   # Animated AVIF, with a PINNED decoder. Parallel with the gates shards, so no
   # wall-time cost.
@@ -1371,6 +1388,15 @@ jobs:
           if [ "${passed:-0}" -lt 14 ]; then
             echo "::error::expected at least 14 animation tests to RUN (9 in-module + 5 end-to-end), saw ${passed:-0}." >&2
             echo "The filter matched (almost) nothing — did the module move?" >&2
+            exit 1
+          fi
+          cargo test -p zenav1-svt --features avif-container --test svtav1_suite zenpixels_interop 2>&1 | tee interop.log
+          interop_passed=$(grep -oE 'test result: ok\. [0-9]+ passed' interop.log \
+                           | grep -oE '[0-9]+' | paste -sd+ - | bc)
+          echo "zenpixels_interop tests passed: ${interop_passed:-0}"
+          if [ "${interop_passed:-0}" -lt 6 ] || \
+             ! grep -qE 'zenpixels_interop::animation_planar_and_pixels_roundtrip_via_zenavif_parse .* ok' interop.log; then
+            echo "::error::expected at least 6 zenpixels_interop tests including animation_planar_and_pixels_roundtrip_via_zenavif_parse, saw ${interop_passed:-0}." >&2
             exit 1
           fi
 

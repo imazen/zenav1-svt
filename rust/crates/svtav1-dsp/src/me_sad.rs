@@ -8,10 +8,10 @@
 //! `incant!` would put a target-feature boundary inside the hot loop, which
 //! archmage measures at ~4x (`README.md`, "The target-feature boundary").
 //!
-//! This module therefore exports the block SAD as **tier-suffixed `#[arcane]`
-//! helpers** that a caller invokes from inside its OWN `#[arcane]` body, after
-//! summoning the token once outside the search loop. [`block_sad`] is provided
-//! for the handful of call sites that are genuinely one-shot.
+//! This module therefore exports [`BlockSadVisitor`] and [`with_block_sad`]:
+//! a caller runs its search loop inside the active SIMD target-feature tier
+//! after summoning the token once outside the search loop. [`block_sad`] is
+//! provided for the handful of call sites that are genuinely one-shot.
 //!
 //! # Exactness
 //!
@@ -61,7 +61,7 @@ use archmage::prelude::*;
 /// Scalar reference implementation. Also the `incant!` fallback arm.
 ///
 /// C `svt_nxm_sad_kernel_helper_c` (`C_DEFAULT/compute_sad_c.c:21`).
-pub fn block_sad_scalar(
+fn block_sad_scalar(
     _token: ScalarToken,
     src: &[u8],
     src_stride: usize,
@@ -90,7 +90,7 @@ pub fn block_sad_scalar(
 /// (8 chunks, `4080`), plus at most `255` from the 8-wide remainder.
 #[cfg(target_arch = "aarch64")]
 #[magetypes(define(u8x16, u16x8, u32x4), neon, -scalar)]
-pub fn block_sad(
+fn block_sad(
     token: Token,
     src: &[u8],
     src_stride: usize,
@@ -139,7 +139,7 @@ pub fn block_sad(
 /// `4 * 255 = 1020` per chunk and the whole 128x128 worst case is 4.2 M.
 #[cfg(target_arch = "aarch64")]
 #[arcane]
-pub fn block_sad_arm_v2(
+fn block_sad_arm_v2(
     _token: Arm64V2Token,
     src: &[u8],
     src_stride: usize,
@@ -185,7 +185,7 @@ pub fn block_sad_arm_v2(
 /// `8 * 255 = 2040`, and the worst case here is 512 chunks.
 #[cfg(target_arch = "x86_64")]
 #[arcane]
-pub fn block_sad_v3(
+fn block_sad_v3(
     _token: Desktop64,
     src: &[u8],
     src_stride: usize,
@@ -245,7 +245,7 @@ pub fn block_sad_v3(
 /// adds at most `8 * 255 = 2040` per op, so no h can overflow them.
 #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
 #[arcane]
-pub fn block_sad_v4(
+fn block_sad_v4(
     _token: X64V4Token,
     src: &[u8],
     src_stride: usize,
@@ -426,7 +426,7 @@ pub fn block_sad_v4(
 // ---------------------------------------------------------------------------
 
 /// Scalar reference for [`block_sum_sse`]. Returns `(SUM(a - b), SUM((a-b)^2))`.
-pub fn block_sum_sse_scalar(
+fn block_sum_sse_scalar(
     _token: ScalarToken,
     a: &[u8],
     a_stride: usize,
@@ -451,7 +451,7 @@ pub fn block_sum_sse_scalar(
 
 #[cfg(target_arch = "aarch64")]
 #[magetypes(define(u8x16, u16x8, u32x4), neon, -scalar)]
-pub fn block_sum_sse(
+fn block_sum_sse(
     token: Token,
     a: &[u8],
     a_stride: usize,
@@ -513,7 +513,7 @@ pub fn block_sum_sse(
 
 #[cfg(target_arch = "x86_64")]
 #[arcane]
-pub fn block_sum_sse_v3(
+fn block_sum_sse_v3(
     _token: Desktop64,
     a: &[u8],
     a_stride: usize,
@@ -578,7 +578,7 @@ pub fn block_sum_sse_v3(
 /// pipeline as `_v3`, on 32-byte chunks, with the 16/8 rungs kept at 256-bit.
 #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
 #[arcane]
-pub fn block_sum_sse_v4(
+fn block_sum_sse_v4(
     _token: X64V4Token,
     a: &[u8],
     a_stride: usize,
@@ -674,8 +674,7 @@ pub fn block_sum_sse(
 // --- one-shot dispatching entry point ---
 
 /// Dispatching block SAD, for the call sites that are NOT inside a search
-/// loop. Inside a loop, summon once and call the `_arm_v2` / `_neon` / `_v3` /
-/// `_v4` / `_scalar` helper directly.
+/// loop. Inside a loop, use [`with_block_sad`] with [`BlockSadVisitor`].
 pub fn block_sad(
     src: &[u8],
     src_stride: usize,
@@ -686,6 +685,63 @@ pub fn block_sad(
 ) -> u32 {
     incant!(
         block_sad(src, src_stride, rf, ref_stride, w, h),
+        [v4, arm_v2, v3, neon, scalar]
+    )
+}
+
+/// Callback visitor executed inside the active SIMD target-feature tier by
+/// [`with_block_sad`].
+///
+/// Mark [`BlockSadVisitor::visit`] `#[inline(always)]` so LLVM inlines the
+/// search loop into the active SIMD tier with one target-feature boundary
+/// per call instead of one per search position, without exposing SIMD
+/// dispatch tokens in the public API.
+pub trait BlockSadVisitor {
+    /// Result returned by the search loop.
+    type Output;
+
+    /// Run the search loop using the active tier's 8-bit block SAD callback.
+    fn visit<F>(self, sad: F) -> Self::Output
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32;
+}
+
+fn with_block_sad_dispatch_scalar<V: BlockSadVisitor>(token: ScalarToken, visitor: V) -> V::Output {
+    visitor.visit(|a, sa, b, sb, w, h| block_sad_scalar(token, a, sa, b, sb, w, h))
+}
+
+#[cfg(target_arch = "aarch64")]
+#[arcane]
+fn with_block_sad_dispatch_neon<V: BlockSadVisitor>(token: NeonToken, visitor: V) -> V::Output {
+    visitor.visit(|a, sa, b, sb, w, h| block_sad_neon(token, a, sa, b, sb, w, h))
+}
+
+#[cfg(target_arch = "aarch64")]
+#[arcane]
+fn with_block_sad_dispatch_arm_v2<V: BlockSadVisitor>(
+    token: Arm64V2Token,
+    visitor: V,
+) -> V::Output {
+    visitor.visit(|a, sa, b, sb, w, h| block_sad_arm_v2(token, a, sa, b, sb, w, h))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn with_block_sad_dispatch_v3<V: BlockSadVisitor>(token: Desktop64, visitor: V) -> V::Output {
+    visitor.visit(|a, sa, b, sb, w, h| block_sad_v3(token, a, sa, b, sb, w, h))
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+#[arcane]
+fn with_block_sad_dispatch_v4<V: BlockSadVisitor>(token: X64V4Token, visitor: V) -> V::Output {
+    visitor.visit(|a, sa, b, sb, w, h| block_sad_v4(token, a, sa, b, sb, w, h))
+}
+
+/// Run a caller-supplied search loop inside the active SIMD tier with a
+/// tier-specialized 8-bit block SAD callback.
+pub fn with_block_sad<V: BlockSadVisitor>(visitor: V) -> V::Output {
+    incant!(
+        with_block_sad_dispatch(visitor),
         [v4, arm_v2, v3, neon, scalar]
     )
 }
@@ -706,7 +762,7 @@ pub fn block_sad_x4(
     )
 }
 
-pub fn block_sad_x4_scalar(
+fn block_sad_x4_scalar(
     _token: ScalarToken,
     src: &[u8],
     src_stride: usize,
@@ -734,7 +790,7 @@ pub fn block_sad_x4_scalar(
 /// unlike C's kernel which relies on `h <= 32` for w<16.
 #[cfg(target_arch = "aarch64")]
 #[arcane]
-pub fn block_sad_x4_neon(
+fn block_sad_x4_neon(
     _token: NeonToken,
     src: &[u8],
     src_stride: usize,
@@ -840,7 +896,7 @@ pub fn block_sad_x4_neon(
 /// accumulate in independent lanes. Narrow loads never cross the block edge.
 #[cfg(target_arch = "x86_64")]
 #[arcane]
-pub fn block_sad_x4_v3(
+fn block_sad_x4_v3(
     _token: Desktop64,
     src: &[u8],
     src_stride: usize,
@@ -1023,7 +1079,7 @@ pub fn block_sad_x4_v3(
 /// there. Sum order is again only a reordering of an integer total.
 #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
 #[arcane]
-pub fn block_sad_x4_v4(
+fn block_sad_x4_v4(
     _token: X64V4Token,
     src: &[u8],
     src_stride: usize,

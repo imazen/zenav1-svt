@@ -311,7 +311,7 @@ pub fn av1_warp_plane_lowbd(
 }
 
 /// Reference `svt_av1_warp_affine_c` with explicit chroma subsampling — the
-/// existing [`warp_affine`] hardwires `0, 0`.
+/// existing `warp_affine` hardwires `0, 0`.
 #[allow(clippy::too_many_arguments)]
 pub fn warp_affine_sub(
     mat: &[i32; 6],

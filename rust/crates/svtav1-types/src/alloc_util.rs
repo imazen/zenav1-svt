@@ -29,7 +29,7 @@ pub fn alloc_vec_fallible<T: Clone>(
 /// Fallible `vec![val; len]`.
 ///
 /// Always evaluates to `Result<Vec<_>, EncodeError>`:
-/// - with `fallible-alloc`: routes through [`alloc_vec_fallible`], returning
+/// - with `fallible-alloc`: routes through `alloc_vec_fallible`, returning
 ///   `Err(EncodeError::AllocFailed)` on failure (no abort);
 /// - without it: the infallible `Ok(vec![val; len])` fast path.
 ///
@@ -73,7 +73,7 @@ pub fn with_capacity_fallible<T>(
 /// Fallible `Vec::with_capacity(cap)`.
 ///
 /// Always evaluates to `Result<Vec<_>, EncodeError>`, mirroring [`try_vec!`]:
-/// - with `fallible-alloc`: routes through [`with_capacity_fallible`],
+/// - with `fallible-alloc`: routes through `with_capacity_fallible`,
 ///   returning `Err(EncodeError::AllocFailed)` on failure (no abort);
 /// - without it: the infallible `Ok(Vec::with_capacity(cap))` fast path
 ///   (byte-identical — capacity does not affect the pushed contents).

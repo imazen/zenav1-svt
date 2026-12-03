@@ -12,6 +12,14 @@ that is the property a wrong stream actually violates and because the port's
 inter search does not track C's bytes on all content. Never infer one from the
 other.
 
+## Still-image and Ratchet parity milestone — 2026-12-03
+
+Measured on `Core Ultra 7 265K`:
+
+- `mainline-4.3.1`: `still_grid_gate.sh mainline-4.3.1` **288/288**; function-level C parity `cparity-oracle` **866/866**.
+- `ratchet` (`SVT-AV1-HDR v4.3.1`): `still_grid_gate.sh ratchet` **288/288**; function-level C parity `cparity_ratchet.sh ratchet` **874/874 (0 divergent)**; High Profile 4:4:4 stills `ratchet_444_still_gate.sh` **14/14**; QP 0 coded-lossless stills `ratchet_lossless_still_gate.sh` **40/40**; HDR bd10 `hdr_bd10_gate.sh` **64/64**.
+- Workspace test suite: **2,855/2,855** + **3/3** doctests (`0` skipped). SIMD dispatch: **0** remaining gaps in `INCANT-TIER-GAPS.tsv`.
+
 ## Video byte parity with mainline C, measured per cell — 2026-09-26
 
 Video is now ratcheted against C, not only against a decoder. Every figure
@@ -22,7 +30,7 @@ that has not moved its pin, so the gate is the current number:
   derf clips x {128,256} x qp {20,40,55} x presets -1..13, 8 frames; each
   cell's first differing temporal unit is pinned in
   `tools/pins/video_census.tsv` (**298/540** byte-identical on `mainline-4.3.1`,
-  `0 TU0`, `2026-11-26` on `i265`; previously 244/540 at initial census and
+  `0 TU0`, `2026-11-26` on `Core Ultra 7 265K`; previously 244/540 at initial census and
   295/540 on `mainline-4.2.0` after per-SB inter rate reseed). The video arm's `chroma_level` on key frames
   (`801d103f`), its preset -1 qp-scaler bits (`b0e7cbe5`), the p7 split
   walk's early exit (`aae52a01`) and the tx-size rate gated on
@@ -39,8 +47,8 @@ that has not moved its pin, so the gate is the current number:
   SB128 confirmed per cell — the port's forced SPLIT at the 128 level
   matches C there. Video at SB128 (MR, or <= M5 at qp > 57) is
   unmeasured: the clips stop at 256x256.
-- Ratchet (`SVT-AV1-HDR v4.3.1`): stills 70/288 (`tools/still_grid_gate.sh ratchet`),
-  C-parity 870/873 (`tools/cparity_ratchet.sh ratchet`), HDR bd10 64/64 (`tools/hdr_bd10_gate.sh`).
+- Ratchet (`SVT-AV1-HDR v4.3.1`): stills **288/288** (`tools/still_grid_gate.sh ratchet`),
+  C-parity **874/874 (0 divergent)** (`tools/cparity_ratchet.sh ratchet`), High Profile 4:4:4 stills **14/14** (`tools/ratchet_444_still_gate.sh`), coded-lossless QP 0 stills **40/40** (`tools/ratchet_lossless_still_gate.sh`), HDR bd10 **64/64** (`tools/hdr_bd10_gate.sh`).
 
 ## Random-access stream bytes — 2026-09-24
 
@@ -733,7 +741,7 @@ where the index says `4000x3000`), the defect `ACCESS.md` records for 196 of
 
 - [Named-reference audit](PARITY-REFERENCE-AUDIT-2026-09-08.md): pristine and hybrid
   source differences and scoped normal/research matrices.
-- [Support audit](API-SUPPORT-AUDIT-2026-09-08.md): implementation reachability.
+- [Support audit (2026-09-08 archive)](history/2026-09-archive/API-SUPPORT-AUDIT-2026-09-08.md): historical implementation reachability snapshot.
 - [Refusal inventory](REFUSED-CONFIGS.md): generated source predicates, not a count
   of independent bugs and not proof that every refused configuration is invalid C.
 - [C defects/oracle history](SUSPECTED-C-BUGS.md): preserve per-build/ISA distinctions.

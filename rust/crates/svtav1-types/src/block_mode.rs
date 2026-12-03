@@ -23,7 +23,7 @@ pub struct BlockModeInfo {
     pub uv_mode: UvPredictionMode,
 
     // --- Inter mode info ---
-    /// Motion vectors (unipred in [0], bipred in [0] and [1]).
+    /// Motion vectors (unipred in `[0]`, bipred in `[0]` and `[1]`).
     pub mv: [Mv; 2],
     /// Reference frames for the MV.
     pub ref_frame: [i8; 2],

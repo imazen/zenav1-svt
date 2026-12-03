@@ -21,14 +21,7 @@
 //! is absent on key/still frames — dormant for the conformance + identity
 //! gates.
 
-use archmage::prelude::*;
-use svtav1_dsp::me_sad::block_sad_scalar;
-#[cfg(target_arch = "x86_64")]
-use svtav1_dsp::me_sad::block_sad_v3;
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use svtav1_dsp::me_sad::block_sad_v4;
-#[cfg(target_arch = "aarch64")]
-use svtav1_dsp::me_sad::{block_sad_arm_v2, block_sad_neon};
+use svtav1_dsp::me_sad::{BlockSadVisitor, with_block_sad};
 use svtav1_types::motion::Mv;
 
 /// Search parameters for motion estimation.
@@ -153,82 +146,48 @@ where
     best
 }
 
-macro_rules! full_pel_search_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $k:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            src: &[u8],
-            src_stride: usize,
-            ref_pic: &[u8],
-            ref_stride: usize,
-            ref_origin_x: i32,
-            ref_origin_y: i32,
-            width: usize,
-            height: usize,
-            center_mv: Mv,
-            search_w: i32,
-            search_h: i32,
-            pic_width: usize,
-            pic_height: usize,
-        ) -> MeResult {
-            let sad = |a: &[u8], sa: usize, b: &[u8], sb: usize, w: usize, h: usize| {
-                $k(token, a, sa, b, sb, w, h)
-            };
-            full_pel_search_generic(
-                &sad,
-                src,
-                src_stride,
-                ref_pic,
-                ref_stride,
-                ref_origin_x,
-                ref_origin_y,
-                width,
-                height,
-                center_mv,
-                search_w,
-                search_h,
-                pic_width,
-                pic_height,
-            )
-        }
-    };
+struct FullPelSearchVisitor<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    ref_pic: &'a [u8],
+    ref_stride: usize,
+    ref_origin_x: i32,
+    ref_origin_y: i32,
+    width: usize,
+    height: usize,
+    center_mv: Mv,
+    search_w: i32,
+    search_h: i32,
+    pic_width: usize,
+    pic_height: usize,
 }
 
-full_pel_search_variant!(
-    full_pel_search_dispatch_scalar,
-    ScalarToken,
-    block_sad_scalar
-);
-#[cfg(target_arch = "aarch64")]
-full_pel_search_variant!(
-    #[arcane]
-    full_pel_search_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-full_pel_search_variant!(
-    #[arcane]
-    full_pel_search_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-full_pel_search_variant!(
-    #[arcane]
-    full_pel_search_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-full_pel_search_variant!(
-    #[arcane]
-    full_pel_search_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+impl BlockSadVisitor for FullPelSearchVisitor<'_> {
+    type Output = MeResult;
+
+    #[inline(always)]
+    fn visit<F>(self, sad: F) -> MeResult
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        full_pel_search_generic(
+            &sad,
+            self.src,
+            self.src_stride,
+            self.ref_pic,
+            self.ref_stride,
+            self.ref_origin_x,
+            self.ref_origin_y,
+            self.width,
+            self.height,
+            self.center_mv,
+            self.search_w,
+            self.search_h,
+            self.pic_width,
+            self.pic_height,
+        )
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn full_pel_search(
@@ -246,24 +205,21 @@ pub fn full_pel_search(
     pic_width: usize,
     pic_height: usize,
 ) -> MeResult {
-    incant!(
-        full_pel_search_dispatch(
-            src,
-            src_stride,
-            ref_pic,
-            ref_stride,
-            ref_origin_x,
-            ref_origin_y,
-            width,
-            height,
-            center_mv,
-            search_w,
-            search_h,
-            pic_width,
-            pic_height
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(FullPelSearchVisitor {
+        src,
+        src_stride,
+        ref_pic,
+        ref_stride,
+        ref_origin_x,
+        ref_origin_y,
+        width,
+        height,
+        center_mv,
+        search_w,
+        search_h,
+        pic_width,
+        pic_height,
+    })
 }
 
 /// Half-pel sub-pixel refinement.

@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["av1", "simd", "dsp", "codec", "no-std"]
+categories = ["multimedia::encoding", "multimedia::images", "no-std"]
+exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!README.md"]
 
 [lib]
 name = "svtav1_dsp"
@@ -112,3 +116,6 @@ path = "tests/tier_residual.rs"
 [[test]]
 name = "tier_lpf"
 path = "tests/tier_lpf.rs"
+
+[package.metadata.docs.rs]
+features = ["std", "avx512"]

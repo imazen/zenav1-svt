@@ -295,7 +295,7 @@ pub struct RefWriteSegmentId {
 /// C `write_segment_id` (entropy_coding.c:4867) — exported symbol, driven
 /// through the real range coder and the real `g_fc.seg` CDFs.
 ///
-/// Call [`fc_init`] first (and hold the caller's `fc_init` mutex): the CDFs
+/// Call `fc_init` first (and hold the caller's `fc_init` mutex): the CDFs
 /// come from the process-global C frame context and this call ADAPTS them.
 #[allow(clippy::too_many_arguments)]
 pub fn write_segment_id(
