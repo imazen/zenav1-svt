@@ -327,7 +327,17 @@ fn c_parity_setup_ref_mv_list_inter() {
 
         for &use_mfmv in &[false, true] {
             for &allow_hp in &[false, true] {
-                for &(sb64_geom, symmetric) in &[(false, false), (true, false), (false, true)] {
+                // Ratchet 6b9bc0b94 replaced mv_ref0[64] with TplMvCache, whose
+                // `symmetric && frame == BWDREF_FRAME` shortcut asserts LAST_FRAME
+                // was already projected in the same setup_ref_mv_list call; that
+                // multi-ref symmetric contract is verified directly by
+                // `c_parity_generate_av1_mvp_table_symmetric_multi_ref`.
+                let geom_sym_pairs: &[(bool, bool)] = if svtav1_cref::FORK_API_AVAILABLE {
+                    &[(false, false), (true, false)]
+                } else {
+                    &[(false, false), (true, false), (false, true)]
+                };
+                for &(sb64_geom, symmetric) in geom_sym_pairs {
                     let env = rmvp::InterMvpEnv {
                         global_motion: &global_motion,
                         ref_frame_sign_bias,
@@ -436,12 +446,14 @@ fn c_parity_setup_ref_mv_list_inter() {
                                     (c.nearest, c.near),
                                     "nearest/near diverge: {where_}"
                                 );
-                                for i in 0..64usize {
-                                    assert_eq!(
-                                        rs.mv_ref0[i].as_int(),
-                                        c.mv_ref0[i],
-                                        "mv_ref0[{i}] diverges: {where_}"
-                                    );
+                                if !svtav1_cref::FORK_API_AVAILABLE {
+                                    for i in 0..64usize {
+                                        assert_eq!(
+                                            rs.mv_ref0[i].as_int(),
+                                            c.mv_ref0[i],
+                                            "mv_ref0[{i}] diverges: {where_}"
+                                        );
+                                    }
                                 }
 
                                 checked += 1;
@@ -1126,5 +1138,190 @@ fn c_parity_generate_av1_mvp_table_threads_mv_ref0() {
         threading_mattered > 10,
         "the shared mv_ref0 scratch never changed an answer, so this cell does \
          NOT prove generate_av1_mvp_table threads it: {threading_mattered} of {checked}"
+    );
+}
+
+/// Multi-ref symmetric-refs parity against C's full `setup_ref_mv_list` call
+/// over `[LAST_FRAME, BWDREF_FRAME, LAST_BWD_FRAME]`. Runs on BOTH Mainline
+/// 4.3.1 (shared `mv_ref0[64]`) and Ratchet (`TplMvCache` + `LightMvCache`),
+/// verifying `generate_av1_mvp_table` matches C across all 3 slots without
+/// relaxing symmetric coverage.
+#[test]
+fn c_parity_generate_av1_mvp_table_symmetric_multi_ref() {
+    let mut rng = Rng(0x5417_0C2_0079);
+    let ref_frames = [1i8, 5, 8]; // LAST_FRAME, BWDREF_FRAME, LAST_BWD_FRAME
+    assert!(
+        rmvp::symmetric_refs_gate(true, &ref_frames),
+        "the gate must accept the ref list this test is built on"
+    );
+    let mut checked = 0u64;
+    let mut sym_mattered = 0u64;
+
+    for grid_iter in 0..4 {
+        let grid = random_grid(&mut rng, [15u64, 35, 55][grid_iter % 3], 35);
+        let c_cells = to_c_cells(&grid);
+        let tpl = random_tpl(&mut rng, 85);
+        let c_tpl = to_c_tpl(&tpl);
+
+        let mut global_motion = [WarpedMotionParams::default(); 8];
+        for (i, slot) in global_motion.iter_mut().enumerate() {
+            *slot = if i == 0 {
+                WarpedMotionParams::default()
+            } else {
+                gm_model(rng.below(4), &mut rng)
+            };
+        }
+        let mut ref_frame_sign_bias = [0u32; 8];
+        for slot in ref_frame_sign_bias.iter_mut().skip(1) {
+            *slot = rng.below(2) as u32;
+        }
+        let mut ref_order_hint = [0i32; 8];
+        for slot in ref_order_hint.iter_mut().skip(1) {
+            *slot = rng.below(32) as i32;
+        }
+
+        let tile = TileMiBounds {
+            mi_row_start: 0,
+            mi_row_end: MI_ROWS,
+            mi_col_start: 0,
+            mi_col_end: MI_COLS,
+        };
+
+        for &allow_hp in &[false, true] {
+            let mut gm_for_hp = global_motion;
+            if !allow_hp {
+                for slot in &mut gm_for_hp {
+                    if slot.wm_type == TransformationType::Translation {
+                        // AV1 / C `adaptive_mv_pred.c:808-827` requires even HP units
+                        // when allow_high_precision_mv is false.
+                        slot.wmmat[0] &= !((1 << 14) - 1);
+                        slot.wmmat[1] &= !((1 << 14) - 1);
+                    }
+                }
+            }
+            for &sb64_geom in &[false, true] {
+                let env = rmvp::InterMvpEnv {
+                    global_motion: &gm_for_hp,
+                    ref_frame_sign_bias,
+                    allow_high_precision_mv: allow_hp,
+                    force_integer_mv: false,
+                    use_ref_frame_mvs: true,
+                    order_hint_info: rmvp::OrderHintInfo {
+                        enable_order_hint: true,
+                        order_hint_bits: 5,
+                    },
+                    cur_order_hint: 17,
+                    ref_order_hint,
+                    tpl_mvs: &tpl,
+                    tpl_stride: TPL_STRIDE,
+                    sb64_sq_no4xn_geom: sb64_geom,
+                    symmetric_refs_eligible: true,
+                    symmetric_refs: true,
+                };
+                let c_env = env_to_c(&env);
+                let mut c_env_nosym = c_env.clone();
+                c_env_nosym.symmetric_refs = false;
+
+                for &(bsize, w_mi, h_mi) in &SIZES {
+                    let span_r = ((MI_ROWS - h_mi) / h_mi).max(0) as u64 + 1;
+                    let span_c = ((MI_COLS - w_mi) / w_mi).max(0) as u64 + 1;
+                    let mi_row = (rng.below(span_r) as i32) * h_mi;
+                    let mi_col = (rng.below(span_c) as i32) * w_mi;
+                    if mi_row + h_mi > MI_ROWS || mi_col + w_mi > MI_COLS {
+                        continue;
+                    }
+                    let ctx = derive_block_ctx(
+                        mi_row,
+                        mi_col,
+                        usize::from(bsize),
+                        MI_ROWS,
+                        MI_COLS,
+                        tile,
+                        16,
+                    );
+                    let gview = MvpGrid {
+                        entries: &grid,
+                        stride: GRID_COLS as i32,
+                        base: mi_row * GRID_COLS as i32 + mi_col,
+                    };
+
+                    let rs = rmvp::generate_av1_mvp_table(
+                        &gview,
+                        &ctx,
+                        &env,
+                        usize::from(bsize),
+                        &ref_frames,
+                    );
+                    let c = cinter::InterMvpMultiFixture::new(
+                        &c_cells,
+                        GRID_ROWS,
+                        GRID_COLS,
+                        (mi_row, mi_col),
+                        usize::from(bsize),
+                        (MI_ROWS, MI_COLS),
+                        (0, MI_ROWS, 0, MI_COLS),
+                        false,
+                        &ref_frames,
+                        &c_tpl,
+                        &c_env,
+                    )
+                    .run();
+                    assert_eq!(rs.len(), ref_frames.len());
+                    assert_eq!(c.len(), ref_frames.len());
+
+                    for (i, &rf) in ref_frames.iter().enumerate() {
+                        let where_ = format!(
+                            "rf={rf} (slot {i}) bsize={bsize} mi=({mi_row},{mi_col}) \
+                             hp={allow_hp} sb64geom={sb64_geom} grid={grid_iter}"
+                        );
+                        assert_eq!(rs[i].count, c[i].count, "count diverges: {where_}");
+                        for k in 0..8usize {
+                            assert_eq!(
+                                (
+                                    rs[i].stack[k].this_mv.as_int(),
+                                    rs[i].stack[k].comp_mv.as_int(),
+                                    rs[i].stack[k].weight
+                                ),
+                                c[i].stack[k],
+                                "stack[{k}] diverges: {where_}"
+                            );
+                        }
+                        assert_eq!(
+                            rs[i].mode_context, c[i].mode_context,
+                            "mode_context diverges: {where_}"
+                        );
+                    }
+
+                    // Anti-vacuity: verify symmetric_refs actually changed output.
+                    let c_nosym = cinter::InterMvpMultiFixture::new(
+                        &c_cells,
+                        GRID_ROWS,
+                        GRID_COLS,
+                        (mi_row, mi_col),
+                        usize::from(bsize),
+                        (MI_ROWS, MI_COLS),
+                        (0, MI_ROWS, 0, MI_COLS),
+                        false,
+                        &ref_frames,
+                        &c_tpl,
+                        &c_env_nosym,
+                    )
+                    .run();
+                    if c != c_nosym {
+                        sym_mattered += 1;
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked > 100,
+        "too few symmetric multi-ref cases: {checked}"
+    );
+    assert!(
+        sym_mattered > 10,
+        "symmetric_refs=true never altered multi-ref output: {sym_mattered} of {checked}"
     );
 }

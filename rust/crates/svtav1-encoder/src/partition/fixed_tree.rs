@@ -177,7 +177,7 @@ pub(crate) fn encode_fixed_tree(
     // On a 4:4:4 inter frame the funnel never arms (`use_funnel` is
     // 4:2:0-only), so this is the arm that carries inter there.
     ref_ctx: Option<&RefFrameCtx>,
-) -> PartitionResult {
+) -> crate::EncodeResult<PartitionResult> {
     // Cooperative cancellation — checked at every tree node. Once the
     // caller's token fired, `stop_hit` latches `cancelled` and every later
     // node/leaf returns in O(1); the per-SB caller converts the flag into
@@ -186,7 +186,7 @@ pub(crate) fn encode_fixed_tree(
     if let Some(fx) = funnel.as_deref_mut()
         && fx.stop_hit()
     {
-        return PartitionResult {
+        return Ok(PartitionResult {
             partition_type: PartitionType::None,
             rd_cost: 0,
             distortion: 0,
@@ -194,7 +194,7 @@ pub(crate) fn encode_fixed_tree(
             decisions: alloc::vec::Vec::new(),
             tree: None,
             num_blocks: 0,
-        };
+        });
     }
     match tree {
         crate::pd0::Pd0Tree::Leaf(leaf_size) => {
@@ -218,7 +218,7 @@ pub(crate) fn encode_fixed_tree(
                 // only turns the VLPD0 txs bump on for SBs the pd0 detector
                 // leaves at PD0_LVL_6 (undemoted). Recompute the exact same
                 // decision the tree build used (compute_b64_variance +
-                // pd0_detector_allintra_demotes at the CLI qp) so demoted
+                // pd0_detector_allintra_demotes at the configured QP) so demoted
                 // PD0_LVL_5 SBs keep TXS off. Ignored unless the funnel
                 // config sets `txs_lvl6_gate` (eff-M9 only).
                 //
@@ -231,7 +231,10 @@ pub(crate) fn encode_fixed_tree(
                 // irrelevant there (the SB is at LVL_0, the LVL_0 partition
                 // path). bd8 unchanged.
                 let sb_is_lvl6 = fx.frame.bit_depth != 10
-                    && !crate::pd0::pd0_detector_allintra_demotes(sb_vars, fx.frame.cli_qp);
+                    && !crate::pd0::pd0_detector_allintra_demotes(
+                        sb_vars,
+                        fx.frame.static_config_qp,
+                    );
                 // Task #95 chunk 2: a PD0-leaf node that is a SINGLE-EDGE
                 // (one-false) block is coded as PARTITION_HORZ (`!has_rows`)
                 // or PARTITION_VERT (`!has_cols`) — its single in-frame block
@@ -261,7 +264,7 @@ pub(crate) fn encode_fixed_tree(
                         bh,
                         dc_only,
                         sb_is_lvl6,
-                    );
+                    )?;
                     let decision = funnel_block_decision(choice, bw, bh);
                     let tree = PartitionTree::Split {
                         partition_type: ptype,
@@ -269,7 +272,7 @@ pub(crate) fn encode_fixed_tree(
                         height: size as u16,
                         children: alloc::vec![PartitionTree::Leaf(decision)],
                     };
-                    return PartitionResult {
+                    return Ok(PartitionResult {
                         partition_type: ptype,
                         rd_cost: 0,
                         distortion: 0,
@@ -278,7 +281,7 @@ pub(crate) fn encode_fixed_tree(
                         decisions: alloc::vec::Vec::new(),
                         tree: Some(tree),
                         num_blocks: 1,
-                    };
+                    });
                 }
                 let choice = crate::leaf_funnel::decide_leaf(
                     fx,
@@ -292,10 +295,10 @@ pub(crate) fn encode_fixed_tree(
                     size,
                     dc_only,
                     sb_is_lvl6,
-                );
+                )?;
                 let decision = funnel_block_decision(choice, size, size);
                 let tree = PartitionTree::Leaf(decision);
-                return PartitionResult {
+                return Ok(PartitionResult {
                     partition_type: PartitionType::None,
                     rd_cost: 0,
                     distortion: 0,
@@ -304,7 +307,7 @@ pub(crate) fn encode_fixed_tree(
                     decisions: alloc::vec::Vec::new(),
                     tree: Some(tree),
                     num_blocks: 1,
-                };
+                });
             }
             // C-exact leaf intra candidate set: at allintra effective-M9
             // the PD1 pass (REGULAR PD1 with the allintra signals —
@@ -368,7 +371,7 @@ pub(crate) fn encode_fixed_tree(
                     dc_only,
                 );
                 let children: alloc::vec::Vec<PartitionTree> = block.tree.into_iter().collect();
-                return PartitionResult {
+                return Ok(PartitionResult {
                     partition_type: ptype,
                     rd_cost: block.rd_cost,
                     distortion: block.distortion,
@@ -381,9 +384,9 @@ pub(crate) fn encode_fixed_tree(
                         height: size as u16,
                         children,
                     }),
-                };
+                });
             }
-            encode_with_neighbors(
+            Ok(encode_with_neighbors(
                 &src[src_off..],
                 src_stride,
                 recon,
@@ -397,7 +400,7 @@ pub(crate) fn encode_fixed_tree(
                 ref_ctx,
                 svtav1_types::partition::PartitionType::None,
                 dc_only,
-            )
+            ))
         }
         crate::pd0::Pd0Tree::Split(children) => {
             let half = size / 2;
@@ -440,7 +443,7 @@ pub(crate) fn encode_fixed_tree(
                     sb_org,
                     funnel.as_deref_mut(),
                     ref_ctx,
-                );
+                )?;
                 result.distortion += sub.distortion;
                 result.rate += sub.rate;
                 result.num_blocks += sub.num_blocks;
@@ -456,12 +459,12 @@ pub(crate) fn encode_fixed_tree(
                 height: size as u16,
                 children: child_trees,
             });
-            result
+            Ok(result)
         }
         // Reached only if a caller hands an off-frame quadrant directly; the
         // Split arm above already skips them, and the SB root is always
         // in-frame. Defensive: an off-frame node reconstructs/codes nothing.
-        crate::pd0::Pd0Tree::Off => PartitionResult {
+        crate::pd0::Pd0Tree::Off => Ok(PartitionResult {
             partition_type: PartitionType::None,
             rd_cost: 0,
             distortion: 0,
@@ -469,6 +472,6 @@ pub(crate) fn encode_fixed_tree(
             decisions: alloc::vec::Vec::new(),
             tree: None,
             num_blocks: 0,
-        },
+        }),
     }
 }

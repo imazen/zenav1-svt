@@ -325,10 +325,19 @@ const SURFACE: &[(&str, D)] = &[
 
 /// Field names of `EbSvtAv1EncConfiguration` in the Ghost Robot header.
 fn c_fields() -> BTreeSet<String> {
-    let path = concat!(
+    let direct = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../reference/svt-av1-hdr/Source/API/EbSvtAv1Enc.h"
     );
+    let nested = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/svt-av1-hdr/svt-av1-hdr/Source/API/EbSvtAv1Enc.h"
+    );
+    let path = if std::path::Path::new(direct).exists() {
+        direct
+    } else {
+        nested
+    };
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     let start = text
         .find("typedef struct EbSvtAv1EncConfiguration")

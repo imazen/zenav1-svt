@@ -69,6 +69,9 @@ impl EncodePipeline {
         // u_recon/v_recon above — is allocated ONCE and each tile's
         // walk below only ever writes its own rows into it.
         let mut deblock_geom = crate::deblock::DeblockGeom::new(w, h, lr_true_w, lr_true_h);
+        let (chroma_ss_x, chroma_ss_y) = chroma_format.map_or((1, 1), |f| {
+            (i32::from(f.subsampling_x()), i32::from(f.subsampling_y()))
+        });
         // Mode/skip context tracking at 4x4 granularity — frame-wide
         // sizing (not tile-height): block coords (bx, by) passed to
         // encode_partition_tree are ABSOLUTE frame positions, so a
@@ -332,6 +335,8 @@ impl EncodePipeline {
                             lr_true_w,
                             lr_true_h,
                             chroma.is_none(),
+                            chroma_ss_x,
+                            chroma_ss_y,
                             superres_denom,
                         );
                     }

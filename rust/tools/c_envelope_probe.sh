@@ -7,20 +7,20 @@
 # what someone typed, not about the world. A third question decides what a
 # CAPABILITY refusal is actually worth working on, and nothing asked it:
 #
-#     can C v4.2.0 encode this configuration at all?
+#     can C v4.3.1 encode this configuration at all?
 #
 # Three answers, three very different backlog items:
 #
 #   C-REJECTS   C refuses it too (bit depth 12: `svt_av1_verify_settings`,
-#               enc_settings.c:460). Our refusal is CORRECT and PERMANENT; the
+#               enc_settings.c:513). Our refusal is CORRECT and PERMANENT; the
 #               only defect possible is a message that frames an upstream
 #               constraint as our debt. There is no work to do and never will
 #               be — implementing it would put the port OUTSIDE C's envelope
 #               with no oracle to check it against.
 #   C-ABSENT    C has no such mode at all, so there is no oracle even in
-#               principle. MONOCHROME is the whole of this class: v4.2.0's
+#               principle. MONOCHROME is the whole of this class: v4.3.1's
 #               `verify_settings` rejects any `encoder_color_format` other than
-#               EB_YUV420 ("Only support 420 now", enc_settings.c:473) and the
+#               EB_YUV420 ("Only support 420 now", enc_settings.c:542) and the
 #               string "monochrome" does not appear in its App, its
 #               `enc_settings.c` or its public headers. A mono gap is real debt,
 #               but byte-parity can NEVER be its evidence — the established
@@ -142,7 +142,7 @@ probe inter-randomaccess    32 8 8  "$W/g8f2.yuv" SVT_FRAMES=2 SVT_AVIF=0 \
 
 # MONOCHROME cannot be probed: there is no parameter to ask for it.
 # `verify_settings` rejects any `encoder_color_format != EB_YUV420`
-# (enc_settings.c:473) and no mono mode exists in the App, the settings or the
+# (enc_settings.c:542) and no mono mode exists in the App, the settings or the
 # public headers. Recorded as a row so the ledger cannot silently omit the
 # largest class.
 rows+=("monochrome	C-ABSENT	0")
@@ -162,7 +162,7 @@ echo "controls OK: baseline accepts, bit depth 12 rejects."
 
 if [[ -n "$OUT" ]]; then
     {
-        echo "# does C v4.2.0 support the configuration this port refuses?"
+        echo "# does C v4.3.1 support the configuration this port refuses?"
         echo "# host=$(hostname)  date=$(date -u +%Y-%m-%dT%H:%M:%SZ)  size=${SZ}x${SZ}"
         echo "# driver=tools/capture_c_trace (the real library, real public API)"
         echo "# C-ACCEPTS: an oracle exists.  C-REJECTS: upstream constraint, permanent."

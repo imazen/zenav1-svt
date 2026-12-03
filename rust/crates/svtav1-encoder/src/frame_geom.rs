@@ -244,16 +244,19 @@ pub fn cropped_tx_dims(
 /// :2356..:2429 for Cb and :2574..:2647 for Cr):
 /// ```text
 /// cropped_tx_width_uv  = MIN((uint32_t)tx_width_uv,
-///     (aligned_width  >> 1) - (ROUND_UV(blk_org_x + txb_origin_x) >> 1));
+///     (aligned_width  >> subsampling_x) - chroma_origin_x);
 /// cropped_tx_height_uv = MIN((uint32_t)tx_height_uv,
-///     (aligned_height >> 1) - (ROUND_UV(blk_org_y + txb_origin_y) >> 1));
+///     (aligned_height >> subsampling_y) - chroma_origin_y);
 /// ```
 /// Note this is NOT [`cropped_tx_dims`] on luma coordinates: C subtracts in
 /// the CHROMA domain, from the ROUND_UV-anchored chroma origin (`ROUND_UV(x)
 /// = (x >> 3) << 3`, definitions.h:348 — the sub-8x8 chroma-reference PAIR
 /// origin). `ccx`/`ccy` are therefore already `ROUND_UV(luma) >> 1`, which is
 /// exactly what the port's leaf funnel computes for its chroma plane coords.
-/// `aligned_w`/`aligned_h` are multiples of 8, so `>> 1` is exact.
+/// `aligned_w`/`aligned_h` are multiples of 8, so either supported shift is
+/// exact. The shift must be the frame's ACTUAL subsampling: at 4:4:4 a
+/// hardcoded 4:2:0 shift halves the extent and can clamp it to zero even for
+/// an interior chroma block.
 ///
 /// Like the luma twin this is consumed ONLY by the spatial arm (`is_full_loop
 /// && ctx->mds_do_spatial_sse`, :2313); the coefficient-domain else-arm
@@ -273,8 +276,8 @@ pub fn cropped_tx_dims_uv(
     chh: usize,
 ) -> (usize, usize) {
     (
-        cw.min((dims.aligned_w >> 1).saturating_sub(ccx)),
-        chh.min((dims.aligned_h >> 1).saturating_sub(ccy)),
+        cw.min((dims.aligned_w >> dims.ss_x).saturating_sub(ccx)),
+        chh.min((dims.aligned_h >> dims.ss_y).saturating_sub(ccy)),
     )
 }
 
@@ -408,6 +411,24 @@ mod tests {
                 assert_eq!(at(r, c), corner, "corner r={r} c={c}");
             }
         }
+    }
+
+    /// Chroma cropped-TX extents use the frame's actual subsampling shifts.
+    /// The 256x256 4:4:4 witness at chroma origin (128,32) must keep a full
+    /// 32x32 spatial extent; shifting the aligned width by one anyway makes
+    /// the x extent zero and suppresses every spatial/psy distortion term.
+    #[test]
+    fn cropped_tx_dims_uv_follows_actual_subsampling() {
+        let mut dims = FrameDims::new(256, 256);
+        dims.ss_x = 1;
+        dims.ss_y = 1;
+        assert_eq!(cropped_tx_dims_uv(&dims, 64, 16, 32, 32), (32, 32));
+        assert_eq!(cropped_tx_dims_uv(&dims, 120, 16, 32, 32), (8, 32));
+        dims.ss_x = 0;
+        dims.ss_y = 0;
+        assert_eq!(cropped_tx_dims_uv(&dims, 128, 32, 32, 32), (32, 32));
+        assert_eq!(cropped_tx_dims_uv(&dims, 240, 32, 32, 32), (16, 32));
+        assert_eq!(cropped_tx_dims_uv(&dims, 128, 240, 32, 32), (32, 16));
     }
 
     /// Full-SB (64-aligned) frame: the SB extent equals aligned, so

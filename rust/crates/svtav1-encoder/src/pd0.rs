@@ -99,18 +99,34 @@ pub fn lossless_tree(
     aligned_w: usize,
     aligned_h: usize,
 ) -> Pd0Tree {
+    lossless_tree_cap(x0, y0, size, aligned_w, aligned_h, 8)
+}
+
+/// [`lossless_tree`] with an explicit leaf cap — Ratchet `eb4354d81`
+/// (enc_dec_process.c:1526-1532): at `mimic_only_tx_4x4` the maximum coding
+/// square is `4 << ss`, since lossless requires TX_4X4 and chroma uses the
+/// block's maximum transform. 4:2:0 caps at 8 (the historical fixed tree);
+/// 4:4:4 caps at 4.
+pub fn lossless_tree_cap(
+    x0: usize,
+    y0: usize,
+    size: usize,
+    aligned_w: usize,
+    aligned_h: usize,
+    cap: usize,
+) -> Pd0Tree {
     if x0 >= aligned_w || y0 >= aligned_h {
         return Pd0Tree::Off;
     }
-    if size <= 8 {
+    if size <= cap {
         return Pd0Tree::Leaf(size);
     }
     let half = size / 2;
     Pd0Tree::Split(Box::new([
-        lossless_tree(x0, y0, half, aligned_w, aligned_h),
-        lossless_tree(x0 + half, y0, half, aligned_w, aligned_h),
-        lossless_tree(x0, y0 + half, half, aligned_w, aligned_h),
-        lossless_tree(x0 + half, y0 + half, half, aligned_w, aligned_h),
+        lossless_tree_cap(x0, y0, half, aligned_w, aligned_h, cap),
+        lossless_tree_cap(x0 + half, y0, half, aligned_w, aligned_h, cap),
+        lossless_tree_cap(x0, y0 + half, half, aligned_w, aligned_h, cap),
+        lossless_tree_cap(x0 + half, y0 + half, half, aligned_w, aligned_h, cap),
     ]))
 }
 

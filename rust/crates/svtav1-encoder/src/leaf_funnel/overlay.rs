@@ -284,7 +284,12 @@ pub(crate) fn predict_unit_overlay_hbd(
     let ch_dim = txh + 1;
     let abs_tx_x = blk_x + tx_x;
     let abs_tx_y = blk_y + tx_y;
-    let mut canvas = vec![0u16; cw_dim * ch_dim];
+    assert!(
+        txw <= MAX_TX_EDGE_PX && txh <= MAX_TX_EDGE_PX,
+        "overlay TX unit {txw}x{txh} exceeds TX_64X64"
+    );
+    let mut canvas_top = [0u16; MAX_TX_EDGE_PX + 1];
+    let mut canvas_left = [0u16; MAX_TX_EDGE_PX + 1];
     let sample = |x: isize, y: isize| -> u16 {
         if x < 0 || y < 0 {
             return base; // never read: the extraction below handles borders
@@ -307,54 +312,61 @@ pub(crate) fn predict_unit_overlay_hbd(
     // C n_top_px/n_left_px as a coordinate clamp — see the u8 twin.
     let max_x = (geom.frame_w >> geom.ss).saturating_sub(1) as isize;
     let max_y = (geom.frame_h >> geom.ss).saturating_sub(1) as isize;
-    for cx in 0..cw_dim {
-        canvas[cx] = sample(
+    for (cx, slot) in canvas_top[..cw_dim].iter_mut().enumerate() {
+        *slot = sample(
             (abs_tx_x as isize + cx as isize - 1).min(max_x),
             abs_tx_y as isize - 1,
         );
     }
-    for cy in 1..ch_dim {
-        canvas[cy * cw_dim] = sample(
+    canvas_left[0] = canvas_top[0];
+    for (cy, slot) in canvas_left[..ch_dim].iter_mut().enumerate().skip(1) {
+        *slot = sample(
             abs_tx_x as isize - 1,
             (abs_tx_y as isize + cy as isize - 1).min(max_y),
         );
     }
     let has_above = abs_tx_y > geom.tile.top_px(geom.ss) && (abs_tx_x as isize) <= max_x;
     let has_left = abs_tx_x > geom.tile.left_px(geom.ss) && (abs_tx_y as isize) <= max_y;
-    let above: Vec<u16> = if has_above {
-        canvas[1..cw_dim].to_vec()
+    let mut above_fill = [0u16; MAX_TX_EDGE_PX];
+    let above: &[u16] = if has_above {
+        &canvas_top[1..cw_dim]
     } else {
-        vec![if has_left { canvas[cw_dim] } else { base - 1 }; txw]
+        let v = if has_left { canvas_left[1] } else { base - 1 };
+        above_fill[..txw].fill(v);
+        &above_fill[..txw]
     };
-    let left: Vec<u16> = if has_left {
-        (1..ch_dim).map(|cy| canvas[cy * cw_dim]).collect()
+    let mut left_fill = [0u16; MAX_TX_EDGE_PX];
+    let left: &[u16] = if has_left {
+        &canvas_left[1..ch_dim]
     } else {
-        vec![if has_above { canvas[1] } else { base + 1 }; txh]
+        let v = if has_above { canvas_top[1] } else { base + 1 };
+        left_fill[..txh].fill(v);
+        &left_fill[..txh]
     };
     let top_left = if has_above && has_left {
-        canvas[0]
+        canvas_top[0]
     } else if has_above {
-        canvas[1]
+        canvas_top[1]
     } else if has_left {
-        canvas[cw_dim]
+        canvas_left[1]
     } else {
         base
     };
     if fi != FI_NONE {
-        let mut above_c = vec![0u16; txw + 1];
+        let mut above_c = [0u16; MAX_TX_EDGE_PX + 1];
         above_c[0] = top_left;
-        above_c[1..].copy_from_slice(&above);
-        hp::predict_filter_intra_hbd(dst, txw, &above_c, &left, txw, txh, fi, bd);
+        above_c[1..txw + 1].copy_from_slice(above);
+        hp::predict_filter_intra_hbd(dst, txw, &above_c[..txw + 1], left, txw, txh, fi, bd);
         return;
     }
     match mode {
-        0 => hp::predict_dc_hbd(dst, txw, &above, &left, txw, txh, has_above, has_left, bd),
-        1 => hp::predict_v_hbd(dst, txw, &above, txw, txh),
-        2 => hp::predict_h_hbd(dst, txw, &left, txw, txh),
-        9 => hp::predict_smooth_hbd(dst, txw, &above, &left, txw, txh),
-        10 => hp::predict_smooth_v_hbd(dst, txw, &above, &left, txw, txh),
-        11 => hp::predict_smooth_h_hbd(dst, txw, &above, &left, txw, txh),
-        12 => hp::predict_paeth_hbd(dst, txw, &above, &left, top_left, txw, txh),
+        0 => hp::predict_dc_hbd(dst, txw, above, left, txw, txh, has_above, has_left, bd),
+        1 => hp::predict_v_hbd(dst, txw, above, txw, txh),
+        2 => hp::predict_h_hbd(dst, txw, left, txw, txh),
+        9 => hp::predict_smooth_hbd(dst, txw, above, left, txw, txh),
+        10 => hp::predict_smooth_v_hbd(dst, txw, above, left, txw, txh),
+        11 => hp::predict_smooth_h_hbd(dst, txw, above, left, txw, txh),
+        12 => hp::predict_paeth_hbd(dst, txw, above, left, top_left, txw, txh),
         m => unreachable!("funnel bd10 overlay mode {m}"),
     }
 }

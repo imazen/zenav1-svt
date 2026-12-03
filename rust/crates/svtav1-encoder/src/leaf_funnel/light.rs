@@ -313,7 +313,7 @@ fn light_luma_tx(
         false,
         g.blk_crop,
         true,
-        tx_pipeline::RateMode::LightPd1(lvl),
+        RateMode::LightPd1(lvl),
     );
     let qmpsnr_active =
         fx.frame().qmpsnr && fx.frame().allintra && !fx.frame().coded_lossless && qt.qm_level < 15;
@@ -433,7 +433,7 @@ fn light_chroma_tx(
                 false,
                 cx.uv_crop,
                 true,
-                tx_pipeline::RateMode::LightPd1(lvl),
+                RateMode::LightPd1(lvl),
             )
         };
     // `COMPONENT_CHROMA` runs both; `_CB`/`_CR` run only theirs (C's

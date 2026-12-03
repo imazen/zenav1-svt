@@ -1,4 +1,52 @@
 use super::*;
+use crate::port_picstruct::{DpbEntry, EncCtxPicParams, REF_FRAMES};
+
+/// Bookkeeping advanced by low-delay picture decision before the packet commits.
+pub(super) struct LowDelayPictureState {
+    enc_pic: EncCtxPicParams,
+    dpb: [DpbEntry; REF_FRAMES],
+    lay0_toggle: u8,
+    lay1_toggle: u8,
+    last_long_base_pic: u64,
+    pic_ids: [Option<core::num::NonZeroU32>; REF_FRAMES],
+    cut_short_ra_mg: u8,
+    transition_detected: i32,
+    list0_only: bool,
+    mini_gop_length: u32,
+}
+
+impl LowDelayPictureState {
+    fn capture(pipeline: &EncodePipeline) -> Self {
+        let pd = &pipeline.pd_ctx;
+        Self {
+            enc_pic: pipeline.enc_pic,
+            dpb: pd.dpb,
+            lay0_toggle: pd.lay0_toggle,
+            lay1_toggle: pd.lay1_toggle,
+            last_long_base_pic: pd.last_long_base_pic,
+            pic_ids: pd.pic_id_per_dpb_slot,
+            cut_short_ra_mg: pd.cut_short_ra_mg,
+            transition_detected: pd.transition_detected,
+            list0_only: pd.list0_only,
+            mini_gop_length: pd.mini_gop_length[0],
+        }
+    }
+
+    pub(super) fn swap(&mut self, pipeline: &mut EncodePipeline) {
+        use core::mem::swap;
+        let pd = &mut pipeline.pd_ctx;
+        swap(&mut self.enc_pic, &mut pipeline.enc_pic);
+        swap(&mut self.dpb, &mut pd.dpb);
+        swap(&mut self.lay0_toggle, &mut pd.lay0_toggle);
+        swap(&mut self.lay1_toggle, &mut pd.lay1_toggle);
+        swap(&mut self.last_long_base_pic, &mut pd.last_long_base_pic);
+        swap(&mut self.pic_ids, &mut pd.pic_id_per_dpb_slot);
+        swap(&mut self.cut_short_ra_mg, &mut pd.cut_short_ra_mg);
+        swap(&mut self.transition_detected, &mut pd.transition_detected);
+        swap(&mut self.list0_only, &mut pd.list0_only);
+        swap(&mut self.mini_gop_length, &mut pd.mini_gop_length[0]);
+    }
+}
 
 impl EncodePipeline {
     /// Apply the override + capability gate to a derived SB size.
@@ -20,9 +68,17 @@ impl EncodePipeline {
         &mut self,
         display_order: u64,
         is_key: bool,
-    ) -> EncodeResult<crate::port_picstruct::PicParams> {
+    ) -> EncodeResult<(
+        crate::port_picstruct::PicParams,
+        Option<LowDelayPictureState>,
+    )> {
         use crate::port_picstruct as pp;
 
+        // Keep the previous low-delay reference rotation live until the packet
+        // commits, so any mid-frame error (cancellation, fallible-alloc OOM,
+        // or post-setup refusal) leaves the pipeline state atomic.
+        let mut pending = (self.pred_structure == pp::PredStructure::LowDelay)
+            .then(|| LowDelayPictureState::capture(self));
         let hier = self.gop.hierarchical_levels;
         // C `set_mrp_ctrl` (`enc_handle.c:3574`) — the preset-derived MRP
         // caps. NOT inert even on a two-frame cell: `set_ref_list_counts`
@@ -167,17 +223,37 @@ impl EncodePipeline {
                 .filter(|p| p.picture_number == poc)
                 .map_or(pp::INVALID_LUMA, |p| p.avg_luma)
         };
-        pp::picture_decision_per_picture(&mut pic, &seq, &mut self.pd_ctx, pic_idx, 0, &pa_luma)
-            .map_err(|_| {
-                whereat::at!(EncodeError::UnsupportedConfig(
-                    "this GOP shape's reference structure is not implemented: every \
-                     top-level branch of C's av1_generate_rps_info is translated, so \
-                     this is a case C itself rejects — LD-CBR outside hierarchical \
-                     levels 1-2, or a mini-GOP position outside the ported tables \
-                     [C: logs the same config as an error]",
-                ))
-            })?;
-        Ok(pic)
+        let decision = pp::picture_decision_per_picture(
+            &mut pic,
+            &seq,
+            &mut self.pd_ctx,
+            pic_idx,
+            0,
+            &pa_luma,
+        )
+        .map_err(|e| {
+            whereat::at!(EncodeError::UnsupportedConfig(match e {
+                pp::RpsError::UnsupportedBranch { .. } => {
+                    "this GOP shape's reference structure is outside C's supported tables: \
+                     every top-level branch of C's av1_generate_rps_info is translated, so \
+                     C rejects it (SVT_ERROR 'Unsupported MG structure!', pd_process.c:3481) \
+                     [C: rejects]"
+                }
+                pp::RpsError::MiniGopIndex { .. } => {
+                    "this (temporal_layer, pic_idx) pair is outside C's RPS tables: C logs \
+                     'Error in MG indexing' or 'Unexpected temporal_layer' \
+                     (pd_process.c:2128-3474) and continues with stale ref_dpb_index / \
+                     show_existing_frame; this port refuses defensively rather than \
+                     predicting from stale references \
+                     [C: logs error and continues with stale refs]"
+                }
+            }))
+        });
+        if let Some(state) = &mut pending {
+            state.swap(self);
+        }
+        decision?;
+        Ok((pic, pending))
     }
 
     /// The configuration envelope random access adds to `gop_config_error`'s.
@@ -193,7 +269,7 @@ impl EncodePipeline {
         }
         if self.superres_denom.is_some() {
             return Some(
-                "pred_structure RandomAccess with superres is untested: references at \
+                "pred_structure RandomAccess with superres is not implemented: references at \
                  a different coded width inside the window need decoder verification \
                  first [C: accepts]",
             );
@@ -244,6 +320,18 @@ impl EncodePipeline {
         }
         if let Some(why) = self.vmaf_config_error(true) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
+        let (tw, th) = (self.true_width as usize, self.true_height as usize);
+        let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
+        if !super::entry::validate_strided_plane(y.len(), tw, th, y_stride)
+            || !super::entry::validate_packed_plane(u.len(), cw, ch)
+            || !super::entry::validate_packed_plane(v.len(), cw, ch)
+        {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
+                width: self.true_width,
+                height: self.true_height,
+                reason: "4:2:0 RA planes must cover the true dims (y at y_stride, u/v at ceil(true_w/2) x ceil(true_h/2))",
+            }));
         }
         let display_order = self.ra_display_next;
         self.ra_display_next += 1;
@@ -1047,14 +1135,23 @@ impl EncodePipeline {
                     mg_idx,
                     &pa_luma,
                 )
-                .map_err(|_| {
-                    whereat::at!(EncodeError::UnsupportedConfig(
-                        "this GOP shape's reference structure is not implemented: every \
-                         top-level branch of C's av1_generate_rps_info is translated, \
-                         so this is a case C itself rejects — LD-CBR outside \
-                         hierarchical levels 1-2, or a mini-GOP position outside \
-                         the ported tables [C: logs the same config as an error]",
-                    ))
+                .map_err(|e| {
+                    whereat::at!(EncodeError::UnsupportedConfig(match e {
+                        pp::RpsError::UnsupportedBranch { .. } => {
+                            "this GOP shape's reference structure is outside C's supported \
+                             tables: every top-level branch of C's av1_generate_rps_info is \
+                             translated, so C rejects it (SVT_ERROR 'Unsupported MG structure!', \
+                             pd_process.c:3481) [C: rejects]"
+                        }
+                        pp::RpsError::MiniGopIndex { .. } => {
+                            "this (temporal_layer, pic_idx) pair is outside C's RPS tables: C \
+                             logs 'Error in MG indexing' or 'Unexpected temporal_layer' \
+                             (pd_process.c:2128-3474) and continues with stale ref_dpb_index / \
+                             show_existing_frame; this port refuses defensively rather than \
+                             predicting from stale references \
+                             [C: logs error and continues with stale refs]"
+                        }
+                    }))
                 })?;
                 // `pd_process.c:5151-5154`: the delayed intra's send is
                 // replaced by the `ctx->prev_delayed_intra` hold — its

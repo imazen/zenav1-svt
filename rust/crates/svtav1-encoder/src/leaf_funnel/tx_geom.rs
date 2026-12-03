@@ -267,6 +267,30 @@ pub(crate) fn min_nz_hv(
     Some((nz_h, nz_v))
 }
 
+/// Maximum chroma transform-unit dims for a chroma plane block (Ratchet
+/// `av1_get_max_uv_txsize`, common_utils.h:157-166). AV1 caps transform
+/// dimensions at 32; the plane-block shape is otherwise preserved. At 4:2:0
+/// every still-envelope chroma block is already <=32, so this is the identity;
+/// at 4:4:4 it is what splits >32 chroma blocks into independent TXBs.
+pub(crate) fn max_uv_tx_dims(cw: usize, chh: usize) -> (usize, usize) {
+    (cw.min(32), chh.min(32))
+}
+
+/// Ratchet `svt_aom_uv_tx_count` (common_utils.h:173-177): independent
+/// chroma transform units in raster order. Luma transform depth does not
+/// subdivide chroma; chroma has its own max-UV-TX partitioning.
+pub(crate) fn uv_tx_count(cw: usize, chh: usize) -> usize {
+    let (txw, txh) = max_uv_tx_dims(cw, chh);
+    (cw / txw) * (chh / txh)
+}
+
+/// Raster origin of one independent chroma TXB inside its plane block.
+pub(crate) fn uv_txb_origin(cw: usize, chh: usize, txb: usize) -> (usize, usize, usize, usize) {
+    let (txw, txh) = max_uv_tx_dims(cw, chh);
+    let cols = cw / txw;
+    ((txb % cols) * txw, (txb / cols) * txh, txw, txh)
+}
+
 /// Chroma tx type: C `svt_aom_get_intra_uv_tx_type`
 /// (mode_decision.c:2991) = `g_intra_mode_to_tx_type[uv_mode]` clamped to
 /// DCT_DCT when the chroma tx size's intra ext set doesn't carry the

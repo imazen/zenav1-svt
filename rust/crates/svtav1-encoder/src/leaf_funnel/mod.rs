@@ -188,7 +188,7 @@ pub(crate) fn decide_leaf(
     // consulted when the config's `txs_lvl6_gate` is set (eff-M9); ignored
     // at M0..M8 where TXS is uniform.
     sb_is_lvl6: bool,
-) -> LeafChoice {
+) -> crate::EncodeResult<LeafChoice> {
     decide_leaf_rect(
         fx,
         y_src,
@@ -225,7 +225,7 @@ pub(crate) fn decide_leaf_rect(
     h: usize,
     dc_only: bool,
     sb_is_lvl6: bool,
-) -> LeafChoice {
+) -> crate::EncodeResult<LeafChoice> {
     let ev = evaluate_leaf(
         fx,
         y_src,
@@ -239,9 +239,9 @@ pub(crate) fn decide_leaf_rect(
         h,
         dc_only,
         sb_is_lvl6,
-    );
+    )?;
     commit_leaf(fx, y_recon, y_stride, &ev, fx_partition_for_commit(fx));
-    ev.into_choice()
+    Ok(ev.into_choice())
 }
 
 /// Evaluate one PART_N block through the funnel WITHOUT committing —
@@ -273,7 +273,7 @@ pub(crate) fn evaluate_leaf(
     // did not demote it to PD0_LVL_5). Consulted only when the config's
     // `txs_lvl6_gate` is set.
     sb_is_lvl6: bool,
-) -> LeafEval {
+) -> crate::EncodeResult<LeafEval> {
     // C product_coding_loop.c:9355-9358 — the per-leaf reset of the OBMC
     // ready flags. Without it the neighbour-prediction cache can serve a
     // different frame's (or a stale grid state's) predictions for a leaf
@@ -391,11 +391,11 @@ pub(crate) fn evaluate_leaf(
     qt.qmpsnr = frame.qmpsnr;
     qt.allintra = frame.allintra;
     // Per-plane chroma tables (== qt when the FH chroma deltas are 0).
-    let mut qt_u = crate::quant::build_quant_table_sharp(frame.quant_qindex(1), frame.sharpness);
+    let mut qt_u = frame.chroma_quant_table_sharp(1, frame.sharpness);
     qt_u.qm_level = frame.qm_levels[1];
     qt_u.qmpsnr = frame.qmpsnr;
     qt_u.allintra = frame.allintra;
-    let mut qt_v = crate::quant::build_quant_table_sharp(frame.quant_qindex(2), frame.sharpness);
+    let mut qt_v = frame.chroma_quant_table_sharp(2, frame.sharpness);
     qt_v.qm_level = frame.qm_levels[2];
     qt_v.qmpsnr = frame.qmpsnr;
     qt_v.allintra = frame.allintra;
@@ -417,21 +417,18 @@ pub(crate) fn evaluate_leaf(
             frame.cli_qp,
             frame.native_preset,
         ));
-        // MDS0 fast cost lambda. C's fast loop calls `av1_intra_fast_cost(...,
-        // fast_lambda_md[1], satd<<4)`, and the port's `rdcost(λ, rate, satd<<4)`
-        // has the IDENTICAL structure (`(rate*λ+256)>>9 + (satd<<4)<<7`) — so the
-        // port's fast lambda must be C's `fast_lambda_md[1]` EXACTLY. Verified vs
-        // the real C interposer (SVT_FASTCOST_OUT lam=): it is `kf_full_lambda_
-        // bd10 / 16` (the value BEFORE md_process.c's `full_lambda_md[1] *= 16`;
-        // integer-exact since `*16` adds no low bits) — 22505@q20, 94716@q32,
-        // 2053848@q55 all match. (This is a bd10-specific coincidence of the
-        // rdmult-vs-SAD tables at ×16-vs-×4; the u8 path keeps frame.lambda.)
-        // Under ssim rdmult C's readers scale `pic_full_lambda[1]` per
-        // block first — already folded into `frame.lambda10` above — then
-        // take `full_lambda_md[1] >> 4` for the fast cost
-        // (product_coding_loop.c:1074).
+        // C `fast_loop_core` uses `full_lambda_md[EB_10_BIT_MD] >> 4`
+        // for high-bit-depth MDS0. SSIM/TPL overrides and the inter path
+        // already carry the active lambda in `frame.lambda10`.
         if frame_arc.is_some() || (fx.inter.is_some() && frame.lambda10 != 0) {
             (frame.lambda10, frame.lambda10 >> 4)
+        } else if frame.allintra
+            && frame.reference == crate::reference::SvtReference::Ratchet
+            && frame.lambda10 != 0
+        {
+            // Ratchet stills carry the active per-SB lambda even without a
+            // block override. The full-cost fallback also serves winner recon.
+            (lf, frame.lambda10 >> 4)
         } else {
             (lf, lf / 16)
         }
@@ -512,12 +509,14 @@ pub(crate) fn evaluate_leaf(
     let bsize_idx = crate::entropy::context::block_size_index(w, h);
     let cfl_allowed = usize::from(w <= 32 && h <= 32);
     let use_angle = !matches!((w, h), (4, 4) | (4, 8) | (8, 4));
-    // C `is_chroma_reference(mi_row, mi_col, bsize, 1, 1)`
+    // C `is_chroma_reference(mi_row, mi_col, bsize, ss, ss)`
     // (common_utils.h:315): sub-8 blocks carry chroma only at odd mi in
-    // the sub-8 dimension; the chroma block then covers the PAIR
-    // (bsize_uv dims = max(dim,8)/2 at the ROUND_UV origin).
-    let has_uv = ((abs_y / 4) % 2 == 1 || (h / 4).is_multiple_of(2))
-        && ((abs_x / 4) % 2 == 1 || (w / 4).is_multiple_of(2));
+    // a SUBSAMPLED dimension; at 4:4:4 the `!ss` arms make every block a
+    // chroma reference.
+    let ss = frame.chroma_ss;
+    let has_uv = ss == 0
+        || (((abs_y / 4) % 2 == 1 || (h / 4).is_multiple_of(2))
+            && ((abs_x / 4) % 2 == 1 || (w / 4).is_multiple_of(2)));
 
     // Block geometry for the directional predictor (availability tables +
     // frame-edge clamps) and the per-block C `get_filt_type` inputs (the
@@ -556,21 +555,40 @@ pub(crate) fn evaluate_leaf(
     // is the PAIR (C predicts the ROUND_UV-anchored bsize_uv block), so
     // the mi origin and luma dims are the pair's — the child's odd mi
     // would desync the plane coords from the availability tables.
-    let uv_geom = UnitGeom {
-        mi_row: ((abs_y >> 3) << 3) >> 2,
-        mi_col: ((abs_x >> 3) << 3) >> 2,
-        bw_px: w.max(8),
-        bh_px: h.max(8),
-        ss: 1,
-        ..y_geom
+    let uv_geom = if ss == 0 {
+        UnitGeom {
+            mi_row: abs_y >> 2,
+            mi_col: abs_x >> 2,
+            bw_px: w,
+            bh_px: h,
+            ss: 0,
+            ..y_geom
+        }
+    } else {
+        UnitGeom {
+            mi_row: ((abs_y >> 3) << 3) >> 2,
+            mi_col: ((abs_x >> 3) << 3) >> 2,
+            bw_px: w.max(8),
+            bh_px: h.max(8),
+            ss: 1,
+            ..y_geom
+        }
     };
     let filt_type_y = fx.ectx.filt_type_y(abs_x, abs_y);
     let filt_type_uv = fx.ectx.filt_type_uv(abs_x, abs_y);
     // Chroma pair geometry (C blk_geom bsize_uv + ROUND_UV origins).
-    let cw = w.max(8) / 2;
-    let chh = h.max(8) / 2;
-    let ccx = ((abs_x >> 3) << 3) / 2 + if w >= 8 { (abs_x % 8) / 2 } else { 0 };
-    let ccy = ((abs_y >> 3) << 3) / 2 + if h >= 8 { (abs_y % 8) / 2 } else { 0 };
+    // ROUND_UV applies only at ss=1; at ss=0 chroma origins and dimensions
+    // are the luma ones.
+    let cw = (w >> ss).max(4);
+    let chh = (h >> ss).max(4);
+    let (ccx, ccy) = if ss == 0 {
+        (abs_x, abs_y)
+    } else {
+        (
+            ((abs_x >> 3) << 3) / 2 + if w >= 8 { (abs_x % 8) / 2 } else { 0 },
+            ((abs_y >> 3) << 3) / 2 + if h >= 8 { (abs_y % 8) / 2 } else { 0 },
+        )
+    };
 
     // ---- cropped-TX RD distortion bound (task #95 chunk 2 (b)+(c)) ----
     // C prices the SPATIAL distortion of a TX block only over the part that
@@ -589,17 +607,14 @@ pub(crate) fn evaluate_leaf(
         true_h: frame.frame_h_px,
         aligned_w: frame.frame_w_px,
         aligned_h: frame.frame_h_px,
-        // 4:2:0 — the funnel's chroma-tx crop convention
-        // (`ROUND_UV(luma) >> 1`) is only defined for ss=1; the
-        // non-420 formats refuse before reaching the funnel.
-        ss_x: 1,
-        ss_y: 1,
+        ss_x: ss,
+        ss_y: ss,
     };
-    // The CHROMA crop is candidate-independent (one chroma txb per block:
-    // `tu_count` is 1 at every tx_depth on the chroma path, full_loop.c:2221,
-    // so `txb_origin` is always (0,0) and `ccx`/`ccy` — which already ARE
-    // `ROUND_UV(luma) >> 1` — are the C origins), so it is computed once here
-    // and shared by every chroma tx_unit call below.
+    // The whole-block CHROMA crop is candidate-independent: `ccx`/`ccy`
+    // already ARE `ROUND_UV(luma) >> 1`, the depth-0/single-transform C
+    // origin. Ratchet 4:4:4 blocks wider or taller than 32 are the exception
+    // (`svt_aom_multi_uv_tx`): their independent transforms recompute this
+    // bound per `txb_itr` inside the multi-TXB chroma arms.
     let uv_crop = crate::frame_geom::cropped_tx_dims_uv(&aligned_dims, ccx, ccy, cw, chh);
     // The whole-block LUMA crop — the depth-0 txb's crop, which is what the
     // MDS1 luma full loop (one txb at the block origin) computes. MDS1 scores
@@ -634,19 +649,11 @@ pub(crate) fn evaluate_leaf(
         qt10.qm_level = frame.qm_levels[0];
         qt10.qmpsnr = frame.qmpsnr;
         qt10.allintra = frame.allintra;
-        let mut qt_u10 = crate::quant::build_quant_table_bd_sharp(
-            frame.quant_qindex(1),
-            frame.bit_depth,
-            frame.sharpness,
-        );
+        let mut qt_u10 = frame.chroma_quant_table_bd_sharp(1, frame.bit_depth, frame.sharpness);
         qt_u10.qm_level = frame.qm_levels[1];
         qt_u10.qmpsnr = frame.qmpsnr;
         qt_u10.allintra = frame.allintra;
-        let mut qt_v10 = crate::quant::build_quant_table_bd_sharp(
-            frame.quant_qindex(2),
-            frame.bit_depth,
-            frame.sharpness,
-        );
+        let mut qt_v10 = frame.chroma_quant_table_bd_sharp(2, frame.bit_depth, frame.sharpness);
         qt_v10.qm_level = frame.qm_levels[2];
         qt_v10.qmpsnr = frame.qmpsnr;
         qt_v10.allintra = frame.allintra;
@@ -729,15 +736,17 @@ pub(crate) fn evaluate_leaf(
     };
     // Chroma txb contexts (real at rate_est_level 1; candidate-independent
     // — the neighbour bytes don't change during this block's search).
+    let (uv_txw0, uv_txh0) = max_uv_tx_dims(cw, chh);
+    let uv_larger = uv_tx_count(cw, chh) > 1;
     let (cb_tsc, cb_dsc) = if cfg.real_coeff_ctx {
-        let (a, l) = fx.ectx.coeff_neighbors_uv(0, ccx, ccy, cw, chh);
-        cc::get_txb_ctx(1, a, l, true, false)
+        let (a, l) = fx.ectx.coeff_neighbors_uv(0, ccx, ccy, uv_txw0, uv_txh0);
+        cc::get_txb_ctx(1, a, l, true, uv_larger)
     } else {
         (0, 0)
     };
     let (cr_tsc, cr_dsc) = if cfg.real_coeff_ctx {
-        let (a, l) = fx.ectx.coeff_neighbors_uv(1, ccx, ccy, cw, chh);
-        cc::get_txb_ctx(1, a, l, true, false)
+        let (a, l) = fx.ectx.coeff_neighbors_uv(1, ccx, ccy, uv_txw0, uv_txh0);
+        cc::get_txb_ctx(1, a, l, true, uv_larger)
     } else {
         (0, 0)
     };
@@ -751,6 +760,7 @@ pub(crate) fn evaluate_leaf(
     let cx = chroma::ChromaCtx {
         cw,
         chh,
+        ss,
         ccx,
         ccy,
         uv_geom,
@@ -861,7 +871,7 @@ pub(crate) fn evaluate_leaf(
         dc_only,
         &mut ind_uv,
         &mut warp_blk,
-    );
+    )?;
 
     // -- Light-PD1 leaf lane (C `md_encode_block_light_pd1`) --
     // When the per-SB `pd1_level` resolved above `REGULAR_PD1` the whole
@@ -871,7 +881,7 @@ pub(crate) fn evaluate_leaf(
     // light inter candidate set (`fx.lpd1.is_some()` selected it inside
     // `build_inter_candidates`); this arm only swaps the evaluation.
     if fx.lpd1.is_some() {
-        return light::finish_lpd1(
+        return Ok(light::finish_lpd1(
             fx,
             &geom,
             &cx,
@@ -881,16 +891,24 @@ pub(crate) fn evaluate_leaf(
             y_src,
             y_src_stride,
             y_src_off,
-        );
+        ));
     }
 
     // -- MDS0 -> MDS1 staging: replacement pool, per-class sort, dev-prune --
     // C `md_stage_0` + `sort_fast_cost_based_candidates` +
     // `post_mds0_nic_pruning`, all per candidate class. See [`nic`].
+    // Ratchet all-intra `set_md_stage_counts` and the post-MDS NIC prunes
+    // scale by `scs->static_config.qp`. Variance boost can recenter `cli_qp`
+    // before this leaf, so use the configured QP for those NIC decisions.
+    let nic_qp = if frame.allintra && frame.reference == crate::reference::SvtReference::Ratchet {
+        frame.static_config_qp
+    } else {
+        frame.cli_qp
+    };
     let staging = nic::stage_mds0_to_mds1(
         &cands,
         cfg,
-        frame.cli_qp,
+        nic_qp,
         frame.non_i_slice,
         frame.is_highest_layer,
     );
@@ -1001,7 +1019,7 @@ pub(crate) fn evaluate_leaf(
         &mut ind_uv,
         perform_mds1,
         use_tx_shortcuts_mds3,
-    );
+    )?;
 
     // -- svt_aom_product_full_mode_decision: lowest cost, first wins --
     let mut win = order1[0];
@@ -1135,7 +1153,7 @@ pub(crate) fn evaluate_leaf(
             core::mem::take(&mut cands[win].u_recon10),
             core::mem::take(&mut cands[win].v_recon10),
         );
-        return LeafEval {
+        return Ok(LeafEval {
             abs_x,
             abs_y,
             w,
@@ -1157,7 +1175,7 @@ pub(crate) fn evaluate_leaf(
             win_recon10: wr,
             win_u_recon10: wu,
             win_v_recon10: wv,
-        };
+        });
     }
     let win_recon10 = match fx.y_recon10.as_deref() {
         Some(canvas10) => {
@@ -1223,7 +1241,7 @@ pub(crate) fn evaluate_leaf(
         None => Vec::new(),
     };
 
-    LeafEval {
+    Ok(LeafEval {
         abs_x,
         abs_y,
         w,
@@ -1245,5 +1263,5 @@ pub(crate) fn evaluate_leaf(
         win_recon10,
         win_u_recon10: Vec::new(),
         win_v_recon10: Vec::new(),
-    }
+    })
 }

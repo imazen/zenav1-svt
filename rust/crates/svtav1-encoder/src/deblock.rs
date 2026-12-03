@@ -196,6 +196,67 @@ impl DlfPixel for u16 {
     }
 }
 
+pub(crate) trait DlfPixelStop: DlfPixel {
+    #[allow(clippy::too_many_arguments)]
+    fn filter_plane_with_stop(
+        buf: &mut [Self],
+        stride: usize,
+        plane_w: usize,
+        plane_h: usize,
+        plane: usize,
+        ss: usize,
+        level_vert: u8,
+        level_horz: u8,
+        geom: &DeblockGeom,
+        sharpness: u8,
+        bit_depth: u8,
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()>;
+}
+
+impl DlfPixelStop for u8 {
+    fn filter_plane_with_stop(
+        buf: &mut [u8],
+        stride: usize,
+        plane_w: usize,
+        plane_h: usize,
+        plane: usize,
+        ss: usize,
+        level_vert: u8,
+        level_horz: u8,
+        geom: &DeblockGeom,
+        sharpness: u8,
+        _bit_depth: u8,
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
+        filter_plane_with_stop(
+            buf, stride, plane_w, plane_h, plane, ss, level_vert, level_horz, geom, sharpness, stop,
+        )
+    }
+}
+
+impl DlfPixelStop for u16 {
+    fn filter_plane_with_stop(
+        buf: &mut [u16],
+        stride: usize,
+        plane_w: usize,
+        plane_h: usize,
+        plane: usize,
+        ss: usize,
+        level_vert: u8,
+        level_horz: u8,
+        geom: &DeblockGeom,
+        sharpness: u8,
+        bit_depth: u8,
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
+        filter_plane_hbd_with_stop(
+            buf, stride, plane_w, plane_h, plane, ss, level_vert, level_horz, geom, sharpness,
+            bit_depth, stop,
+        )
+    }
+}
+
 /// Inputs to the full-image deblock-level search (`LPF_PICK_FROM_FULL_IMAGE`).
 pub struct DlfSearchInput<'a, P: DlfPixel = u8> {
     /// Source planes (`enhanced_pic` / `input_frame16bit`): the encoder input.
@@ -242,34 +303,64 @@ pub fn plane_sse(a: &[u8], b: &[u8], w: usize, h: usize) -> i64 {
     sum as i64
 }
 
+/// Chroma subsampling shift for the supported 4:2:0/4:4:4 surfaces. The
+/// deblock API predates the 4:4:4 bring-up and carries only a "has chroma"
+/// bool, so infer the plane shape from the chroma slice: 4:4:4 planes cover
+/// the luma-aligned frame area, 4:2:0 planes cover a quarter of it. This is
+/// internal pipeline state, not caller-controlled untrusted input.
+fn chroma_shift<P>(width: usize, height: usize, chroma: &[P]) -> usize {
+    if chroma.len() >= width * height { 0 } else { 1 }
+}
+
 /// C `try_filter_frame` (deblocking_filter.c:777) for one plane: apply the
 /// candidate level(s) to a scratch copy of the unfiltered recon and return
 /// the SSE vs the source. C filters the live recon then restores it from
 /// `temp_lf_recon_buffer`; filtering a scratch clone is arithmetically
 /// identical (the kernels are pure functions of the pre-filter plane).
 #[allow(clippy::too_many_arguments)]
-fn try_filter_plane<P: DlfPixel>(
+fn try_filter_plane<P: DlfPixel, F>(
     input: &DlfSearchInput<'_, P>,
     scratch: &mut Vec<P>,
     plane: usize,
     lvl0: u8,
     lvl1: u8,
-) -> i64 {
-    let (src, recon, w, h, subs) = match plane {
-        0 => (input.y_src, input.y_recon, input.width, input.height, 0),
+    stop: &dyn enough::Stop,
+    filter_fn: &mut F,
+) -> crate::EncodeResult<i64>
+where
+    F: FnMut(
+        &mut [P],
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        u8,
+        u8,
+        &DeblockGeom,
+        u8,
+        u8,
+        &dyn enough::Stop,
+    ) -> crate::EncodeResult<()>,
+{
+    let subs = if plane == 0 {
+        0
+    } else {
+        chroma_shift(input.width, input.height, input.u_recon)
+    };
+    let (src, recon, w, h) = match plane {
+        0 => (input.y_src, input.y_recon, input.width, input.height),
         1 => (
             input.u_src,
             input.u_recon,
-            input.width / 2,
-            input.height / 2,
-            1,
+            input.width >> subs,
+            input.height >> subs,
         ),
         _ => (
             input.v_src,
             input.v_recon,
-            input.width / 2,
-            input.height / 2,
-            1,
+            input.width >> subs,
+            input.height >> subs,
         ),
     };
     scratch.clear();
@@ -278,7 +369,7 @@ fn try_filter_plane<P: DlfPixel>(
     // leave the plane untouched (the per-SB walk skips planes whose level
     // is 0 — svt_aom_loop_filter_sb plane gating).
     if lvl0 != 0 || lvl1 != 0 {
-        P::filter_plane(
+        filter_fn(
             scratch,
             w,
             w,
@@ -290,8 +381,10 @@ fn try_filter_plane<P: DlfPixel>(
             input.geom,
             input.sharpness, // = signaled loop_filter_sharpness (fork default 1)
             input.bit_depth,
-        );
+            stop,
+        )?;
     }
+    crate::stop_check(stop)?;
     let sse = P::plane_sse(src, scratch, w, h);
     #[cfg(feature = "std")]
     if crate::dbgenv::dlfdbg() {
@@ -312,7 +405,7 @@ fn try_filter_plane<P: DlfPixel>(
             P::dump_bytes(&scratch[..w * h]),
         );
     }
-    sse
+    Ok(sse)
 }
 
 /// C `search_filter_level` (deblocking_filter.c:832) — the
@@ -327,7 +420,8 @@ fn try_filter_plane<P: DlfPixel>(
 ///
 /// Returns (best level, ss_err[0], ss_err[best]) — the zero/best SSEs feed
 /// the caller's bookkeeping (pcs->zero_filt_sse / best_filt_sse).
-fn search_filter_level<P: DlfPixel>(
+#[allow(clippy::too_many_arguments)]
+fn search_filter_level<P: DlfPixel, F>(
     input: &DlfSearchInput<'_, P>,
     scratch: &mut Vec<P>,
     plane: usize,
@@ -335,7 +429,24 @@ fn search_filter_level<P: DlfPixel>(
     last_frame_filter_level: [i32; 4],
     conv_th: i32,
     stop: &dyn enough::Stop,
-) -> crate::EncodeResult<(i32, i64, i64)> {
+    filter_fn: &mut F,
+) -> crate::EncodeResult<(i32, i64, i64)>
+where
+    F: FnMut(
+        &mut [P],
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        u8,
+        u8,
+        &DeblockGeom,
+        u8,
+        u8,
+        &dyn enough::Stop,
+    ) -> crate::EncodeResult<()>,
+{
     crate::stop_check(stop)?;
     let min_filter_level = 0i32;
     let max_filter_level = MAX_LOOP_FILTER;
@@ -360,7 +471,7 @@ fn search_filter_level<P: DlfPixel>(
 
     // try_filter_frame at filt_mid. For plane 0 with dir == 2 both luma
     // levels take the candidate; chroma planes carry one level.
-    let try_level = |input: &DlfSearchInput<'_, P>, scratch: &mut Vec<P>, level: i32| -> i64 {
+    let mut try_level = |scratch: &mut Vec<P>, level: i32| -> crate::EncodeResult<i64> {
         let (l0, l1) = if plane == 0 {
             // dir == 2 on the still path (dir 0/1 would mix in the frame
             // header's other-direction level, which is only exercised by
@@ -371,10 +482,10 @@ fn search_filter_level<P: DlfPixel>(
             debug_assert_eq!(dir, 0);
             (level as u8, level as u8)
         };
-        try_filter_plane(input, scratch, plane, l0, l1)
+        try_filter_plane(input, scratch, plane, l0, l1, stop, filter_fn)
     };
 
-    let mut best_err = try_level(input, scratch, filt_mid);
+    let mut best_err = try_level(scratch, filt_mid)?;
     let mut filt_best = filt_mid;
     ss_err[filt_mid as usize] = best_err;
 
@@ -392,7 +503,8 @@ fn search_filter_level<P: DlfPixel>(
 
         if filt_direction <= 0 && filt_low != filt_mid {
             if ss_err[filt_low as usize] < 0 {
-                ss_err[filt_low as usize] = try_level(input, scratch, filt_low);
+                crate::stop_check(stop)?;
+                ss_err[filt_low as usize] = try_level(scratch, filt_low)?;
             }
             // Bias toward the lower loop-filter value when close.
             if ss_err[filt_low as usize] < (best_err + bias) {
@@ -404,7 +516,8 @@ fn search_filter_level<P: DlfPixel>(
         }
         if filt_direction >= 0 && filt_high != filt_mid {
             if ss_err[filt_high as usize] < 0 {
-                ss_err[filt_high as usize] = try_level(input, scratch, filt_high);
+                crate::stop_check(stop)?;
+                ss_err[filt_high as usize] = try_level(scratch, filt_high)?;
             }
             // Raising the level must beat the bias.
             if ss_err[filt_high as usize] < (best_err - bias) {
@@ -535,14 +648,47 @@ pub fn pick_filter_levels_full_image<P: DlfPixel>(
     input: &DlfSearchInput<'_, P>,
     pick: &crate::dlf_arm::DlfPickInputs<'_>,
 ) -> crate::EncodeResult<crate::dlf_arm::DlfPick> {
-    pick_filter_levels_full_image_with_stop(input, pick, &enough::Unstoppable)
+    pick_filter_levels_full_image_inner(
+        input,
+        pick,
+        &enough::Unstoppable,
+        &mut |buf, stride, pw, ph, plane, ss, lv, lh, geom, sharp, bd, _| {
+            P::filter_plane(buf, stride, pw, ph, plane, ss, lv, lh, geom, sharp, bd);
+            Ok(())
+        },
+    )
 }
 
-pub(crate) fn pick_filter_levels_full_image_with_stop<P: DlfPixel>(
+pub(crate) fn pick_filter_levels_full_image_with_stop<P: DlfPixelStop>(
     input: &DlfSearchInput<'_, P>,
     pick: &crate::dlf_arm::DlfPickInputs<'_>,
     stop: &dyn enough::Stop,
 ) -> crate::EncodeResult<crate::dlf_arm::DlfPick> {
+    pick_filter_levels_full_image_inner(input, pick, stop, &mut P::filter_plane_with_stop)
+}
+
+fn pick_filter_levels_full_image_inner<P: DlfPixel, F>(
+    input: &DlfSearchInput<'_, P>,
+    pick: &crate::dlf_arm::DlfPickInputs<'_>,
+    stop: &dyn enough::Stop,
+    filter_fn: &mut F,
+) -> crate::EncodeResult<crate::dlf_arm::DlfPick>
+where
+    F: FnMut(
+        &mut [P],
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        u8,
+        u8,
+        &DeblockGeom,
+        u8,
+        u8,
+        &dyn enough::Stop,
+    ) -> crate::EncodeResult<()>,
+{
     crate::stop_check(stop)?;
     let mut scratch: Vec<P> = svtav1_types::try_with_capacity![input.width * input.height]?;
     // Chroma filtering is unreachable on a monochrome encode: C's chroma
@@ -562,6 +708,7 @@ pub(crate) fn pick_filter_levels_full_image_with_stop<P: DlfPixel>(
             last,
             input.early_exit_convergence,
             stop,
+            filter_fn,
         ) {
             Ok(value) => value,
             Err(e) => {
@@ -662,6 +809,28 @@ impl DeblockGeom {
             th: alloc::vec![0; n],
             skip_inter: alloc::vec![false; n],
             skip: alloc::vec![false; n],
+        }
+    }
+
+    /// Geometry carrying frame/true dimensions only, without allocating the
+    /// per-MI grids — used as the write-only sink during `cdf_only` funnel
+    /// replay where `record_*` is skipped.
+    pub(crate) fn dims_only(width: usize, height: usize, true_w: usize, true_h: usize) -> Self {
+        assert!(width.is_multiple_of(4) && height.is_multiple_of(4));
+        assert!(true_w <= width && true_h <= height);
+        Self {
+            mi_cols: width / 4,
+            mi_rows: height / 4,
+            true_w,
+            true_h,
+            decoder_chroma_bounds: false,
+            block_id: alloc::vec::Vec::new(),
+            bw: alloc::vec::Vec::new(),
+            bh: alloc::vec::Vec::new(),
+            tw: alloc::vec::Vec::new(),
+            th: alloc::vec::Vec::new(),
+            skip_inter: alloc::vec::Vec::new(),
+            skip: alloc::vec::Vec::new(),
         }
     }
 
@@ -805,12 +974,27 @@ fn lpf_params(
         } else {
             let (bw, bh) = (geom.bw[i] as usize, geom.bh[i] as usize);
             debug_assert!(bw >= 4 && bh >= 4, "uncovered mi {i}");
-            // Chroma TX is never smaller than TX_4X4: av1_get_max_uv_txsize
-            // floors at 4x4 (a 4-wide/tall luma block shares one 4x4 chroma
-            // TX across its 2x2 luma group via is_chroma_reference). Without
-            // the floor, bw==4 gives a 2-wide chroma dim and advance == 0 in
-            // filter_plane's edge walk -> infinite loop.
-            ((bw >> 1).max(4), (bh >> 1).max(4))
+            if ss == 0 {
+                // 4:4:4: the chroma plane block is the luma block, but
+                // `av1_get_max_uv_txsize` still caps coefficient transforms
+                // through `av1_get_adjusted_tx_size` — a >32 dimension tiles
+                // the plane block into <=32-pixel chroma TX units.
+                let tx = crate::entropy::coeff_c::adjusted_tx_size(
+                    crate::entropy::coeff_c::tx_size_from_dims(bw.min(64), bh.min(64)),
+                );
+                (
+                    crate::entropy::coeff_c::TX_SIZE_WIDE[tx],
+                    crate::entropy::coeff_c::TX_SIZE_HIGH[tx],
+                )
+            } else {
+                // 4:2:0: chroma TX is never smaller than TX_4X4 —
+                // av1_get_max_uv_txsize floors at 4x4 (a 4-wide/tall luma
+                // block shares one 4x4 chroma TX across its 2x2 luma group
+                // via is_chroma_reference). Without the floor, bw==4 gives a
+                // 2-wide chroma dim and advance == 0 in filter_plane's edge
+                // walk -> infinite loop.
+                ((bw >> 1).max(4), (bh >> 1).max(4))
+            }
         }
     };
     let (tw, th) = tx_dims(idx);
@@ -896,12 +1080,45 @@ fn filter_plane(
     geom: &DeblockGeom,
     sharpness: u8,
 ) {
+    filter_plane_with_stop(
+        buf,
+        stride,
+        plane_w,
+        plane_h,
+        plane,
+        ss,
+        level_vert,
+        level_horz,
+        geom,
+        sharpness,
+        &enough::Unstoppable,
+    )
+    .expect("Unstoppable cannot cancel")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_plane_with_stop(
+    buf: &mut [u8],
+    stride: usize,
+    plane_w: usize,
+    plane_h: usize,
+    plane: usize,
+    ss: usize,
+    level_vert: u8,
+    level_horz: u8,
+    geom: &DeblockGeom,
+    sharpness: u8,
+    stop: &dyn enough::Stop,
+) -> crate::EncodeResult<()> {
     let mi_cols_p = plane_w / 4;
     let mi_rows_p = plane_h / 4;
 
     // Vertical edges (svt_av1_filter_block_plane_vert / libaom
     // av1_filter_block_plane_vert, full-frame extent).
     for my in 0..mi_rows_p {
+        if my > 0 && (my & 63) == 0 {
+            crate::stop_check(stop)?;
+        }
         let mut mx = 0;
         while mx < mi_cols_p {
             let levels_v = (level_vert, level_vert);
@@ -921,8 +1138,13 @@ fn filter_plane(
         }
     }
 
+    crate::stop_check(stop)?;
+
     // Horizontal edges.
     for mx in 0..mi_cols_p {
+        if mx > 0 && (mx & 63) == 0 {
+            crate::stop_check(stop)?;
+        }
         let mut my = 0;
         while my < mi_rows_p {
             let levels_h = (level_horz, level_horz);
@@ -941,6 +1163,8 @@ fn filter_plane(
             my += adv;
         }
     }
+
+    Ok(())
 }
 
 /// Highbd twin of [`filter_plane`] — identical edge walk (`lpf_params` is
@@ -963,10 +1187,45 @@ fn filter_plane_hbd(
     sharpness: u8,
     bd: u8,
 ) {
+    filter_plane_hbd_with_stop(
+        buf,
+        stride,
+        plane_w,
+        plane_h,
+        plane,
+        ss,
+        level_vert,
+        level_horz,
+        geom,
+        sharpness,
+        bd,
+        &enough::Unstoppable,
+    )
+    .expect("Unstoppable cannot cancel")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_plane_hbd_with_stop(
+    buf: &mut [u16],
+    stride: usize,
+    plane_w: usize,
+    plane_h: usize,
+    plane: usize,
+    ss: usize,
+    level_vert: u8,
+    level_horz: u8,
+    geom: &DeblockGeom,
+    sharpness: u8,
+    bd: u8,
+    stop: &dyn enough::Stop,
+) -> crate::EncodeResult<()> {
     let mi_cols_p = plane_w / 4;
     let mi_rows_p = plane_h / 4;
 
     for my in 0..mi_rows_p {
+        if my > 0 && (my & 63) == 0 {
+            crate::stop_check(stop)?;
+        }
         let mut mx = 0;
         while mx < mi_cols_p {
             let levels_v = (level_vert, level_vert);
@@ -986,7 +1245,12 @@ fn filter_plane_hbd(
         }
     }
 
+    crate::stop_check(stop)?;
+
     for mx in 0..mi_cols_p {
+        if mx > 0 && (mx & 63) == 0 {
+            crate::stop_check(stop)?;
+        }
         let mut my = 0;
         while my < mi_rows_p {
             let levels_h = (level_horz, level_horz);
@@ -1005,6 +1269,8 @@ fn filter_plane_hbd(
             my += adv;
         }
     }
+
+    Ok(())
 }
 
 /// Apply the AV1 deblocking filter to a reconstructed frame with the
@@ -1064,16 +1330,19 @@ pub(crate) fn apply_deblock_frame_with_stop(
         return Ok(());
     }
     crate::stop_check(stop)?;
-    filter_plane(y, width, width, height, 0, 0, l[0], l[1], geom, sharpness);
+    filter_plane_with_stop(
+        y, width, width, height, 0, 0, l[0], l[1], geom, sharpness, stop,
+    )?;
     if chroma_420 {
-        let (cw, ch) = (width / 2, height / 2);
+        let ss = chroma_shift(width, height, u);
+        let (cw, ch) = (width >> ss, height >> ss);
         if l[2] != 0 {
             crate::stop_check(stop)?;
-            filter_plane(u, cw, cw, ch, 1, 1, l[2], l[2], geom, sharpness);
+            filter_plane_with_stop(u, cw, cw, ch, 1, ss, l[2], l[2], geom, sharpness, stop)?;
         }
         if l[3] != 0 {
             crate::stop_check(stop)?;
-            filter_plane(v, cw, cw, ch, 2, 1, l[3], l[3], geom, sharpness);
+            filter_plane_with_stop(v, cw, cw, ch, 2, ss, l[3], l[3], geom, sharpness, stop)?;
         }
     }
 
@@ -1135,18 +1404,23 @@ pub(crate) fn apply_deblock_frame_hbd_with_stop(
         return Ok(());
     }
     crate::stop_check(stop)?;
-    filter_plane_hbd(
-        y, width, width, height, 0, 0, l[0], l[1], geom, sharpness, bd,
-    );
+    filter_plane_hbd_with_stop(
+        y, width, width, height, 0, 0, l[0], l[1], geom, sharpness, bd, stop,
+    )?;
     if chroma_420 {
-        let (cw, ch) = (width / 2, height / 2);
+        let ss = chroma_shift(width, height, u);
+        let (cw, ch) = (width >> ss, height >> ss);
         if l[2] != 0 {
             crate::stop_check(stop)?;
-            filter_plane_hbd(u, cw, cw, ch, 1, 1, l[2], l[2], geom, sharpness, bd);
+            filter_plane_hbd_with_stop(
+                u, cw, cw, ch, 1, ss, l[2], l[2], geom, sharpness, bd, stop,
+            )?;
         }
         if l[3] != 0 {
             crate::stop_check(stop)?;
-            filter_plane_hbd(v, cw, cw, ch, 2, 1, l[3], l[3], geom, sharpness, bd);
+            filter_plane_hbd_with_stop(
+                v, cw, cw, ch, 2, ss, l[3], l[3], geom, sharpness, bd, stop,
+            )?;
         }
     }
 

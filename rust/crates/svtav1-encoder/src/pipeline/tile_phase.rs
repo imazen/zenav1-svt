@@ -12,9 +12,6 @@ impl EncodePipeline {
         reference: crate::reference::SvtReference,
         enhancements: crate::enhancements::ZenEnhancements,
         chroma_format: Option<svtav1_types::chroma::ChromaFormat>,
-        last_recon10_final: &mut Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
-        last_recon10_y: &mut Option<Vec<u16>>,
-        last_recon10_uv: &mut Option<(Vec<u16>, Vec<u16>)>,
         fs: &FrameShape<'_>,
         hbd_source: &Option<HbdSource>,
         stale_vars: Option<Vec<crate::pd0::SbVariance>>,
@@ -31,6 +28,7 @@ impl EncodePipeline {
         sb_chroma_owned: &Option<(Vec<u8>, Vec<u8>)>,
         hbd_sb_owned: Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
         tpl_adjusted_qp: u8,
+        static_config_qp: u8,
         picture_qp: u8,
         lw_bump: u32,
         tpl_rdmult: Option<alloc::sync::Arc<crate::port_md_lambda::TplRdmult>>,
@@ -53,9 +51,13 @@ impl EncodePipeline {
         pd0_det_frame: crate::part_arm::Pd0DetFrame<'_>,
         lpd1_frame: Option<Lpd1FrameIn>,
         ref_min_max_sq: Option<(Vec<u8>, Vec<u8>)>,
+        #[cfg(all(test, feature = "fallible-alloc"))] test_fail_multi_uv_alloc: &Option<
+            alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>,
+        >,
     ) -> Result<
         (
             Vec<crate::partition::PartitionTree>,
+            PrefilterRecon10,
             Vec<u8>,
             Vec<u8>,
             usize,
@@ -101,7 +103,7 @@ impl EncodePipeline {
         let qmpsnr = hdr.is_fork()
             && (hdr.enable_qmpsnr == 1
                 || (hdr.enable_qmpsnr == -1 && hdr.tune == crate::tune::TUNE_IQ));
-        let tile_recons = encode_tile_rows(
+        let mut tile_recons = encode_tile_rows(
             encode_input,
             sb_input,
             in_stride,
@@ -122,6 +124,7 @@ impl EncodePipeline {
             delta_q_plan.is_some(),
             tpl_rdmult.clone(),
             (chroma_deltas.u_ac, chroma_deltas.v_ac),
+            (chroma_deltas.u_dc, chroma_deltas.v_dc),
             sharp_tx_active,
             if hdr.is_fork() {
                 hdr.noise_norm_strength
@@ -150,6 +153,7 @@ impl EncodePipeline {
             base_qindex,
             frame_tx_mode_select,
             tpl_adjusted_qp,
+            static_config_qp,
             picture_qp,
             lw_bump,
             hdr.tune == crate::tune::TUNE_IQ,
@@ -208,34 +212,47 @@ impl EncodePipeline {
             pd0_det_frame,
             lpd1_frame,
             stop,
+            #[cfg(all(test, feature = "fallible-alloc"))]
+            test_fail_multi_uv_alloc.as_ref(),
         )?;
         *hbd_used |= hbd_used_flag.load(core::sync::atomic::Ordering::Relaxed);
         let mut tree_slots: Vec<Option<crate::partition::PartitionTree>> =
             (0..sb_cols * sb_rows).map(|_| None).collect();
         let mut sb_enc_rdoq: Vec<bool> =
             vec![c_quant.as_ref().map_or(false, |q| q.rdoq_level != 0); sb_cols * sb_rows];
-        let mut canvas10: Option<(Vec<u16>, Vec<u16>, Vec<u16>)> = tile_recons
-            .first()
-            .and_then(|t| t.2.as_ref())
-            .map(|_| -> crate::EncodeResult<(Vec<u16>, Vec<u16>, Vec<u16>)> {
-                Ok((
-                    crate::vecpool::try_zeroed_vec::<u16>(w * h)?,
-                    crate::vecpool::try_zeroed_vec::<u16>(acw * ach)?,
-                    crate::vecpool::try_zeroed_vec::<u16>(acw * ach)?,
-                ))
-            })
-            .transpose()?;
-        fill_canvas10(
-            w,
-            h,
-            ss_x,
-            ss_y,
-            acw,
-            sb_size,
-            tile_grid,
-            &tile_recons,
-            &mut canvas10,
-        );
+        let encdec_luma_ready = tile_recons
+            .iter()
+            .all(|tile| tile.2.as_ref().is_some_and(|canvas| canvas.encdec_luma));
+        let (canvas10, uv_trellis_rates) = if encdec_luma_ready {
+            // Live EncDec is single-tile and complete-SB, so it already
+            // owns the final-width surfaces. Move them into finalization.
+            let tile = tile_recons[0].2.take().expect("live EncDec tile");
+            (Some((tile.y, tile.u, tile.v)), tile.uv_trellis_rates)
+        } else {
+            let mut merged = tile_recons
+                .first()
+                .and_then(|t| t.2.as_ref())
+                .map(|_| -> crate::EncodeResult<(Vec<u16>, Vec<u16>, Vec<u16>)> {
+                    Ok((
+                        crate::vecpool::try_zeroed_vec::<u16>(w * h)?,
+                        crate::vecpool::try_zeroed_vec::<u16>(acw * ach)?,
+                        crate::vecpool::try_zeroed_vec::<u16>(acw * ach)?,
+                    ))
+                })
+                .transpose()?;
+            fill_canvas10(
+                w,
+                h,
+                ss_x,
+                ss_y,
+                acw,
+                sb_size,
+                tile_grid,
+                &tile_recons,
+                &mut merged,
+            );
+            (merged, None)
+        };
         for (tile_idx, (tile_recon, tile_trees, _canvas10, tile_rdoq)) in
             tile_recons.into_iter().enumerate()
         {
@@ -297,13 +314,8 @@ impl EncodePipeline {
             .map(|t| u8::try_from(t.max_sq_size(sb_size)).unwrap_or(u8::MAX))
             .collect();
         crate::stop_check(stop)?;
-        *last_recon10_y = None;
-        *last_recon10_uv = None;
-        *last_recon10_final = None;
-        if let Some((cy, cu, cv)) = canvas10 {
-            *last_recon10_y = Some(cy);
-            *last_recon10_uv = Some((cu, cv));
-        }
+        let (mut recon10_y, mut recon10_uv) =
+            canvas10.map_or((None, None), |(y, u, v)| (Some(y), Some((u, v))));
         // Active bd10 EncDec, not merely a level-only post-pass: C's
         // SSIM/IQ/MS-SSIM block-lambda assignment is made in the active
         // encode loop (`coding_loop.c:373-390`). Keep that input out of the
@@ -316,6 +328,7 @@ impl EncodePipeline {
                 speed_config.preset <= 7
             };
         Self::bd10_post_pass(
+            stop,
             bit_depth,
             hdr.hbd_mds,
             speed_config.preset,
@@ -337,8 +350,8 @@ impl EncodePipeline {
                 0
             },
             hdr.tune,
-            &mut (*last_recon10_y),
-            &mut (*last_recon10_uv),
+            &mut recon10_y,
+            &mut recon10_uv,
             chroma,
             hbd_source,
             hbd_used,
@@ -374,6 +387,8 @@ impl EncodePipeline {
             inter_md_frame,
             sb_inter_lambda,
             sb_enc_rdoq,
+            encdec_luma_ready,
+            uv_trellis_rates.as_deref(),
             md_sb_qindex.map(|p| p.sb_qindex.as_slice()),
             delta_q_plan.is_some(),
             (chroma_deltas.u_ac, chroma_deltas.v_ac),
@@ -388,7 +403,6 @@ impl EncodePipeline {
             },
             &mut all_trees,
         )?;
-        crate::stop_check(stop)?;
         crate::stop_check(stop)?;
         let cw = acw;
         let ext_cbuf = fmt.chroma_width(w.div_ceil(sb_size) * sb_size)
@@ -418,6 +432,10 @@ impl EncodePipeline {
             core::cell::RefCell::new(None);
         Ok((
             all_trees,
+            PrefilterRecon10 {
+                y: recon10_y,
+                uv: recon10_uv,
+            },
             sb_min_sq_sizes,
             sb_max_sq_sizes,
             cw,

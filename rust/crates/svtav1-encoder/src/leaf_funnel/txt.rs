@@ -248,8 +248,18 @@ pub(super) fn txt_search(
     // satd-best delta 3.1% survives th=6 but not C's th=3.
     // `txt_qp_based_th_scaling` (product_coding_loop.c:4652) — off on the
     // video arm at `enc_mode <= ENC_MR` only (`FunnelCfg::nic_txt_qp_scaling`).
+    // C scales this screen with `scs->static_config.qp`
+    // (`product_coding_loop.c:4833-4837`), not the variance-boost-recentred
+    // picture-QP lane. Keep the correction inside the measured Ratchet
+    // allintra-still scope; Mainline and video keep the prior input here.
+    let scaling_qp = if frame.reference == crate::reference::SvtReference::Ratchet && frame.allintra
+    {
+        frame.static_config_qp
+    } else {
+        frame.cli_qp
+    };
     let (qw, qwd) = if frame.cfg.nic_txt_qp_scaling {
-        qp_scale_factors(frame.cli_qp)
+        qp_scale_factors(scaling_qp)
     } else {
         (1, 1)
     };
@@ -463,16 +473,15 @@ pub(super) fn txt_search(
                                 crop,
                             }),
                             screen.as_mut(),
-                            tx_pipeline::TxGate {
+                            TxGate {
                                 skip_tx,
                                 n4: gate.n4,
-                                enc_pass: false,
-                                hdr_fork: false,
-                                noise_norm_strength: 0,
                                 tx_search: true,
                                 qmpsnr_only_dct: only_dct,
+                                ..TxGate::default()
                             },
-                        );
+                        )
+                        .expect("high-bit-depth transform allocation");
                         if let Some(sc) = screen.as_ref() {
                             let (satd, prev) = sc.last();
                             txt_dbg!(
@@ -526,17 +535,16 @@ pub(super) fn txt_search(
                             rate_mode,
                             s,
                             shared_residual,
-                            tx_pipeline::TxGate {
+                            TxGate {
                                 skip_tx,
                                 n4: gate.n4,
-                                enc_pass: false,
-                                hdr_fork: false,
-                                noise_norm_strength: 0,
                                 tx_search: true,
                                 qmpsnr_only_dct: only_dct,
+                                ..TxGate::default()
                             },
                             target,
                         )
+                        .expect("tx_unit allocation")
                     };
                     if bd10.is_none()
                         && let Some(sc) = screen.as_ref()
@@ -632,6 +640,7 @@ pub(super) fn txt_search(
             dist_pred: m.dist_pred,
             bits: m.bits,
             cul: m.cul,
+            txb_culs: [m.cul, 0, 0, 0],
         };
         // C `product_coding_loop.c:5283-5314`: weighted QM-PSNR costs choose
         // the transform in video TX search, then nonzero winners are converted

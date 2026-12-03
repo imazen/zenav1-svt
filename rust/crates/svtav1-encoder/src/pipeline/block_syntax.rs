@@ -367,12 +367,17 @@ pub(super) fn encode_block_syntax(
     // every block is its own chroma reference. Non-ref blocks code NO
     // chroma txbs and leave the chroma entropy contexts untouched (spec
     // residual(): the chroma loop is skipped entirely).
-    let blk_has_uv = {
-        let bw_mi = decision.width as usize / 4;
-        let bh_mi = decision.height as usize / 4;
-        ((block_y / 4) % 2 == 1 || bh_mi.is_multiple_of(2) || ectx.ss_y == 0)
-            && ((block_x / 4) % 2 == 1 || bw_mi.is_multiple_of(2) || ectx.ss_x == 0)
+    let is_chroma_ref = |ss_x, ss_y| {
+        crate::intrabc::is_chroma_reference(
+            (block_y / 4) as i32,
+            (block_x / 4) as i32,
+            i32::from(decision.width / 4),
+            i32::from(decision.height / 4),
+            ss_x,
+            ss_y,
+        )
     };
+    let blk_has_uv = is_chroma_ref(ectx.ss_x as i32, ectx.ss_y as i32);
     // Task #86: chroma-plane tile-row origin (`>> ss` — exact halving at
     // 4:2:0, identity at 4:4:4). Copied out of `ectx` before the closure
     // below so the closure doesn't need to borrow `ectx` too.
@@ -425,25 +430,74 @@ pub(super) fn encode_block_syntax(
                 cp.u_recon[dst..dst + copy_w].copy_from_slice(&u_rec[r * cw..r * cw + copy_w]);
                 cp.v_recon[dst..dst + copy_w].copy_from_slice(&v_rec[r * cw..r * cw + copy_w]);
             }
-            let (uq, vq) = if recon_only {
-                // The coefficient vecs only feed `write_chroma_txb` below —
-                // skipped in recon mode, so the clones are dead work.
-                (Vec::new(), Vec::new())
+            let (txw, txh) = crate::leaf_funnel::max_uv_tx_dims(cw, ch);
+            if txw == cw && txh == ch {
+                ChromaBlock {
+                    cx,
+                    cy,
+                    cw,
+                    ch,
+                    txw: cw,
+                    txh: ch,
+                    bw_units: cw / 4,
+                    bh_units: ch / 4,
+                    larger: false,
+                    u: smallvec::smallvec![(alloc::borrow::Cow::Borrowed(u_q.as_slice()), *u_eob)],
+                    v: smallvec::smallvec![(alloc::borrow::Cow::Borrowed(v_q.as_slice()), *v_eob)],
+                }
             } else {
-                (u_q.clone(), v_q.clone())
-            };
-            ChromaBlock {
-                cx,
-                cy,
-                cw,
-                ch,
-                txw: cw,
-                txh: ch,
-                bw_units: cw / 4,
-                bh_units: ch / 4,
-                larger: false,
-                u: alloc::vec![(uq, *u_eob)],
-                v: alloc::vec![(vq, *v_eob)],
+                // Multi-TXB 4:4:4: the decision carries coefficients as a
+                // raster-TXB concatenation and eobs as C's `u/v_has_coeff`
+                // bitmask. The entropy walk emits the frame-edge-clipped
+                // decoder grid, so map each emitted grid position back to
+                // its unclipped raster index.
+                let edge_r = (ectx.aligned_w_px as i64 - (block_x + bw_px) as i64) * 8;
+                let edge_b = (ectx.aligned_h_px as i64 - (block_y + bh_px) as i64) * 8;
+                let units_w = ((cw as i64 + if edge_r < 0 { edge_r >> (3 + ss_x) } else { 0 }) >> 2)
+                    .max(0) as usize;
+                let units_h = ((ch as i64 + if edge_b < 0 { edge_b >> (3 + ss_y) } else { 0 }) >> 2)
+                    .max(0) as usize;
+                let cols = cw / txw;
+                fn split_txbs<'q>(
+                    q: &'q [i32],
+                    mask: u16,
+                    units_w: usize,
+                    units_h: usize,
+                    cols: usize,
+                    txw: usize,
+                    txh: usize,
+                ) -> smallvec::SmallVec<[(alloc::borrow::Cow<'q, [i32]>, u16); 1]> {
+                    let txb_len = txw * txh;
+                    let mut out = smallvec::SmallVec::new();
+                    let mut row = 0usize;
+                    while row < units_h {
+                        let mut col = 0usize;
+                        while col < units_w {
+                            let idx = (row / (txh / 4)) * cols + col / (txw / 4);
+                            let lo = idx * txb_len;
+                            out.push((
+                                alloc::borrow::Cow::Borrowed(&q[lo..lo + txb_len]),
+                                (mask >> idx) & 1,
+                            ));
+                            col += txw / 4;
+                        }
+                        row += txh / 4;
+                    }
+                    out
+                }
+                ChromaBlock {
+                    cx,
+                    cy,
+                    cw,
+                    ch,
+                    txw,
+                    txh,
+                    bw_units: units_w,
+                    bh_units: units_h,
+                    larger: true,
+                    u: split_txbs(u_q, *u_eob, units_w, units_h, cols, txw, txh),
+                    v: split_txbs(v_q, *v_eob, units_w, units_h, cols, txw, txh),
+                }
             }
         } else {
             // Decoder `residual()` order (av1 decodeframe.c): per plane the
@@ -538,8 +592,8 @@ pub(super) fn encode_block_syntax(
             } else {
                 0
             };
-            let mut u_txbs = alloc::vec::Vec::new();
-            let mut v_txbs = alloc::vec::Vec::new();
+            let mut u_txbs = smallvec::SmallVec::new();
+            let mut v_txbs = smallvec::SmallVec::new();
             for uv in 0..2usize {
                 let (src, recon, qindex, qm) = if uv == 0 {
                     (cp.u_src, &mut *cp.u_recon, cp.qindex_u, cp.qm_u)
@@ -601,9 +655,9 @@ pub(super) fn encode_block_syntax(
                         // is unreachable here) mirrors the funnel arm above.
                         let q_ship = if recon_only { Vec::new() } else { q };
                         if uv == 0 {
-                            u_txbs.push((q_ship, eob));
+                            u_txbs.push((alloc::borrow::Cow::Owned(q_ship), eob));
                         } else {
-                            v_txbs.push((q_ship, eob));
+                            v_txbs.push((alloc::borrow::Cow::Owned(q_ship), eob));
                         }
                         col += txw / 4;
                     }
@@ -1118,7 +1172,12 @@ pub(super) fn encode_block_syntax(
     // assert is compiled out — so the extra `uv_mode` symbol was written
     // SILENTLY. FOUND by decoding the experimental 2-frame stream (`aomdec`:
     // "Failed to decode tile data"), not by any byte count.
-    if chroma_blocks.is_some() && !use_intrabc && !decision.is_inter {
+    // Ratchet sum_intra_stats (md_rate_estimation.c) uses (1,1) for
+    // chroma-mode, CfL, UV angle and palette stats, even with full-res
+    // chroma. The real writer and coefficient paths use blk_has_uv.
+    let chroma_stats_ref =
+        chroma_blocks.is_some() && (!ectx.md_side_chroma_ref_420 || is_chroma_ref(1, 1));
+    if chroma_stats_ref && !use_intrabc && !decision.is_inter {
         // is_cfl_allowed (cfl.h): non-lossless -> LUMA block <= 32x32;
         // lossless -> the chroma PLANE block must be exactly 4x4. At
         // 4:2:0 lossless that reduces to "luma leaf is 8x8" (the only
@@ -1212,7 +1271,7 @@ pub(super) fn encode_block_syntax(
             decision.height as usize,
             decision.intra_mode,
             decision.uv_mode,
-            chroma_blocks.is_some(),
+            chroma_stats_ref,
             neighbor_ctx,
             palette_arg,
             u32::from(ectx.bit_depth),
@@ -1433,7 +1492,7 @@ pub(super) fn encode_block_syntax(
                 // `vec![0; aw*ah]` + `copy_from_slice`: the loop writes every
                 // one of the aw*ah elements, so the calloc's zero-fill was
                 // dead. Same packed raster, no memset.
-                let mut v = Vec::with_capacity(aw * ah);
+                let mut v = smallvec::SmallVec::<[i32; 1024]>::with_capacity(aw * ah);
                 for r in 0..ah {
                     v.extend_from_slice(&decision.qcoeffs[r * w..r * w + aw]);
                 }

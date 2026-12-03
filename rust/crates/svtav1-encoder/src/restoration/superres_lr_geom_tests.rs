@@ -130,3 +130,19 @@ fn superres_shifts_the_restoration_unit_mapping() {
         "denominator 16 must remap at least one superblock's restoration units"
     );
 }
+
+/// 4:4:4 UV restoration units use the UNSUBSAMPLED plane grid. The older
+/// 4:2:0 wrapper maps a 256x128 frame's chroma onto 128x64 and therefore
+/// finds no unit corner in the SB at x=128; the correct 4:4:4 geometry
+/// finds the second horizontal unit there. Missing that unit's symbol is a
+/// bitstream desynchronization, not a pixel-only difference.
+#[test]
+fn corners_in_sb_444_uv_uses_unsubsampled_geometry() {
+    let got = corners_in_sb_ss(&pr(128), true, 0, 0, 0, 32, 16, 256, 128, None);
+    assert_eq!(got, Some((1, 2, 0, 1)));
+    assert_eq!(
+        corners_in_sb(&pr(128), true, 0, 32, 16, 256, 128, None),
+        None,
+        "4:2:0 compatibility wrapper control"
+    );
+}

@@ -325,6 +325,255 @@ int32_t ref_setup_ref_mv_list_inter(
     return count;
 }
 
+/* setup_ref_mv_list and svt_aom_gm_get_motion_vector_enc call no RTCD function
+ * pointers, so this shim touches zero process-global RTCD state. Returns 0 on
+ * success or -1 on invalid inputs / allocation failure. */
+int32_t ref_setup_ref_mv_list_inter_multi(
+    const int32_t* cells, int32_t grid_rows, int32_t grid_cols, int32_t mi_row, int32_t mi_col,
+    int32_t bsize_cur, int32_t mi_rows, int32_t mi_cols, int32_t tile_row_start,
+    int32_t tile_row_end, int32_t tile_col_start, int32_t tile_col_end, int32_t sb_size_is_128,
+    const int32_t* ref_frames /*[tot_refs]*/, int32_t tot_refs,
+    const int32_t* gm_wmtype /*[8]*/, const int32_t* gm_wmmat /*[8][6]*/,
+    const int32_t* sign_bias /*[8]*/, int32_t allow_high_precision_mv, int32_t force_integer_mv,
+    int32_t use_ref_frame_mvs, int32_t enable_order_hint, int32_t order_hint_bits,
+    int32_t cur_order_hint, const int32_t* ref_order_hint /*[8]*/,
+    const int32_t* tpl_cells /*[tpl_n][2]*/, int32_t tpl_n, int32_t mi_stride_full,
+    int32_t sb64_sq_no4xn_geom, int32_t symmetric_refs, uint8_t* counts_out /*[tot_refs]*/,
+    int32_t* stacks_out /*[tot_refs * 24]*/, int32_t* mode_ctxs_out /*[tot_refs]*/) {
+    if (tot_refs <= 0 || tot_refs > MODE_CTX_REF_FRAMES || grid_rows <= 0 || grid_cols <= 0 ||
+        tpl_n < 0) {
+        return -1;
+    }
+
+    int32_t                  status  = -1;
+    MbModeInfo*              mbmi    = NULL;
+    MbModeInfo**             grid    = NULL;
+    Av1Common*               cm      = NULL;
+    PictureParentControlSet* ppcs    = NULL;
+    PictureControlSet*       pcs     = NULL;
+    SequenceControlSet*      scs     = NULL;
+    ModeDecisionContext*     ctx     = NULL;
+    EbReferenceObject*       refobj  = NULL;
+    EbObjectWrapper*         wrapper = NULL;
+    TPL_MV_REF*              tpl     = NULL;
+
+    const size_t n_cells = (size_t)grid_rows * (size_t)grid_cols;
+    mbmi                 = (MbModeInfo*)calloc(n_cells, sizeof(MbModeInfo));
+    grid                 = (MbModeInfo**)calloc(n_cells, sizeof(MbModeInfo*));
+    cm                   = (Av1Common*)calloc(1, sizeof(Av1Common));
+    ppcs                 = (PictureParentControlSet*)calloc(1, sizeof(*ppcs));
+    pcs                  = (PictureControlSet*)calloc(1, sizeof(*pcs));
+    scs                  = (SequenceControlSet*)calloc(1, sizeof(*scs));
+    ctx                  = (ModeDecisionContext*)calloc(1, sizeof(*ctx));
+    refobj               = (EbReferenceObject*)calloc(8, sizeof(EbReferenceObject));
+    wrapper              = (EbObjectWrapper*)calloc(8, sizeof(EbObjectWrapper));
+    tpl                  = (TPL_MV_REF*)calloc((size_t)(tpl_n > 0 ? tpl_n : 1), sizeof(TPL_MV_REF));
+    if (!mbmi || !grid || !cm || !ppcs || !pcs || !scs || !ctx || !refobj || !wrapper || !tpl) {
+        goto cleanup;
+    }
+
+    for (size_t i = 0; i < n_cells; i++) {
+        const int32_t* c              = cells + i * 8;
+        mbmi[i].bsize                 = (BlockSize)c[0];
+        mbmi[i].block_mi.mode         = (PredictionMode)c[1];
+        mbmi[i].block_mi.use_intrabc  = (uint8_t)c[2];
+        mbmi[i].block_mi.ref_frame[0] = (MvReferenceFrame)c[3];
+        mbmi[i].block_mi.ref_frame[1] = (MvReferenceFrame)c[4];
+        mbmi[i].block_mi.mv[0].as_int = (uint32_t)c[5];
+        mbmi[i].block_mi.mv[1].as_int = (uint32_t)c[6];
+        mbmi[i].partition             = (PartitionType)c[7];
+        grid[i]                       = &mbmi[i];
+    }
+
+    cm->mi_rows   = mi_rows;
+    cm->mi_cols   = mi_cols;
+    cm->mi_stride = mi_stride_full;
+    for (int i = 0; i < TOTAL_REFS_PER_FRAME; i++) { cm->ref_frame_sign_bias[i] = (uint32_t)sign_bias[i]; }
+
+    pcs->ppcs                                         = ppcs;
+    pcs->scs                                          = scs;
+    ppcs->scs                                         = scs;
+    ppcs->av1_cm                                      = cm;
+    scs->seq_header.sb_size                           = sb_size_is_128 ? BLOCK_128X128 : BLOCK_64X64;
+    scs->seq_header.order_hint_info.enable_order_hint = (uint8_t)enable_order_hint;
+    scs->seq_header.order_hint_info.order_hint_bits   = (uint8_t)order_hint_bits;
+    ppcs->frm_hdr.use_ref_frame_mvs                   = (uint8_t)use_ref_frame_mvs;
+    ppcs->frm_hdr.allow_high_precision_mv             = (uint8_t)allow_high_precision_mv;
+    ppcs->frm_hdr.force_integer_mv                    = (uint8_t)force_integer_mv;
+    ppcs->cur_order_hint                              = (uint32_t)cur_order_hint;
+    ctx->sb64_sq_no4xn_geom                           = (uint8_t)sb64_sq_no4xn_geom;
+
+    WarpedMotionParams gm_params[TOTAL_REFS_PER_FRAME];
+    memset(gm_params, 0, sizeof(gm_params));
+    for (int i = 0; i < TOTAL_REFS_PER_FRAME; i++) {
+        gm_params[i].wmtype = (TransformationType)gm_wmtype[i];
+        for (int j = 0; j < 6; j++) { gm_params[i].wmmat[j] = gm_wmmat[i * 6 + j]; }
+    }
+
+    for (int rt = LAST_FRAME; rt <= ALTREF_FRAME; rt++) {
+        refobj[rt].order_hint  = (uint32_t)ref_order_hint[rt];
+        wrapper[rt].object_ptr = &refobj[rt];
+        pcs->ref_pic_ptr_array[get_list_idx((uint8_t)rt)][get_ref_frame_idx((uint8_t)rt)] =
+            &wrapper[rt];
+    }
+
+    for (int32_t i = 0; i < tpl_n; i++) {
+        const size_t off        = (size_t)i * 2;
+        tpl[i].mfmv0.as_int     = (uint32_t)tpl_cells[off];
+        tpl[i].ref_frame_offset = (uint8_t)tpl_cells[off + 1];
+    }
+    pcs->tpl_mvs = tpl;
+
+    MacroBlockD xd;
+    memset(&xd, 0, sizeof(xd));
+    const int32_t bw = mi_size_wide[bsize_cur];
+    const int32_t bh = mi_size_high[bsize_cur];
+    xd.n4_w = xd.n8_w = (uint8_t)bw;
+    xd.n4_h = xd.n8_h = (uint8_t)bh;
+    xd.mi_row            = mi_row;
+    xd.mi_col            = mi_col;
+    xd.mb_to_top_edge    = -((mi_row * MI_SIZE) * 8);
+    xd.mb_to_bottom_edge = ((mi_rows - bh - mi_row) * MI_SIZE) * 8;
+    xd.mb_to_left_edge   = -((mi_col * MI_SIZE) * 8);
+    xd.mb_to_right_edge  = ((mi_cols - bw - mi_col) * MI_SIZE) * 8;
+    xd.tile.mi_row_start = tile_row_start;
+    xd.tile.mi_row_end   = tile_row_end;
+    xd.tile.mi_col_start = tile_col_start;
+    xd.tile.mi_col_end   = tile_col_end;
+    xd.up_available      = (int8_t)(mi_row > tile_row_start);
+    xd.left_available    = (int8_t)(mi_col > tile_col_start);
+    xd.is_sec_rect       = 0;
+    if (xd.n8_w < xd.n8_h) {
+        if (!((mi_col + xd.n8_w) & (xd.n8_h - 1))) { xd.is_sec_rect = 1; }
+    }
+    if (xd.n8_w > xd.n8_h) {
+        if (mi_row & (xd.n8_w - 1)) { xd.is_sec_rect = 1; }
+    }
+    xd.mi_stride = grid_cols;
+    xd.mi        = grid + (size_t)mi_row * (size_t)grid_cols + (size_t)mi_col;
+
+    MvReferenceFrame rf_list[MODE_CTX_REF_FRAMES];
+    for (int32_t r = 0; r < tot_refs; r++) {
+        rf_list[r] = (MvReferenceFrame)ref_frames[r];
+    }
+
+#ifdef ZEN_ORACLE_REFS_IN_CTX
+#ifdef ZEN_ORACLE_NO_MV_REF0
+    setup_ref_mv_list(pcs,
+                      cm,
+                      &xd,
+                      rf_list,
+                      (uint32_t)tot_refs,
+                      (BlockSize)bsize_cur,
+                      gm_params,
+                      mi_row,
+                      mi_col,
+                      ctx,
+                      (uint8_t)symmetric_refs);
+#else
+    Mv mv_ref0[64];
+    memset(mv_ref0, 0, sizeof(mv_ref0));
+    setup_ref_mv_list(pcs,
+                      cm,
+                      &xd,
+                      rf_list,
+                      (uint32_t)tot_refs,
+                      (BlockSize)bsize_cur,
+                      gm_params,
+                      mi_row,
+                      mi_col,
+                      ctx,
+                      (uint8_t)symmetric_refs,
+                      mv_ref0);
+#endif
+    for (int32_t r = 0; r < tot_refs; r++) {
+        const MvReferenceFrame rf_entry = rf_list[r];
+        counts_out[r]                   = xd.ref_mv_count[rf_entry];
+        mode_ctxs_out[r]                = ctx->inter_mode_ctx[rf_entry];
+        int32_t* dst                    = stacks_out + (size_t)r * (MAX_REF_MV_STACK_SIZE * 3);
+        for (int i = 0; i < MAX_REF_MV_STACK_SIZE; i++) {
+            dst[i * 3]     = (int32_t)ctx->ref_mv_stack[rf_entry][i].this_mv.as_int;
+            dst[i * 3 + 1] = (int32_t)ctx->ref_mv_stack[rf_entry][i].comp_mv.as_int;
+            dst[i * 3 + 2] = ctx->ref_mv_stack[rf_entry][i].weight;
+        }
+    }
+#else
+    Mv mv_ref0[64];
+    memset(mv_ref0, 0, sizeof(mv_ref0));
+    for (int32_t r = 0; r < tot_refs; r++) {
+        const MvReferenceFrame ref_frame = rf_list[r];
+        MvReferenceFrame rf[2];
+        av1_set_ref_frame(rf, (int8_t)ref_frame);
+        Mv gm_mv[2];
+        if (ref_frame == INTRA_FRAME) {
+            gm_mv[0].as_int = gm_mv[1].as_int = 0;
+        } else if (ref_frame < REF_FRAMES) {
+            gm_mv[0] = svt_aom_gm_get_motion_vector_enc(&gm_params[ref_frame],
+                                                        allow_high_precision_mv,
+                                                        (BlockSize)bsize_cur,
+                                                        mi_col,
+                                                        mi_row,
+                                                        force_integer_mv);
+            gm_mv[1].as_int = 0;
+        } else {
+            gm_mv[0] = svt_aom_gm_get_motion_vector_enc(&gm_params[rf[0]],
+                                                        allow_high_precision_mv,
+                                                        (BlockSize)bsize_cur,
+                                                        mi_col,
+                                                        mi_row,
+                                                        force_integer_mv);
+            gm_mv[1] = svt_aom_gm_get_motion_vector_enc(&gm_params[rf[1]],
+                                                        allow_high_precision_mv,
+                                                        (BlockSize)bsize_cur,
+                                                        mi_col,
+                                                        mi_row,
+                                                        force_integer_mv);
+        }
+        CandidateMv stack_one[MAX_REF_MV_STACK_SIZE];
+        memset(stack_one, 0, sizeof(stack_one));
+        uint8_t count    = 0;
+        int16_t mode_ctx = 0;
+        setup_ref_mv_list(pcs,
+                          cm,
+                          &xd,
+                          ref_frame,
+                          &count,
+                          stack_one,
+                          gm_mv,
+                          gm_params,
+                          mi_row,
+                          mi_col,
+                          ctx,
+                          (uint8_t)symmetric_refs,
+                          mv_ref0,
+                          &mode_ctx);
+        counts_out[r]    = count;
+        mode_ctxs_out[r] = mode_ctx;
+        int32_t* dst     = stacks_out + (size_t)r * (MAX_REF_MV_STACK_SIZE * 3);
+        for (int i = 0; i < MAX_REF_MV_STACK_SIZE; i++) {
+            dst[i * 3]     = (int32_t)stack_one[i].this_mv.as_int;
+            dst[i * 3 + 1] = (int32_t)stack_one[i].comp_mv.as_int;
+            dst[i * 3 + 2] = stack_one[i].weight;
+        }
+    }
+#endif
+
+    status = 0;
+
+cleanup:
+    free(tpl);
+    free(wrapper);
+    free(refobj);
+    free(ctx);
+    free(scs);
+    free(pcs);
+    free(ppcs);
+    free(cm);
+    free(grid);
+    free(mbmi);
+    return status;
+}
+
 /* svt_aom_gm_get_motion_vector_enc (adaptive_mv_pred.c:983, EXPORTED). */
 uint32_t ref_gm_get_motion_vector_enc(int32_t wmtype, const int32_t* wmmat /*[6]*/,
                                       int32_t allow_hp, int32_t bsize, int32_t mi_col,

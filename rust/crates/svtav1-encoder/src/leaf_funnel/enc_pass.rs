@@ -26,11 +26,11 @@
 //! `(txb_skip_ctx, dc_sign_ctx)` reads post-norm cul values — C's
 //! `ep_luma_dc_sign_level_coeff_na`.
 //!
-//! Because the canvas at entry still holds this SB's MODE-DECISION recon
-//! (only earlier SBs carry encode-pass pixels — C's cross-SB reading of
-//! `recon_pic`), splicing in decode order reproduces C exactly: within an
-//! SB the txb predictions read the already-encoded neighbours' normed
-//! recon, while the next SB's mode decision sees this SB fully normed.
+//! The canvas at entry holds MD pixels for this SB and EncDec pixels
+//! for earlier SBs. As this pass walks the SB, each transform reads the
+//! already encoded neighbours. On the separate-luma-canvas still path,
+//! the next SB's mode decision reads the preserved MD recon, matching
+//! C's separate MD and EncDec luma neighbour arrays.
 //!
 //! `ec_ctx_array` ordering: C updates the per-SB coefficient CDF chain on
 //! the encode pass (`update_coeff_cdf`, coding_loop.c:1713), so the
@@ -46,9 +46,8 @@
 //! (`ep_cb/cr_dc_sign_level_coeff_na`).
 //!
 //! Not yet ported (same brief's measured gaps):
-//! - inter/IBC/palette leaves: C re-quantizes them identically; here they
-//!   keep their MD levels (their committed cul still enters the neighbour
-//!   chain, as it does in C for every coded leaf).
+//! - Inter and IntraBC leaves keep their MD levels. Luma palette leaves
+//!   keep MD luma and run the independent chroma pass on Ratchet stills.
 
 use super::*;
 use crate::partition::PartitionTree;
@@ -123,6 +122,32 @@ fn write_canvas(
     }
 }
 
+#[inline(always)]
+fn enc_pass_gate(frame: &FunnelFrame, fault_mode: u8) -> TxGate<'_> {
+    #[cfg(not(all(test, feature = "fallible-alloc")))]
+    let _ = (frame, fault_mode);
+    #[cfg_attr(not(all(test, feature = "fallible-alloc")), allow(unused_mut))]
+    let mut gate = TxGate {
+        enc_pass: true,
+        ..TxGate::default()
+    };
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    if let Some(fault) = frame.test_fail_multi_uv_alloc.as_ref()
+        && fault
+            .mode
+            .compare_exchange(
+                fault_mode,
+                0,
+                core::sync::atomic::Ordering::AcqRel,
+                core::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    {
+        gate.fail_alloc = true;
+    }
+    gate
+}
+
 /// Entry: run the encode pass over one superblock's committed tree. `recon`
 /// is the tile's frame canvas (stride `recon_stride`, absolute px coords);
 /// `src`/`src_stride` is the SB-extent-padded input the funnel evaluated
@@ -143,7 +168,7 @@ pub(crate) fn encode_pass_luma_sb(
     chroma: Option<ChromaEnc<'_>>,
     sb_x: usize,
     sb_y: usize,
-) {
+) -> crate::EncodeResult<()> {
     // Same qt construction as the eval path (leaf_funnel/mod.rs:389-390):
     // the frame's luma QM level is stamped onto the table — C's
     // `qmatrix_level` resolve (`frm_hdr.quantization_params.qm[PLANE_Y]`).
@@ -151,11 +176,11 @@ pub(crate) fn encode_pass_luma_sb(
     qt.qm_level = frame.qm_levels[0];
     qt.qmpsnr = frame.qmpsnr;
     qt.allintra = frame.allintra;
-    let mut qt_u = crate::quant::build_quant_table_sharp(frame.quant_qindex(1), frame.sharpness);
+    let mut qt_u = frame.chroma_quant_table_sharp(1, frame.sharpness);
     qt_u.qm_level = frame.qm_levels[1];
     qt_u.qmpsnr = frame.qmpsnr;
     qt_u.allintra = frame.allintra;
-    let mut qt_v = crate::quant::build_quant_table_sharp(frame.quant_qindex(2), frame.sharpness);
+    let mut qt_v = frame.chroma_quant_table_sharp(2, frame.sharpness);
     qt_v.qm_level = frame.qm_levels[2];
     qt_v.qmpsnr = frame.qmpsnr;
     qt_v.allintra = frame.allintra;
@@ -178,7 +203,7 @@ pub(crate) fn encode_pass_luma_sb(
         cul,
         chroma.as_mut(),
         PartitionType::None,
-    );
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +225,7 @@ fn encode_pass_node(
     cul: &mut EncPassCul,
     chroma: Option<&mut ChromaEnc<'_>>,
     parent_partition: PartitionType,
-) {
+) -> crate::EncodeResult<()> {
     match tree {
         PartitionTree::Leaf(d) => encode_pass_leaf(
             d,
@@ -234,7 +259,7 @@ fn encode_pass_node(
             let (nw, nh) = (*width as usize, *height as usize);
             let (hw, hh, qw, qh) = (nw / 2, nh / 2, nw / 4, nh / 4);
             let mut chroma = chroma;
-            let mut recurse = |child: &mut PartitionTree, cx, cy| {
+            let mut recurse = |child: &mut PartitionTree, cx, cy| -> crate::EncodeResult<()> {
                 encode_pass_node(
                     child,
                     cx,
@@ -257,7 +282,7 @@ fn encode_pass_node(
                         PartitionType::VertB => PartitionType::VertB,
                         _ => PartitionType::None,
                     },
-                );
+                )
             };
             match *partition_type {
                 PartitionType::Split => {
@@ -268,23 +293,23 @@ fn encode_pass_node(
                         if cx >= frame.frame_w_px || cy >= frame.frame_h_px {
                             continue;
                         }
-                        recurse(&mut children[ci], cx, cy);
+                        recurse(&mut children[ci], cx, cy)?;
                         ci += 1;
                     }
                     debug_assert_eq!(ci, children.len());
                 }
                 PartitionType::Horz => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(bot) = rest.first_mut() {
-                        recurse(bot, x, y + hh);
+                        recurse(bot, x, y + hh)?;
                     }
                 }
                 PartitionType::Vert => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(right) = rest.first_mut() {
-                        recurse(right, x + hw, y);
+                        recurse(right, x + hw, y)?;
                     }
                 }
                 ext => {
@@ -298,10 +323,11 @@ fn encode_pass_node(
                         other => panic!("encode pass: unsupported partition {other:?}"),
                     };
                     for (child, &(dx, dy)) in children.iter_mut().zip(offs) {
-                        recurse(child, x + dx, y + dy);
+                        recurse(child, x + dx, y + dy)?;
                     }
                 }
             }
+            Ok(())
         }
     }
 }
@@ -325,7 +351,7 @@ fn encode_pass_leaf(
     cul: &mut EncPassCul,
     chroma: Option<&mut ChromaEnc<'_>>,
     parent_partition: PartitionType,
-) {
+) -> crate::EncodeResult<()> {
     encode_pass_luma_leaf(
         d,
         x,
@@ -341,7 +367,7 @@ fn encode_pass_leaf(
         filt_modes,
         cul,
         parent_partition,
-    );
+    )?;
     // C runs the chroma txb loop after the leaf's luma txbs
     // (coding_loop.c:881-1004) — the CfL arm below reads the ep LUMA
     // recon this leaf just wrote.
@@ -360,8 +386,9 @@ fn encode_pass_leaf(
             rdoq,
             filt_modes,
             parent_partition,
-        );
+        )?;
     }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -380,7 +407,7 @@ fn encode_pass_luma_leaf(
     filt_modes: &crate::pipeline::EntropyCtx,
     cul: &mut EncPassCul,
     parent_partition: PartitionType,
-) {
+) -> crate::EncodeResult<()> {
     let (bw, bh) = (usize::from(d.width), usize::from(d.height));
 
     if d.inter.is_some() || d.use_intrabc || d.palette.is_some() {
@@ -402,7 +429,7 @@ fn encode_pass_luma_leaf(
                 );
             }
         }
-        return;
+        return Ok(());
     }
 
     let geom = UnitGeom {
@@ -426,12 +453,13 @@ fn encode_pass_luma_leaf(
     } else {
         usize::from(d.intra_mode)
     };
-    // C `ed_ctx->md_skip_blk` (coding_loop.c:387): an MD-committed
-    // no-coefficient leaf is force-zeroed WITHOUT quantizing — the fresh
-    // encode-pass residual could otherwise resurrect levels a decoder
-    // never reads (the same trap `bd10_reencode`'s `committed_no_coeffs`
-    // arm exists for). Recon is the pure prediction.
-    let committed_zero = d.eob == 0
+    // Ratchet's `encode_b` (coding_loop.c:1839) clears `md_skip_blk`
+    // for intra modes. Recompute these still blocks on the EncDec luma
+    // prediction even when mode decision produced zero coefficients.
+    let requantize_intra =
+        frame.reference == crate::reference::SvtReference::Ratchet && frame.allintra;
+    let committed_zero = !requantize_intra
+        && d.eob == 0
         && d.txb_eobs.iter().all(|&e| e == 0)
         && d.qcoeffs.iter().all(|&v| v == 0)
         && d.txb_qcoeffs.iter().all(|q| q.iter().all(|&v| v == 0));
@@ -439,11 +467,17 @@ fn encode_pass_luma_leaf(
     // The txb-local cul overlay: seeded at the leaf origin, updated per txb
     // — `txb_ctx_from_spans`' contract (`loc_above`/`loc_left` in
     // mds3/tx_depth.rs).
-    let mut loc_above: Vec<u8> = cul.above_span(x, bw).to_vec();
-    let mut loc_left: Vec<u8> = cul.left_span(y, bh).to_vec();
+    let above_span = cul.above_span(x, bw);
+    let mut loc_above_buf = [0u8; 16];
+    let loc_above = &mut loc_above_buf[..above_span.len()];
+    loc_above.copy_from_slice(above_span);
+    let left_span = cul.left_span(y, bh);
+    let mut loc_left_buf = [0u8; 16];
+    let loc_left = &mut loc_left_buf[..left_span.len()];
+    loc_left.copy_from_slice(left_span);
 
     if d.tx_depth == 0 {
-        let mut pred = alloc::vec![0u8; bw * bh];
+        let mut pred = crate::vecpool::try_zeroed_vec::<u8>(bw * bh)?;
         predict_unit(
             recon,
             recon_stride,
@@ -464,13 +498,13 @@ fn encode_pass_luma_leaf(
             write_canvas(recon, recon_stride, x, y, bw, &pred, bw, bh);
             cul.record(x, y, bw, bh, 0);
             d.tx_type = 0;
-            return;
+            return Ok(());
         }
         // Encode-pass ctxs are unconditional (coding_loop.c:776
         // `svt_aom_get_txb_ctx` on `ep_luma_dc_sign_level_coeff_na`) —
         // unlike the eval's `cfg.real_coeff_ctx`-gated derivation.
-        let (tsc, dsc) = txb_ctx_from_spans(&loc_above, &loc_left, 0, 0, bw, bh, true);
-        let out = tx_unit_gated(
+        let (tsc, dsc) = txb_ctx_from_spans(loc_above, loc_left, 0, 0, bw, bh, true);
+        let out = try_tx_unit_gated(
             src,
             src_stride,
             y * src_stride + x,
@@ -492,16 +526,13 @@ fn encode_pass_luma_leaf(
             (bw, bh),
             true,
             RateMode::Exact,
-            TxGate {
-                enc_pass: true,
-                ..TxGate::default()
-            },
-        );
+            enc_pass_gate(frame, 9),
+        )?;
         // `d.qcoeffs` is the FULL w x h raster (funnel_block_decision's
         // unpack); `out.qcoeff` is the 32-capped packed txb.
         let (pw, ph) = (bw.min(32), bh.min(32));
         d.qcoeffs.clear();
-        d.qcoeffs.resize(bw * bh, 0);
+        crate::vecpool::try_grow_vec(&mut d.qcoeffs, bw * bh)?;
         for r in 0..ph {
             d.qcoeffs[r * bw..r * bw + pw].copy_from_slice(&out.qcoeff[r * pw..r * pw + pw]);
         }
@@ -513,7 +544,7 @@ fn encode_pass_luma_leaf(
         }
         write_canvas(recon, recon_stride, x, y, bw, &out.recon, bw, bh);
         cul.record(x, y, bw, bh, out.cul);
-        return;
+        return Ok(());
     }
 
     // tx depth > 0: per-txb raster order, partial-recon overlay.
@@ -525,7 +556,7 @@ fn encode_pass_luma_leaf(
     // so a txb whose directional reference reaches a not-yet-encoded in-block
     // position (extended DR edges read up to 2*txw/2*txh past the unit) sees
     // the pre-pass recon there — not 0.
-    let mut dep_recon = alloc::vec![0u8; bw * bh];
+    let mut dep_recon = crate::vecpool::try_zeroed_vec::<u8>(bw * bh)?;
     let wr = bw.min(recon_stride.saturating_sub(x));
     for r in 0..bh {
         let src_row = &recon[(y + r) * recon_stride + x..(y + r) * recon_stride + x + wr];
@@ -537,7 +568,7 @@ fn encode_pass_luma_leaf(
     let mut eob_sum = 0u32;
     for i in 0..txbs {
         let (tx_x, tx_y) = ((i % cols) * txw, (i / cols) * txh);
-        let mut pred = alloc::vec![0u8; txw * txh];
+        let mut pred = crate::vecpool::try_zeroed_vec::<u8>(txw * txh)?;
         predict_unit_overlay(
             recon,
             recon_stride,
@@ -579,8 +610,8 @@ fn encode_pass_luma_leaf(
             cul.record(x + tx_x, y + tx_y, txw, txh, 0);
             continue;
         }
-        let (tsc, dsc) = txb_ctx_from_spans(&loc_above, &loc_left, tx_x, tx_y, txw, txh, false);
-        let out = tx_unit_gated(
+        let (tsc, dsc) = txb_ctx_from_spans(loc_above, loc_left, tx_x, tx_y, txw, txh, false);
+        let out = try_tx_unit_gated(
             src,
             src_stride,
             (y + tx_y) * src_stride + x + tx_x,
@@ -602,12 +633,10 @@ fn encode_pass_luma_leaf(
             (txw, txh),
             true,
             RateMode::Exact,
-            TxGate {
-                enc_pass: true,
-                ..TxGate::default()
-            },
-        );
+            enc_pass_gate(frame, 9),
+        )?;
         d.txb_qcoeffs[i].clear();
+        crate::vecpool::try_reserve_vec(&mut d.txb_qcoeffs[i], out.qcoeff.len())?;
         d.txb_qcoeffs[i].extend_from_slice(&out.qcoeff);
         d.txb_eobs[i] = out.eob;
         if out.eob == 0 {
@@ -644,6 +673,221 @@ fn encode_pass_luma_leaf(
     if !committed_zero {
         d.eob = eob_sum.min(u16::MAX as u32) as u16;
     }
+    Ok(())
+}
+
+/// Chroma-plane txb contexts from already-clipped neighbor spans. Unlike
+/// `txb_ctx_from_spans` (the luma TXT helper), this keeps the chroma
+/// plane/context offsets of C `svt_aom_get_txb_ctx`.
+fn chroma_txb_ctx(
+    ctx_plane: usize,
+    above_span: &[u8],
+    left_span: &[u8],
+    larger: bool,
+) -> (usize, usize) {
+    cc::get_txb_ctx(ctx_plane, above_span, left_span, true, larger)
+}
+
+/// Multi-TXB 4:4:4 chroma encode pass. CfL is unreachable here (it is only
+/// legal on blocks <=32), so every TXB uses the committed intra UV mode and
+/// is predicted from the ep canvas after the preceding TXBs have been
+/// reconstructed into it — C's `txb_itr` loop in coding_loop.c:889-1004.
+#[allow(clippy::too_many_arguments)]
+fn encode_pass_chroma_leaf_multi(
+    d: &mut crate::partition::BlockDecision,
+    cx: usize,
+    cy: usize,
+    cw: usize,
+    chh: usize,
+    uv_geom: &UnitGeom,
+    chroma: &mut ChromaEnc<'_>,
+    qt_u: &crate::quant::QuantTable,
+    qt_v: &crate::quant::QuantTable,
+    frame: &FunnelFrame,
+    rates: &MdRates,
+    rdoq: RdoqCtrls,
+    filt_uv: i32,
+    ctx_plane: usize,
+) -> crate::EncodeResult<()> {
+    let count = uv_tx_count(cw, chh);
+    let fd = crate::frame_geom::FrameDims {
+        true_w: frame.frame_w_px,
+        true_h: frame.frame_h_px,
+        aligned_w: frame.frame_w_px,
+        aligned_h: frame.frame_h_px,
+        ss_x: frame.chroma_ss,
+        ss_y: frame.chroma_ss,
+    };
+    let mut u_q = svtav1_types::try_with_capacity![cw * chh]?;
+    let mut v_q = svtav1_types::try_with_capacity![cw * chh]?;
+    let mut u_rec = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
+    let mut v_rec = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
+    let (mut u_mask, mut v_mask) = (0u16, 0u16);
+    for txb in 0..count {
+        let (ox, oy, txw, txh) = uv_txb_origin(cw, chh, txb);
+        debug_assert!(txw * txh <= 32 * 32);
+        let (x, y) = (cx + ox, cy + oy);
+        let crop = crate::frame_geom::cropped_tx_dims_uv(&fd, x, y, txw, txh);
+        let tt = uv_tx_type(d.uv_mode, txw, txh);
+        let gate = enc_pass_gate(frame, 4);
+        let (cb_tsc, cb_dsc) = chroma_txb_ctx(
+            ctx_plane,
+            chroma.cb_cul.above_span(x, txw),
+            chroma.cb_cul.left_span(y, txh),
+            count > 1,
+        );
+        let (cr_tsc, cr_dsc) = chroma_txb_ctx(
+            ctx_plane,
+            chroma.cr_cul.above_span(x, txw),
+            chroma.cr_cul.left_span(y, txh),
+            count > 1,
+        );
+        let offset_mi = (ox >> 2, oy >> 2);
+
+        let mut u_pred = [0u8; 32 * 32];
+        let u_pred = &mut u_pred[..txw * txh];
+        predict_txb(
+            chroma.u_recon,
+            chroma.c_stride,
+            x,
+            y,
+            txw,
+            txh,
+            d.uv_mode,
+            d.uv_angle_delta,
+            FI_NONE,
+            uv_geom,
+            offset_mi,
+            frame.cfg.edge_filter,
+            filt_uv,
+            &mut None,
+            u_pred,
+        );
+        let u_out = try_tx_unit_gated(
+            chroma.u_src,
+            chroma.c_stride,
+            y * chroma.c_stride + x,
+            u_pred,
+            txw,
+            0,
+            txw,
+            txh,
+            tt,
+            1,
+            cb_tsc,
+            cb_dsc,
+            0,
+            qt_u,
+            frame,
+            rates,
+            rdoq,
+            false,
+            crop,
+            true,
+            RateMode::Exact,
+            gate,
+        )?;
+        write_canvas(
+            chroma.u_recon,
+            chroma.c_stride,
+            x,
+            y,
+            txw,
+            &u_out.recon,
+            txw,
+            txh,
+        );
+        chroma.cb_cul.record(x, y, txw, txh, u_out.cul);
+        if u_out.eob != 0 {
+            u_mask |= 1u16 << txb;
+        }
+        u_q.extend_from_slice(&u_out.qcoeff);
+        for r in 0..txh {
+            let dst = (oy + r) * cw + ox;
+            let src = r * txw;
+            u_rec[dst..dst + txw].copy_from_slice(&u_out.recon[src..src + txw]);
+        }
+
+        let mut v_pred = [0u8; 32 * 32];
+        let v_pred = &mut v_pred[..txw * txh];
+        predict_txb(
+            chroma.v_recon,
+            chroma.c_stride,
+            x,
+            y,
+            txw,
+            txh,
+            d.uv_mode,
+            d.uv_angle_delta,
+            FI_NONE,
+            uv_geom,
+            offset_mi,
+            frame.cfg.edge_filter,
+            filt_uv,
+            &mut None,
+            v_pred,
+        );
+        let v_out = try_tx_unit_gated(
+            chroma.v_src,
+            chroma.c_stride,
+            y * chroma.c_stride + x,
+            v_pred,
+            txw,
+            0,
+            txw,
+            txh,
+            tt,
+            1,
+            cr_tsc,
+            cr_dsc,
+            0,
+            qt_v,
+            frame,
+            rates,
+            rdoq,
+            false,
+            crop,
+            true,
+            RateMode::Exact,
+            gate,
+        )?;
+        write_canvas(
+            chroma.v_recon,
+            chroma.c_stride,
+            x,
+            y,
+            txw,
+            &v_out.recon,
+            txw,
+            txh,
+        );
+        chroma.cr_cul.record(x, y, txw, txh, v_out.cul);
+        if v_out.eob != 0 {
+            v_mask |= 1u16 << txb;
+        }
+        v_q.extend_from_slice(&v_out.qcoeff);
+        for r in 0..txh {
+            let dst = (oy + r) * cw + ox;
+            let src = r * txw;
+            v_rec[dst..dst + txw].copy_from_slice(&v_out.recon[src..src + txw]);
+        }
+    }
+    let (dq_u, dq_v, du_eob, dv_eob, du_rec, dv_rec) = d.chroma_dec.as_mut().unwrap();
+    *du_eob = u_mask;
+    *dv_eob = v_mask;
+    dq_u.clear();
+    crate::vecpool::try_reserve_vec(dq_u, u_q.len())?;
+    dq_u.extend_from_slice(&u_q);
+    dq_v.clear();
+    crate::vecpool::try_reserve_vec(dq_v, v_q.len())?;
+    dq_v.extend_from_slice(&v_q);
+    du_rec.clear();
+    crate::vecpool::try_reserve_vec(du_rec, u_rec.len())?;
+    du_rec.extend_from_slice(&u_rec);
+    dv_rec.clear();
+    crate::vecpool::try_reserve_vec(dv_rec, v_rec.len())?;
+    dv_rec.extend_from_slice(&v_rec);
+    Ok(())
 }
 
 /// The chroma half of one leaf's encode pass — the per-leaf chroma loop
@@ -674,44 +918,87 @@ fn encode_pass_chroma_leaf(
     rdoq: RdoqCtrls,
     filt_modes: &crate::pipeline::EntropyCtx,
     parent_partition: PartitionType,
-) {
-    // `chroma_dec` absent = `has_uv` false — C skips the whole chroma
-    // section (no pred, no NA stamps).
-    if d.chroma_dec.is_none() {
-        return;
-    }
+) -> crate::EncodeResult<()> {
     let (bw, bh) = (usize::from(d.width), usize::from(d.height));
+    let ratchet_still =
+        frame.allintra && frame.reference == crate::reference::SvtReference::Ratchet;
+    let ss = frame.chroma_ss;
+    // A sub-8 leaf can carry MD chroma buffers without owning the
+    // chroma samples. C sets has_uv from is_chroma_reference before
+    // running the encode-pass chroma loop and stamping its neighbours.
+    if d.chroma_dec.is_none()
+        || (ratchet_still
+            && !crate::intrabc::is_chroma_reference(
+                (y / 4) as i32,
+                (x / 4) as i32,
+                (bw / 4) as i32,
+                (bh / 4) as i32,
+                ss as i32,
+                ss as i32,
+            ))
+    {
+        return Ok(());
+    }
     // ROUND_UV pair geometry — the eval path's chroma origin/dims
     // (leaf_funnel/mod.rs): `ccx = (ROUND_UV_TO(x,1)>>1)` with the pair
     // anchor, `cw = MAX(4,luma)/2`.
-    let cx = ((x >> 3) << 3) / 2 + if bw >= 8 { (x % 8) / 2 } else { 0 };
-    let cy = ((y >> 3) << 3) / 2 + if bh >= 8 { (y % 8) / 2 } else { 0 };
-    let (cw, chh) = (bw.max(8) / 2, bh.max(8) / 2);
+    let (cx, cy) = if ss == 0 {
+        (x, y)
+    } else {
+        (
+            ((x >> 3) << 3) / 2 + if bw >= 8 { (x % 8) / 2 } else { 0 },
+            ((y >> 3) << 3) / 2 + if bh >= 8 { (y % 8) / 2 } else { 0 },
+        )
+    };
+    let (cw, chh) = ((bw >> ss).max(4), (bh >> ss).max(4));
 
-    if d.inter.is_some() || d.use_intrabc || d.palette.is_some() {
-        // C re-quantizes their chroma too (the inter pred path — the port
-        // keeps MD levels, same deferral as the luma arm). Their
-        // committed `quant_dc` byte still stamps the ep NAs.
+    // Ratchet's intra EncDec predicts and quantizes UV independently of
+    // the luma palette (coding_loop.c:881–1004), including on IBC frames.
+    if d.inter.is_some() || d.use_intrabc || (d.palette.is_some() && !ratchet_still) {
+        // Preserve the deferred MD levels and stamp their coefficient
+        // contexts in the encode-pass neighbour arrays.
         let (u_q, v_q, _, _, _, _) = d.chroma_dec.as_ref().unwrap();
         let (uc, vc) = (compute_cul_level(u_q), compute_cul_level(v_q));
         chroma.cb_cul.record(cx, cy, cw, chh, uc);
         chroma.cr_cul.record(cx, cy, cw, chh, vc);
-        return;
+        return Ok(());
     }
 
-    let uv_geom = UnitGeom {
-        partition: parent_partition,
-        mi_row: ((y >> 3) << 3) >> 2,
-        mi_col: ((x >> 3) << 3) >> 2,
-        bw_px: bw.max(8),
-        bh_px: bh.max(8),
-        ss: 1,
-        frame_w: frame.frame_w_px,
-        frame_h: frame.frame_h_px,
-        sb_mi_size: frame.sb_mi_size,
-        tile: filt_modes.tile_mi,
+    let uv_geom = if ss == 0 {
+        UnitGeom {
+            partition: parent_partition,
+            mi_row: y >> 2,
+            mi_col: x >> 2,
+            bw_px: bw,
+            bh_px: bh,
+            ss: 0,
+            frame_w: frame.frame_w_px,
+            frame_h: frame.frame_h_px,
+            sb_mi_size: frame.sb_mi_size,
+            tile: filt_modes.tile_mi,
+        }
+    } else {
+        UnitGeom {
+            partition: parent_partition,
+            mi_row: ((y >> 3) << 3) >> 2,
+            mi_col: ((x >> 3) << 3) >> 2,
+            bw_px: bw.max(8),
+            bh_px: bh.max(8),
+            ss: 1,
+            frame_w: frame.frame_w_px,
+            frame_h: frame.frame_h_px,
+            sb_mi_size: frame.sb_mi_size,
+            tile: filt_modes.tile_mi,
+        }
     };
     let filt_uv = filt_modes.filt_type_uv(x, y);
+    let ctx_plane = usize::from(ratchet_still);
+    if ss == 0 && uv_tx_count(cw, chh) > 1 {
+        return encode_pass_chroma_leaf_multi(
+            d, cx, cy, cw, chh, &uv_geom, chroma, qt_u, qt_v, frame, rates, rdoq, filt_uv,
+            ctx_plane,
+        );
+    }
     // `svt_av1_predict_intra_block` runs with `mode = uv_mode == CFL ?
     // UV_DC_PRED : uv_mode` (coding_loop.c:932-934) — the CfL overwrite
     // below applies alpha over that DC base.
@@ -720,8 +1007,8 @@ fn encode_pass_chroma_leaf(
     } else {
         d.uv_mode
     };
-    let mut u_pred = alloc::vec![0u8; cw * chh];
-    let mut v_pred = alloc::vec![0u8; cw * chh];
+    let mut u_pred = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
+    let mut v_pred = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
     predict_unit(
         chroma.u_recon,
         chroma.c_stride,
@@ -758,7 +1045,7 @@ fn encode_pass_chroma_leaf(
         // `av1_encode_generate_cfl_prediction` (coding_loop.c:198):
         // subsample the ep luma recon, subtract the average, predict over
         // the DC base with the COMMITTED alphas.
-        let mut lr = alloc::vec![0u8; bw * bh];
+        let mut lr = crate::vecpool::try_zeroed_vec::<u8>(bw * bh)?;
         let wr = bw.min(recon_stride.saturating_sub(x));
         for r in 0..bh {
             let s = (y + r) * recon_stride + x;
@@ -768,13 +1055,14 @@ fn encode_pass_chroma_leaf(
                 lr[r * bw + wr..r * bw + bw].fill(last);
             }
         }
-        let mut ac =
-            crate::vecpool::zeroed_pool::<i16>(svtav1_dsp::intra_pred::CFL_BUF_LINE * chh.max(1));
-        cfl_ac_subsample(recon, recon_stride, &lr, x, y, bw, bh, &mut ac);
+        let mut ac = crate::vecpool::PoolVec::<i16>::try_zeroed(
+            svtav1_dsp::intra_pred::CFL_BUF_LINE * chh.max(1),
+        )?;
+        cfl_ac_subsample(recon, recon_stride, &lr, x, y, bw, bh, ss, &mut ac);
         svtav1_dsp::intra_pred::cfl_subtract_average(&mut ac, cw, chh);
         let alpha_cb = cfl_idx_to_alpha(d.cfl_alpha_idx, d.cfl_alpha_signs, 0);
         let alpha_cr = cfl_idx_to_alpha(d.cfl_alpha_idx, d.cfl_alpha_signs, 1);
-        let mut cfl_pred = alloc::vec![0u8; cw * chh];
+        let mut cfl_pred = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
         svtav1_dsp::intra_pred::cfl_predict_lbd(
             &ac,
             &u_pred,
@@ -786,7 +1074,7 @@ fn encode_pass_chroma_leaf(
             chh,
         );
         u_pred = cfl_pred;
-        let mut cfl_pred = alloc::vec![0u8; cw * chh];
+        let mut cfl_pred = crate::vecpool::try_zeroed_vec::<u8>(cw * chh)?;
         svtav1_dsp::intra_pred::cfl_predict_lbd(
             &ac,
             &v_pred,
@@ -800,25 +1088,22 @@ fn encode_pass_chroma_leaf(
         v_pred = cfl_pred;
     }
 
-    // `svt_aom_get_txb_ctx` on the ep chroma NAs (coding_loop.c:903-922)
-    // — single txb => block_eq_tx, coords already in chroma px.
-    let (cb_tsc, cb_dsc) = txb_ctx_from_spans(
+    // Ratchet still EncDec uses the UV skip contexts from each plane's
+    // coefficient neighbors (coding_loop.c:903–922).
+    let ctx_plane = usize::from(ratchet_still);
+    let (cb_tsc, cb_dsc) = cc::get_txb_ctx(
+        ctx_plane,
         chroma.cb_cul.above_span(cx, cw),
         chroma.cb_cul.left_span(cy, chh),
-        0,
-        0,
-        cw,
-        chh,
         true,
+        false,
     );
-    let (cr_tsc, cr_dsc) = txb_ctx_from_spans(
+    let (cr_tsc, cr_dsc) = cc::get_txb_ctx(
+        ctx_plane,
         chroma.cr_cul.above_span(cx, cw),
         chroma.cr_cul.left_span(cy, chh),
-        0,
-        0,
-        cw,
-        chh,
         true,
+        false,
     );
     let tt = uv_tx_type(d.uv_mode, cw, chh);
     let aligned_dims = crate::frame_geom::FrameDims {
@@ -826,11 +1111,11 @@ fn encode_pass_chroma_leaf(
         true_h: frame.frame_h_px,
         aligned_w: frame.frame_w_px,
         aligned_h: frame.frame_h_px,
-        ss_x: 1,
-        ss_y: 1,
+        ss_x: ss,
+        ss_y: ss,
     };
     let uv_crop = crate::frame_geom::cropped_tx_dims_uv(&aligned_dims, cx, cy, cw, chh);
-    let u_out = tx_unit_gated(
+    let u_out = try_tx_unit_gated(
         chroma.u_src,
         chroma.c_stride,
         cy * chroma.c_stride + cx,
@@ -852,12 +1137,9 @@ fn encode_pass_chroma_leaf(
         uv_crop,
         true,
         RateMode::Exact,
-        TxGate {
-            enc_pass: true,
-            ..TxGate::default()
-        },
-    );
-    let v_out = tx_unit_gated(
+        enc_pass_gate(frame, 8),
+    )?;
+    let v_out = try_tx_unit_gated(
         chroma.v_src,
         chroma.c_stride,
         cy * chroma.c_stride + cx,
@@ -883,7 +1165,7 @@ fn encode_pass_chroma_leaf(
             enc_pass: true,
             ..TxGate::default()
         },
-    );
+    )?;
 
     // Commit: `blk_ptr->eob.u/v`, `quant` rasters, the recon both into the
     // ep canvases (`recon_pic`) and the stored `chroma_dec` the syntax
@@ -894,12 +1176,16 @@ fn encode_pass_chroma_leaf(
         *u_eob = u_out.eob;
         *v_eob = v_out.eob;
         u_q.clear();
+        crate::vecpool::try_reserve_vec(u_q, u_out.qcoeff.len())?;
         u_q.extend_from_slice(&u_out.qcoeff);
         v_q.clear();
+        crate::vecpool::try_reserve_vec(v_q, v_out.qcoeff.len())?;
         v_q.extend_from_slice(&v_out.qcoeff);
         u_rec.clear();
+        crate::vecpool::try_reserve_vec(u_rec, u_out.recon.len())?;
         u_rec.extend_from_slice(&u_out.recon);
         v_rec.clear();
+        crate::vecpool::try_reserve_vec(v_rec, v_out.recon.len())?;
         v_rec.extend_from_slice(&v_out.recon);
     }
     write_canvas(
@@ -924,4 +1210,5 @@ fn encode_pass_chroma_leaf(
     );
     chroma.cb_cul.record(cx, cy, cw, chh, u_out.cul);
     chroma.cr_cul.record(cx, cy, cw, chh, v_out.cul);
+    Ok(())
 }

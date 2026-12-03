@@ -5,6 +5,14 @@ use super::*;
 /// When the `std` feature is enabled and there are multiple tile rows,
 /// uses `std::thread::scope` for parallel encoding. Otherwise sequential.
 #[allow(clippy::type_complexity)] // ported C signature: a `type` alias here would hide the shape and churn the byte-identity gate for no benefit
+pub(super) struct TileCanvas10 {
+    pub(super) y: Vec<u16>,
+    pub(super) u: Vec<u16>,
+    pub(super) v: Vec<u16>,
+    pub(super) encdec_luma: bool,
+    pub(super) uv_trellis_rates: Option<Vec<super::bd10_reencode::Bd10UvTrellisRates>>,
+}
+
 pub(super) fn encode_tile_rows(
     encode_input: &[u8],
     // Task #95 chunk 2: source padded to the SB extent (== `encode_input` for
@@ -47,6 +55,7 @@ pub(super) fn encode_tile_rows(
     // (`svt_aom_set_tuned_blk_lambda`, coding_loop.c:368).
     tpl_rdmult: Option<alloc::sync::Arc<crate::port_md_lambda::TplRdmult>>,
     chroma_ac_deltas: (i8, i8),
+    chroma_dc_deltas: (i8, i8),
     sharp_tx_active: bool,
     hdr_noise_norm: u8,
     qm_levels: [u8; 3],
@@ -74,6 +83,10 @@ pub(super) fn encode_tile_rows(
     // otherwise, and a disagreement there is an undecodable stream.
     walk_tx_mode_select: bool,
     cli_qp: u8,
+    // C `scs->static_config.qp`, carried separately because variance boost can
+    // recenter `cli_qp` into the picture-QP lane. Only consumers that C keys
+    // on the immutable configured QP may read this value.
+    static_config_qp: u8,
     // C `ppcs->picture_qp = clamp_qp((base_q_idx + 2) >> 2)` (rc_process.c:861)
     // — the qp the frame `lambda_weight` ladder is keyed on. Equal to `cli_qp`
     // unless a fractional CRF put a non-zero `extended_crf_qindex_offset` into
@@ -241,6 +254,9 @@ pub(super) fn encode_tile_rows(
     // `false`, so the guarded check compiles to a cheap false-branch and the
     // search output stays byte-identical.
     stop: &dyn enough::Stop,
+    #[cfg(all(test, feature = "fallible-alloc"))] test_fail_multi_uv_alloc: Option<
+        &alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>,
+    >,
 ) -> crate::EncodeResult<
     Vec<(
         Vec<u8>,
@@ -251,7 +267,7 @@ pub(super) fn encode_tile_rows(
         // right-straddle write's wrap; the stride is the aligned width, exactly
         // like the u8 `tile_frame_recon`. `None` outside the bd10 full-RD
         // envelope. See the merge site.
-        Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
+        Option<TileCanvas10>,
         // Per-SB encode-pass RDOQ enable, aligned with `tile_trees`: C's
         // `ed_ctx->md_ctx->rdoq_ctrls->enabled`, resolved per superblock by
         // the SAME `sig_deriv_enc_dec` arm the mode-decision walk ran — a
@@ -301,7 +317,7 @@ pub(super) fn encode_tile_rows(
     let encode_one_tile = |tile_idx: usize| -> crate::EncodeResult<(
         Vec<u8>,
         Vec<crate::partition::PartitionTree>,
-        Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
+        Option<TileCanvas10>,
         Vec<bool>,
     )> {
         encode_one_tile_body(
@@ -322,6 +338,7 @@ pub(super) fn encode_tile_rows(
             fh_delta_q_present,
             &tpl_rdmult,
             chroma_ac_deltas,
+            chroma_dc_deltas,
             sharp_tx_active,
             hdr_noise_norm,
             qm_levels,
@@ -337,6 +354,7 @@ pub(super) fn encode_tile_rows(
             fh_base_qindex,
             walk_tx_mode_select,
             cli_qp,
+            static_config_qp,
             picture_qp,
             lw_bump,
             tune_iq,
@@ -376,6 +394,8 @@ pub(super) fn encode_tile_rows(
             chroma_src,
             hbd_src,
             tile_idx,
+            #[cfg(all(test, feature = "fallible-alloc"))]
+            test_fail_multi_uv_alloc.cloned(),
         )
     };
 
@@ -416,6 +436,9 @@ pub(super) fn encode_tile_rows(
                         .collect();
                     for h in handles {
                         results.push(h.join().unwrap());
+                    }
+                    if results.iter().any(Result::is_err) {
+                        break;
                     }
                     start = end;
                 }

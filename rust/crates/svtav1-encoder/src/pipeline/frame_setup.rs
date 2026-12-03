@@ -141,6 +141,7 @@ impl EncodePipeline {
         cbr_sb_plan: Option<crate::sb_qindex::SbQindexPlan>,
         base_qindex: &mut u8,
         picture_qp: &mut u8,
+        stop: &dyn enough::Stop,
     ) -> Result<Option<crate::sb_qindex::SbQindexPlan>, whereat::prelude::At<EncodeError>> {
         let sb_plan = if self.rc_config.mode == crate::rate_control::RcMode::Cbr {
             // C `svt_av1_rc_init_sb_qindex` (rc_aq.c:879-885): under AOM_CBR
@@ -166,6 +167,7 @@ impl EncodePipeline {
             let sb_cnt = w.div_ceil(self.sb_size) * h.div_ceil(self.sb_size);
             let mut vars = svtav1_types::try_with_capacity![sb_cols_p * sb_rows_p]?;
             for r in 0..sb_rows_p {
+                crate::stop_check(stop)?;
                 for c in 0..sb_cols_p {
                     vars.push(crate::sb_qindex::compute_sb_variances(
                         encode_input,
@@ -197,13 +199,22 @@ impl EncodePipeline {
                     self.bit_depth,
                 )
             } else {
-                let ivars: alloc::vec::Vec<crate::pd0::SbVariance> = (0..sb_rows_p)
-                    .flat_map(|r| (0..sb_cols_p).map(move |c| (r, c)))
-                    .map(|(r, c)| {
-                        crate::pd0::compute_b64_variance(sb_input, in_stride, c * 64, r * 64)
-                    })
-                    .take(sb_cnt)
-                    .collect();
+                let mut ivars: alloc::vec::Vec<crate::pd0::SbVariance> =
+                    svtav1_types::try_with_capacity![sb_cnt.min(sb_cols_p * sb_rows_p)]?;
+                'ivars_rows: for r in 0..sb_rows_p {
+                    crate::stop_check(stop)?;
+                    for c in 0..sb_cols_p {
+                        if ivars.len() >= sb_cnt {
+                            break 'ivars_rows;
+                        }
+                        ivars.push(crate::pd0::compute_b64_variance(
+                            sb_input,
+                            in_stride,
+                            c * 64,
+                            r * 64,
+                        ));
+                    }
+                }
                 crate::sb_qindex::variance_adjust_qp_mainline(
                     *base_qindex,
                     &ivars,
@@ -447,7 +458,8 @@ impl EncodePipeline {
         picture_qp: u8,
         lw_bump: u32,
         coded_lossless: bool,
-    ) -> Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>> {
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>> {
         let c_quant: Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>> =
             // Task #95 chunk 2: was gated on 64-aligned dims; the padded
             // `sb_input` now lets the per-b64 walk read C's replicated border
@@ -470,6 +482,7 @@ impl EncodePipeline {
                     let mut tot = 0u64;
                     let mut cnt = 0u64;
                     for sy in (0..h).step_by(64) {
+                        crate::stop_check(stop)?;
                         for sx in (0..w).step_by(64) {
                             tot += u64::from(crate::pd0::compute_b64_variance(
                                 sb_input, in_stride, sx, sy,
@@ -629,7 +642,7 @@ impl EncodePipeline {
             } else {
                 None
             };
-        c_quant
+        Ok(c_quant)
     }
 
     #[inline(always)]
@@ -827,22 +840,36 @@ impl EncodePipeline {
                     crate::qm::aom_get_qmlevel(q, i32::from(lo), i32::from(hi)) as u8
                 }
             };
+            // Ratchet `enc_handle.c:5085/:5098`: TUNE_IQ/MS_SSIM at
+            // all-intra 4:4:4 lower the chroma QM floor to 2, and
+            // `svt_av1_qm_init` then uses the steeper full-resolution
+            // chroma ladder (`md_config_process.c:348-357`).
+            let still_444 =
+                still && self.chroma_format == Some(svtav1_types::chroma::ChromaFormat::Yuv444);
+            let min_chroma = if still_444 {
+                2
+            } else {
+                self.hdr.min_chroma_qm_level
+            };
+            let chroma_lvl = move |q: i32| {
+                if still_444 {
+                    crate::qm::still_get_chroma_qmlevel_444(
+                        q,
+                        i32::from(min_chroma),
+                        i32::from(self.hdr.max_chroma_qm_level),
+                    ) as u8
+                } else {
+                    lvl(q, min_chroma, self.hdr.max_chroma_qm_level)
+                }
+            };
             [
                 lvl(
                     i32::from(base_qindex),
                     self.hdr.min_qm_level,
                     self.hdr.max_qm_level,
                 ),
-                lvl(
-                    (i32::from(base_qindex) + i32::from(chroma_deltas.u_ac)).clamp(0, 255),
-                    self.hdr.min_chroma_qm_level,
-                    self.hdr.max_chroma_qm_level,
-                ),
-                lvl(
-                    (i32::from(base_qindex) + i32::from(chroma_deltas.v_ac)).clamp(0, 255),
-                    self.hdr.min_chroma_qm_level,
-                    self.hdr.max_chroma_qm_level,
-                ),
+                chroma_lvl((i32::from(base_qindex) + i32::from(chroma_deltas.u_ac)).clamp(0, 255)),
+                chroma_lvl((i32::from(base_qindex) + i32::from(chroma_deltas.v_ac)).clamp(0, 255)),
             ]
         } else {
             [15; 3]

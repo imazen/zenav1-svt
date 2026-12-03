@@ -66,6 +66,47 @@ pub(super) fn predict_unit(
     nb_cache: &mut Option<crate::partition::NeighborEdges>,
     dst: &mut [u8],
 ) {
+    predict_txb(
+        recon,
+        stride,
+        abs_x,
+        abs_y,
+        w,
+        h,
+        mode,
+        delta,
+        fi_mode,
+        geom,
+        (0, 0),
+        edge_filter,
+        filt_type,
+        nb_cache,
+        dst,
+    );
+}
+
+/// Predict one transform at an absolute plane origin. Keep the coded block's
+/// geometry for the availability tables and pass the TXB's local offset in
+/// plane MI units, as in Ratchet's `svt_av1_intra_prediction_uv_txb` and
+/// `coding_loop.c`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn predict_txb(
+    recon: &[u8],
+    stride: usize,
+    abs_x: usize,
+    abs_y: usize,
+    w: usize,
+    h: usize,
+    mode: u8,
+    delta: i8,
+    fi_mode: u8,
+    geom: &UnitGeom,
+    (col_off, row_off): (usize, usize),
+    edge_filter: bool,
+    filt_type: i32,
+    nb_cache: &mut Option<crate::partition::NeighborEdges>,
+    dst: &mut [u8],
+) {
     use svtav1_dsp::intra_pred as ip;
     if matches!(mode, 3..=8) || (matches!(mode, 1 | 2) && delta != 0) {
         let p_angle = crate::intra_edge::MODE_TO_ANGLE_MAP[mode as usize] + delta as i32 * 3;
@@ -79,8 +120,8 @@ pub(super) fn predict_unit(
             mi_col: geom.mi_col,
             bw_px: geom.bw_px,
             bh_px: geom.bh_px,
-            row_off: 0,
-            col_off: 0,
+            row_off,
+            col_off,
             ss: geom.ss,
             frame_w: geom.frame_w,
             frame_h: geom.frame_h,

@@ -1007,6 +1007,8 @@ fn predict_paeth_core(
 // =============================================================================
 
 mod directional;
+#[cfg(target_arch = "x86_64")]
+mod directional_x86;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]

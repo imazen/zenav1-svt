@@ -87,18 +87,23 @@ impl EncodePipeline {
                         // HBD source that is the caller's real u16 (so the low 2
                         // bits participate in the SSE that picks the level);
                         // otherwise the same `u8 << sh` widening as before.
-                        let (sy10, su10, sv10) = match hbd_source.as_ref() {
+                        let widened;
+                        let (sy10, su10, sv10): (&[u16], &[u16], &[u16]) = match hbd_source.as_ref()
+                        {
                             Some(hbd) => {
                                 *hbd_used = true;
-                                (hbd.y.clone(), hbd.u.clone(), hbd.v.clone())
+                                (&hbd.y, &hbd.u, &hbd.v)
                             }
-                            None => (widen(encode_input), widen(su), widen(sv)),
+                            None => {
+                                widened = (widen(encode_input), widen(su), widen(sv));
+                                (&widened.0, &widened.1, &widened.2)
+                            }
                         };
                         let input = crate::deblock::DlfSearchInput::<u16> {
                             sharpness: lf_sharp_eff,
-                            y_src: &sy10,
-                            u_src: &su10,
-                            v_src: &sv10,
+                            y_src: sy10,
+                            u_src: su10,
+                            v_src: sv10,
                             y_recon: y10,
                             u_recon: u10,
                             v_recon: v10,
@@ -280,21 +285,26 @@ impl EncodePipeline {
                             // Task #6 chunk 2: real u16 source for the CDEF
                             // strength search's distortion (see the deblock
                             // site); identical widening on every other path.
-                            let (sy10, su10, sv10) = match hbd_source.as_ref() {
-                                Some(hbd) => {
-                                    *hbd_used = true;
-                                    (hbd.y.clone(), hbd.u.clone(), hbd.v.clone())
-                                }
-                                None => (widen(encode_input), widen(su), widen(sv)),
-                            };
+                            let widened;
+                            let (sy10, su10, sv10): (&[u16], &[u16], &[u16]) =
+                                match hbd_source.as_ref() {
+                                    Some(hbd) => {
+                                        *hbd_used = true;
+                                        (&hbd.y, &hbd.u, &hbd.v)
+                                    }
+                                    None => {
+                                        widened = (widen(encode_input), widen(su), widen(sv));
+                                        (&widened.0, &widened.1, &widened.2)
+                                    }
+                                };
                             crate::cdef::cdef_search_still_hbd_with_stop(
                                 &cfg,
                                 y10,
                                 u10,
                                 v10,
-                                &sy10,
-                                &su10,
-                                &sv10,
+                                sy10,
+                                su10,
+                                sv10,
                                 w,
                                 h,
                                 filter_chroma,

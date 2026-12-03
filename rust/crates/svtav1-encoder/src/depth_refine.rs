@@ -186,7 +186,7 @@ pub(crate) fn decide_sb_refined(
         aligned_h,
         nsq_geom_enabled,
     };
-    let res = walk.pick(scan, sb_x, sb_y);
+    let res = walk.pick(scan, sb_x, sb_y)?;
     // A cancelled walk unwound through `None`s with `fx.cancelled` latched —
     // surface it as the real error rather than a bogus tree.
     if walk.fx.cancelled {

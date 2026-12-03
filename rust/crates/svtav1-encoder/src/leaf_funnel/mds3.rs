@@ -54,7 +54,7 @@ pub(super) fn run_mds3(
     ind_uv: &mut Option<[(u8, i8); 13]>,
     perform_mds1: bool,
     use_tx_shortcuts_mds3: bool,
-) {
+) -> crate::EncodeResult<()> {
     // This function is now the MDS3 DRIVER: derive the per-leaf depth-sweep
     // constants, run the independent-uv search, then hand each candidate to
     // `eval_candidate`. It needs only what those three steps read.
@@ -105,7 +105,7 @@ pub(super) fn run_mds3(
     // -- Independent chroma search before MDS3 -- see [`search_best_uv_mode`].
     search_best_uv_mode(
         fx, g, cx, ind_uv_rd, pal.uv_no, lambda, cands, order1, n3, ind_uv,
-    );
+    )?;
 
     let lambda3 = bd10_rd.as_ref().map_or(lambda, |b| b.lambda);
     let mds3_ctx = Mds3Ctx {
@@ -145,36 +145,41 @@ pub(super) fn run_mds3(
                     cands,
                     ci,
                     &mut sc,
-                );
+                )?;
             }
+            crate::EncodeResult::Ok(())
         })
     });
     #[cfg(not(feature = "std"))]
-    let taken: Option<()> = None;
-    if taken.is_none() {
-        let sc = own.insert(Mds3Scratch::default());
-        for &ci in order1.iter().take(n3) {
-            eval_candidate(
-                fx,
-                g,
-                cx,
-                &mds3_ctx,
-                pal,
-                bd10_rd,
-                qt,
-                lambda,
-                y_src,
-                y_src_stride,
-                y_src_off,
-                y_recon,
-                y_stride,
-                ind_uv,
-                cands,
-                ci,
-                sc,
-            );
+    let taken: Option<crate::EncodeResult<()>> = None;
+    match taken {
+        Some(res) => res?,
+        None => {
+            let sc = own.insert(Mds3Scratch::default());
+            for &ci in order1.iter().take(n3) {
+                eval_candidate(
+                    fx,
+                    g,
+                    cx,
+                    &mds3_ctx,
+                    pal,
+                    bd10_rd,
+                    qt,
+                    lambda,
+                    y_src,
+                    y_src_stride,
+                    y_src_off,
+                    y_recon,
+                    y_stride,
+                    ind_uv,
+                    cands,
+                    ci,
+                    sc,
+                )?;
+            }
         }
     }
+    Ok(())
 }
 
 /// C `search_best_mds3_uv_mode` (product_coding_loop.c:7301) and the
@@ -204,7 +209,7 @@ fn search_best_uv_mode(
     order1: &[usize],
     n3: usize,
     ind_uv: &mut Option<[(u8, i8); 13]>,
-) {
+) -> crate::EncodeResult<()> {
     let (frame, rates) = (fx.frame(), fx.rates);
     let cfg = frame.cfg;
     let LeafGeom {
@@ -320,14 +325,14 @@ fn search_best_uv_mode(
             let (bits, dist) = match bd10_rd.as_ref() {
                 Some(b) => {
                     let (u_out, v_out) =
-                        chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default());
+                        chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default())?;
                     (
                         u_out.bits as u64 + v_out.bits as u64,
                         u_out.dist + v_out.dist,
                     )
                 }
                 None => {
-                    let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default());
+                    let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default())?;
                     (
                         u_out.bits as u64 + v_out.bits as u64,
                         u_out.dist + v_out.dist,
@@ -389,6 +394,7 @@ fn search_best_uv_mode(
     // early exits and the final block cost — must use the SAME lambda domain
     // as the distortion it is comparing. C uses `full_lambda_md[hbd_md ? 1 : 0]`
     // throughout (md_process.c:753), so one substitution covers all of them.
+    Ok(())
 }
 
 /// The per-leaf MDS3 constants: what the depth sweep needs that does not vary
@@ -494,7 +500,7 @@ fn eval_candidate(
     cands: &mut [Cand],
     ci: usize,
     sc: &mut Mds3Scratch,
-) {
+) -> crate::EncodeResult<()> {
     // Destructure the carriers back into the names the moved body uses, so the
     // body itself is byte-for-byte what it was inside the loop. The Arc clone
     // keeps the per-leaf SSIM-override frame reachable without borrowing `fx`,
@@ -747,6 +753,11 @@ fn eval_candidate(
     let mut d0_recon10: Vec<u16> = Vec::new();
     let mut best_coeff_count = u32::MAX;
 
+    // Ratchet `svt_aom_multi_uv_tx` (common_utils.h:181-186): at 4:4:4 a
+    // coding block with either dim > 32 uses matching 32-pixel luma/chroma
+    // transform partitions, so `get_start_end_tx_depth` pins the search to
+    // depth 1 after every other clamp (product_coding_loop.c:7143-7145).
+    let multi_uv = frame.chroma_ss == 0 && (w > 32 || h > 32);
     // Coded-lossless: C `get_start_end_tx_depth` ends with "Force the use of
     // TX_4X4 for 8x8 block(s)": `if (pcs->mimic_only_tx_4x4 && sq_size == 8)
     // start = end = 1` (product_coding_loop.c:6734-6736), AFTER every other
@@ -754,7 +765,9 @@ fn eval_candidate(
     // `bypass_tx_th` shortcut — so a lossless 8x8 evaluates depth 1 only.
     // Lossless 4x4 blocks already take depth 0; only the 8x8 case needs
     // this override to force four TX_4X4 transforms.
-    let (start_depth, cand_end_depth) = if frame.coded_lossless && w == 8 && h == 8 {
+    let (start_depth, cand_end_depth) = if multi_uv {
+        (1u8, 1u8)
+    } else if frame.coded_lossless && w == 8 && h == 8 {
         (1u8, 1u8)
     } else {
         (0u8, cand_end_depth)
@@ -880,7 +893,7 @@ fn eval_candidate(
         chroma_gate,
         cand,
         &mut ibc_uv_tt,
-    );
+    )?;
     // bd10 chroma full loop — the decision terms for this candidate.
     let mut uv_out10 = match (&bd10_rd, has_uv) {
         // The INTER arm. It used to be a `panic!` saying the 10-bit chroma
@@ -918,12 +931,12 @@ fn eval_candidate(
                 &ic.v_pred10,
                 tt,
                 chroma_gate,
-            ))
+            )?)
         }
         (Some(b), true) => Some(match (cand.ibc, ibc_uv_tt) {
             // IBC: the DV copy at 10 bits, with the inter tx-type rule.
-            (Some((dv, _)), Some(tt)) => chroma::eval_uv_ibc_hbd(cx, fx, b, dv, tt, chroma_gate),
-            _ => chroma::eval_uv_hbd(cx, fx, b, cand.uv, cand.uv_delta, chroma_gate),
+            (Some((dv, _)), Some(tt)) => chroma::eval_uv_ibc_hbd(cx, fx, b, dv, tt, chroma_gate)?,
+            _ => chroma::eval_uv_hbd(cx, fx, b, cand.uv, cand.uv_delta, chroma_gate)?,
         }),
         // !has_uv: C runs NO chroma stage, so every chroma term is exactly
         // zero at either depth (TxUnitOut::absent()'s contract).
@@ -989,7 +1002,7 @@ fn eval_candidate(
         &mut fcr_final,
         &mut cfl_idx_final,
         &mut cfl_signs_final,
-    );
+    )?;
 
     // ---- svt_aom_full_cost (rd_cost.c:1357) ----
     // bd10 FULL-RD: the chroma eob/bits/dist that enter the block cost come
@@ -1395,7 +1408,10 @@ fn eval_candidate(
         cand.fcr = fcr_final;
         cand.cfl_alpha_idx = 0;
         cand.cfl_alpha_signs = 0;
-        cand.tx_depth = 0;
+        // `svt_aom_update_intra_selected_cand` (mode_decision.c:4110-4121):
+        // a no-coefficient multi-UV block still commits depth 1 so the encode
+        // pass and coefficient walk visit the matching 32-pixel partitions.
+        cand.tx_depth = if multi_uv { 1 } else { 0 };
         cand.txb_q = alloc::vec![zeroed_pool::<i32>(w * h)];
         cand.txb_eob = smallvec::smallvec![0u16];
         cand.txb_cul = smallvec::smallvec![0u8];
@@ -1410,6 +1426,8 @@ fn eval_candidate(
         cand.v_eob = 0;
         cand.u_cul = 0;
         cand.v_cul = 0;
+        cand.u_txb_culs = [0; 4];
+        cand.v_txb_culs = [0; 4];
         cand.u_recon = crate::vecpool::PoolVec::from_slice(&ic.u_pred);
         cand.v_recon = crate::vecpool::PoolVec::from_slice(&ic.v_pred);
         // Populate the 10-bit recons only where a 10-bit canvas consumes
@@ -1425,7 +1443,7 @@ fn eval_candidate(
             cand.v_recon10 = ic.v_pred10.clone();
         }
         cand.block_has_coeff = false;
-        return;
+        return Ok(());
     }
     cand.mds3_cost = full;
     cand.total_rate = total_rate;
@@ -1455,6 +1473,8 @@ fn eval_candidate(
             cand.v_eob = v10.eob;
             cand.u_cul = u10.cul;
             cand.v_cul = v10.cul;
+            cand.u_txb_culs = u10.txb_culs;
+            cand.v_txb_culs = v10.txb_culs;
             // NOTE: the u8 chroma recon is NOT set here. See the
             // unconditional assignment after this match and the measurement
             // that put it back there.
@@ -1466,6 +1486,8 @@ fn eval_candidate(
             cand.v_eob = v_out.eob;
             cand.u_cul = u_out.cul;
             cand.v_cul = v_out.cul;
+            cand.u_txb_culs = u_out.txb_culs;
+            cand.v_txb_culs = v_out.txb_culs;
         }
     }
     // THE U8-QUANTIZER RECON, UNCONDITIONALLY — including on a bd10 leaf whose
@@ -1553,6 +1575,7 @@ fn eval_candidate(
         let total_rate = cand.total_rate;
         cands[ci].mds3_cost_ssim = rdcost(lambda, total_rate, ssim_dist);
     }
+    Ok(())
 }
 
 mod tx_depth;

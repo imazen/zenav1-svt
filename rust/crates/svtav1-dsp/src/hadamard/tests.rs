@@ -174,3 +174,101 @@ fn satd_geq_sad() {
     let satd = satd_4x4(&src, 8, &ref_, 8);
     assert!(satd > 0);
 }
+
+#[test]
+fn aom_satd_and_sum_abs_coeffs_wide_all_tiers_match_core() {
+    use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
+    let mut seed = 0x517C_C1B7_2722_0A95u64;
+    let mut next_u32 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as u32
+    };
+    let satd_lens = [
+        0, 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 256, 1024,
+    ];
+    let wide_lens = [
+        0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 1023, 1024, 1025, 4096,
+    ];
+
+    let mut satd_cases = alloc::vec::Vec::new();
+    for &n in &satd_lens {
+        for pat in 0..6 {
+            let mut buf = alloc::vec![12345, -6789, 42];
+            for i in 0..n {
+                let v = match pat {
+                    0 => 0,
+                    1 => 32640,
+                    2 => -32640,
+                    3 => {
+                        if i % 2 == 0 {
+                            32640
+                        } else {
+                            -32640
+                        }
+                    }
+                    4 => {
+                        if i % 2 == 0 {
+                            1_000_000
+                        } else {
+                            -1_000_000
+                        }
+                    }
+                    _ => ((next_u32() % 2_000_001) as i32) - 1_000_000,
+                };
+                buf.push(v);
+            }
+            let expect = aom_satd_core(&buf[3..]);
+            satd_cases.push((n, pat, buf, expect));
+        }
+    }
+
+    let wide_vals = [i32::MIN, i32::MAX, -1, 0, i32::MIN + 1, -i32::MAX];
+    let mut wide_cases = alloc::vec::Vec::new();
+    for &n in &wide_lens {
+        let mut buf = alloc::vec![999, -888, 777];
+        let mut closed_form: i64 = 0;
+        for i in 0..n {
+            let v = wide_vals[i % wide_vals.len()];
+            buf.push(v);
+            closed_form += i64::from(v.unsigned_abs());
+        }
+        let core = sum_abs_coeffs_wide_core(&buf[3..]);
+        assert_eq!(core, closed_form, "wide core closed form n={n}");
+        wide_cases.push((n, buf, core));
+    }
+
+    let rep = for_each_token_permutation(CompileTimePolicy::WarnStderr, |perm| {
+        for &(n, pat, ref buf, expect) in &satd_cases {
+            let s = &buf[3..];
+            assert_eq!(
+                aom_satd(s),
+                expect,
+                "aom_satd mismatch n={n} pat={pat} tier={perm}"
+            );
+            assert_eq!(
+                sum_abs_coeffs_wide(s),
+                i64::from(expect),
+                "wide(satd_input) mismatch n={n} pat={pat} tier={perm}"
+            );
+        }
+        for &(n, ref buf, expect) in &wide_cases {
+            assert_eq!(
+                sum_abs_coeffs_wide(&buf[3..]),
+                expect,
+                "sum_abs_coeffs_wide mismatch n={n} tier={perm}"
+            );
+        }
+    });
+    assert!(
+        rep.warnings.is_empty(),
+        "excluded tokens: {:?}",
+        rep.warnings
+    );
+    assert!(
+        rep.permutations_run >= 2,
+        "expected >= 2 permutations, got {}",
+        rep.permutations_run
+    );
+}

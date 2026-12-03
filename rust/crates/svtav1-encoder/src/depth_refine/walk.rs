@@ -1076,14 +1076,19 @@ impl DepthWalk<'_, '_> {
     /// test_depth (:11396, the d1 shape loop) + the sub-depth walk.
     /// `None` mirrors C's `pc_tree->rdc.valid == 0` return: the node produced
     /// no valid partition at all, which invalidates the parent's SPLIT.
-    pub(super) fn pick(&mut self, scan: &RefScan, abs_x: usize, abs_y: usize) -> Option<NodeRes> {
+    pub(super) fn pick(
+        &mut self,
+        scan: &RefScan,
+        abs_x: usize,
+        abs_y: usize,
+    ) -> crate::EncodeResult<Option<NodeRes>> {
         // Cooperative cancellation: bail out of the walk instantly once the
         // caller's token fired. `None` reads to the parent as "no valid
         // partition"; the `cancelled` latch on the ctx makes every later
         // call here return in O(1), and `decide_sb_refined` converts the
         // flag to `EncodeError::Cancelled` before the garbage tree is used.
         if self.fx.stop_hit() {
-            return None;
+            return Ok(None);
         }
         let size = scan.sq;
         let mut split_flag = scan.split_flag;
@@ -1131,7 +1136,7 @@ impl DepthWalk<'_, '_> {
                 // Per-shape cancellation — a single shape's full-RD eval
                 // is the smallest indivisible unit in the walk.
                 if self.fx.stop_hit() {
-                    return None;
+                    return Ok(None);
                 }
                 // Restore the pre-shape state (C: copy [1] -> [0] at
                 // nsi == 0 when a previous shape saved it).
@@ -1173,6 +1178,9 @@ impl DepthWalk<'_, '_> {
                 let mut valid = true;
 
                 for (nsi, &(dx, dy, cw, ch)) in children.iter().enumerate() {
+                    if nsi > 0 && self.fx.stop_hit() {
+                        return Ok(None);
+                    }
                     // C `get_skip_processing_nsq_block`'s four gates each
                     // return false when `pc_tree->tested_blk[PART_N][0]` is
                     // unset (product_coding_loop.c:9717, 9852, 10067, and
@@ -1254,8 +1262,9 @@ impl DepthWalk<'_, '_> {
                     } else {
                         None
                     };
-                    let ev = reuse.unwrap_or_else(|| {
-                        evaluate_leaf(
+                    let ev = match reuse {
+                        Some(ev) => ev,
+                        None => evaluate_leaf(
                             self.fx,
                             self.y_src,
                             self.y_src_stride,
@@ -1270,8 +1279,8 @@ impl DepthWalk<'_, '_> {
                             // sb_is_lvl6: ignored here (txs_lvl6_gate is false for
                             // every preset that reaches the depth-refine walk).
                             true,
-                        )
-                    });
+                        )?,
+                    };
                     if self.nsq.allow_hva_hvb && nsi == 0 {
                         let slot = match shape {
                             PartitionType::Horz => Some(0),
@@ -1467,8 +1476,8 @@ impl DepthWalk<'_, '_> {
 
         let parent_rd = best.as_ref().map(|(_, rd, _)| *rd);
         if split_flag {
-            match self.test_split(scan, abs_x, abs_y, parent_rd) {
-                SplitOut::Chosen(res) => return Some(*res),
+            match self.test_split(scan, abs_x, abs_y, parent_rd)? {
+                SplitOut::Chosen(res) => return Ok(Some(*res)),
                 SplitOut::ParentKept | SplitOut::Invalid => {
                     // Parent (best shape) stays; fall through to its
                     // commit (test_split_partition's winner overwrite).
@@ -1493,7 +1502,9 @@ impl DepthWalk<'_, '_> {
         // `set_blocks_to_test` then zeroes tot_shapes and there is nothing to
         // fall back to. The parent's SPLIT is invalidated
         // (product_coding_loop.c:10826-10829), which keeps its own depth.
-        let (win_part, win_rd, win_evals) = best?;
+        let Some((win_part, win_rd, win_evals)) = best else {
+            return Ok(None);
+        };
         if win_part == PartitionType::None {
             let sq = sq_info.expect("SQ info for PART_N winner");
             commit_leaf(
@@ -1504,10 +1515,10 @@ impl DepthWalk<'_, '_> {
                 PartitionType::None as u8,
             );
             let decision = crate::partition::funnel_block_decision(sq.ev.into_choice(), size, size);
-            return Some(NodeRes {
+            return Ok(Some(NodeRes {
                 rd: win_rd,
                 tree: PartitionTree::Leaf(decision),
-            });
+            }));
         }
         let mut child_trees: Vec<PartitionTree> = Vec::with_capacity(win_evals.len());
         for ev in win_evals {
@@ -1516,7 +1527,7 @@ impl DepthWalk<'_, '_> {
             let d = crate::partition::funnel_block_decision(ev.into_choice(), ew, eh);
             child_trees.push(PartitionTree::Leaf(d));
         }
-        Some(NodeRes {
+        Ok(Some(NodeRes {
             rd: win_rd,
             tree: PartitionTree::Split {
                 partition_type: win_part,
@@ -1524,7 +1535,7 @@ impl DepthWalk<'_, '_> {
                 height: size as u16,
                 children: child_trees,
             },
-        })
+        }))
     }
 
     /// C `test_split_partition` (product_coding_loop.c:11304).
@@ -1534,7 +1545,7 @@ impl DepthWalk<'_, '_> {
         abs_x: usize,
         abs_y: usize,
         parent_rd: Option<u64>,
-    ) -> SplitOut {
+    ) -> crate::EncodeResult<SplitOut> {
         let size = scan.sq;
         let (ctx_row, _) = self.fx.ectx.partition_ctx(abs_x, abs_y, size);
         let (has_rows, has_cols) = edge_flags(abs_x, abs_y, size, self.aligned_w, self.aligned_h);
@@ -1589,14 +1600,14 @@ impl DepthWalk<'_, '_> {
                             split_cost,
                         );
                     }
-                    return SplitOut::Invalid;
+                    return Ok(SplitOut::Invalid);
                 }
             }
             // C: `if (!valid_split_partition) return false;` — every quadrant
             // must produce a valid partition for SPLIT to be selectable
             // (product_coding_loop.c:10825-10829).
-            let Some(res) = self.pick(child, cx, cy) else {
-                return SplitOut::Invalid;
+            let Some(res) = self.pick(child, cx, cy)? else {
+                return Ok(SplitOut::Invalid);
             };
             child_rd[i] = res.rd;
             split_cost += res.rd;
@@ -1631,9 +1642,9 @@ impl DepthWalk<'_, '_> {
         if let Some(prd) = parent_rd
             && bias * (prd as u128) <= (split_cost as u128) * 1000
         {
-            return SplitOut::ParentKept;
+            return Ok(SplitOut::ParentKept);
         }
-        SplitOut::Chosen(Box::new(NodeRes {
+        Ok(SplitOut::Chosen(Box::new(NodeRes {
             rd: split_cost,
             tree: PartitionTree::Split {
                 partition_type: PartitionType::Split,
@@ -1641,6 +1652,6 @@ impl DepthWalk<'_, '_> {
                 height: size as u16,
                 children: trees,
             },
-        }))
+        })))
     }
 }

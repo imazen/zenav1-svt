@@ -59,7 +59,7 @@
 #
 # CAPABILITY-vs-CONTRACT is a claim about what someone typed. It does not say
 # what a CAPABILITY refusal is worth working on, and that is decided by a
-# question nothing here asked: can C v4.2.0 encode this configuration at all?
+# question nothing here asked: can C v4.3.1 encode this configuration at all?
 # Three answers, three different backlog items:
 #
 #   accepts     C encodes it, so a BYTE oracle exists and "implement it and
@@ -67,7 +67,7 @@
 #               ranked backlog should be drawn from.
 #   no mono     C has no monochrome mode AT ALL — `verify_settings` rejects any
 #               `encoder_color_format` other than EB_YUV420 ("Only support 420
-#               now", Globals/enc_settings.c:473) and the word `monochrome`
+#               now", Globals/enc_settings.c:542) and the word `monochrome`
 #               appears nowhere in its App, settings or public headers. Real
 #               debt, but byte-parity can NEVER be its evidence; the substitute
 #               this repo already uses is the recon oracle plus decodability
@@ -240,7 +240,7 @@ generate() {
 
 **${cap} CAPABILITY refusals** (unimplemented — this is DEBT) and **${con}
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
-refusals, **${oracle}** name a configuration C v4.2.0 actually encodes — the
+refusals, **${oracle}** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **${noora}** carry no
 \`[C: ...]\` marker at all.
 

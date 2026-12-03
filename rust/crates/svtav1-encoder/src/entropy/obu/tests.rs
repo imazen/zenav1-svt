@@ -937,6 +937,45 @@ fn fh_cdef_params_absent_when_sequence_disables_cdef() {
 }
 
 #[test]
+fn monochrome_qmatrix_omits_v_level() {
+    let header = |chroma_q, qm_v| {
+        frame_header_bits_lr(
+            64,
+            64,
+            128,
+            true,
+            true,
+            [0; 4],
+            0,
+            &CdefSignal {
+                damping: 3,
+                bits: 0,
+                strengths: vec![(0, 0)],
+            },
+            false,
+            &LrSignal::none(false),
+            ScSignal::default(),
+            chroma_q,
+            None,
+            false,
+            Some([8, 12, qm_v]),
+            None,
+            0,
+            0,
+            0,
+            64,
+            true,
+            None,
+            true,
+        )
+    };
+    let mono = bits_of(&header(Some(ChromaQSignal::Separate([0; 4])), 11));
+    assert_eq!(mono, bits_of(&header(None, 12)));
+    // using_qmatrix = 1, qm_y = 8, qm_u = 12, segmentation_enabled = 0.
+    assert_eq!(&mono[13..23], &[1, 1, 0, 0, 0, 1, 1, 0, 0, 0]);
+}
+
+#[test]
 fn fh_lr_uv_shift_is_absent_without_bidirectional_subsampling() {
     let lr = LrSignal {
         enabled: true,

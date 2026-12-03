@@ -432,8 +432,13 @@ pub struct FunnelFrame {
     /// picture of a flat GOP, key frames included, so the campaign's
     /// low-delay grid runs picture type 1 on every inter frame.
     pub is_highest_layer: bool,
-    /// CLI qp 0..63 (qp-based threshold scaling input).
+    /// CLI qp 0..63 (qp-based threshold scaling input), after any
+    /// variance-boost recentering applied to the picture-QP lane.
     pub cli_qp: u32,
+    /// C `scs->static_config.qp` — the immutable configured CLI qp. C's
+    /// qp-based threshold scaling reads this value even when variance boost
+    /// recenters the picture qindex lane (`product_coding_loop.c:4833-4837`).
+    pub static_config_qp: u32,
     /// Frame rdoq level (0 = quantize_b at MDS3 too).
     pub rdoq_level: u8,
     /// `ctx->rdoq_ctrls` for the REGULAR lane — `set_rdoq_controls(rdoq_level)`
@@ -481,6 +486,15 @@ pub struct FunnelFrame {
     /// the fork's chroma-q path sets U/V independently (chroma_q.rs).
     pub qindex_u: u8,
     pub qindex_v: u8,
+    /// Per-plane chroma DC quantization qindexes: clamp(base + FH
+    /// delta_q_dc[plane]). Ratchet's allintra 4:4:4 TUNE_IQ arm splits DC
+    /// from AC (`eb4354d81`); everywhere else these equal `qindex_u/v`.
+    pub qindex_u_dc: u8,
+    pub qindex_v_dc: u8,
+    /// Frame-base twin of [`FunnelFrame::fh_qindex`] for the DC lanes,
+    /// selected by [`FunnelFrame::quant_qindex_dc`] under the same
+    /// `delta_q_present` rule.
+    pub fh_qindex_dc: [u8; 3],
     /// Effective AC bias for MD spatial distortion (mainline v4.2 feature,
     /// fork default 1.0): `get_effective_ac_bias(ac_bias, is_islice,
     /// layer)` — stills are I-slices, so ac_bias * 0.3. 0.0 = off = the
@@ -557,6 +571,11 @@ pub struct FunnelFrame {
     /// prices only the part that is inside the frame. Equal to the aligned
     /// dims on every 64-aligned frame, where the crop is the identity.
     pub frame_w_px: usize,
+    /// Equal chroma subsampling shift of the frame format (1 at 4:2:0, 0 at
+    /// 4:4:4). This is format metadata, not something geometry may infer
+    /// from the chroma stride: narrow frames can have identical luma and
+    /// chroma strides at 4:2:0 after the 4-pixel chroma minimum.
+    pub chroma_ss: usize,
     /// C `svt_av1_is_lossless_segment` for this frame (issue #5): `base_q_idx
     /// == 0` with zero chroma deltas and segmentation off, i.e. the frame
     /// header's CodedLossless. When set, every 4x4 luma/chroma txb takes the
@@ -583,6 +602,17 @@ pub struct FunnelFrame {
     pub tx_mode_select: bool,
     /// Per-preset intra-leaf config (M6 vs intra_level-7 M7/M8).
     pub cfg: FunnelCfg,
+    /// Test-only allocation failure & worker cleanup trigger (`fallible-alloc` tests).
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    pub test_fail_multi_uv_alloc: Option<alloc::sync::Arc<TestAllocFault>>,
+}
+
+/// Test-only coordination state for fault-injected `fallible-alloc` paths.
+#[cfg(all(test, feature = "fallible-alloc"))]
+#[derive(Debug, Default)]
+pub(crate) struct TestAllocFault {
+    pub mode: core::sync::atomic::AtomicU8,
+    pub worker_discards: core::sync::atomic::AtomicUsize,
 }
 
 impl FunnelFrame {
@@ -610,6 +640,53 @@ impl FunnelFrame {
         } else {
             self.fh_qindex[plane]
         }
+    }
+
+    /// The DC-lane twin of [`FunnelFrame::quant_qindex`] — C
+    /// `quantize_inv_quantize`'s `dc_index` (eb4354d81 full_loop.c:
+    /// `CLIP3(0, 255, q_index + delta_q_dc[plane])`). Luma carries no delta
+    /// in this port's envelope, so plane 0 is identical on both methods.
+    #[inline]
+    pub fn quant_qindex_dc(&self, plane: usize) -> u8 {
+        if plane == 0 {
+            return self.quant_qindex(0);
+        }
+        if self.delta_q_present {
+            [self.base_qindex, self.qindex_u_dc, self.qindex_v_dc][plane]
+        } else {
+            self.fh_qindex_dc[plane]
+        }
+    }
+
+    /// Chroma quantizer table for `plane` (1/2) with Ratchet's DC/AC lane
+    /// split (`svt_aom_get_quantizer`): byte-identical to the plain builder
+    /// whenever the plane's dc/ac qindexes coincide — every 4:2:0 and
+    /// non-IQ-444 frame — so this is safe to use unconditionally.
+    pub fn chroma_quant_table_sharp(
+        &self,
+        plane: usize,
+        sharpness: i8,
+    ) -> crate::quant::QuantTable {
+        crate::quant::build_quant_table_dc_ac_sharp(
+            self.quant_qindex_dc(plane),
+            self.quant_qindex(plane),
+            sharpness,
+        )
+    }
+
+    /// bd-aware twin of [`FunnelFrame::chroma_quant_table_sharp`].
+    pub fn chroma_quant_table_bd_sharp(
+        &self,
+        plane: usize,
+        bd: u8,
+        sharpness: i8,
+    ) -> crate::quant::QuantTable {
+        crate::quant::build_quant_table_bd_dc_ac_sharp(
+            self.quant_qindex_dc(plane),
+            self.quant_qindex(plane),
+            bd,
+            sharpness,
+        )
     }
 }
 
@@ -1765,17 +1842,9 @@ pub(super) fn residual_variance_hbd(
     (sse - sum * sum / (w * h) as i64).max(0) as u64
 }
 
-/// C `sad_16b_kernel` (svt_aom_sad_16b_kernel_c) — the plain 16-bit SAD (sum of
-/// absolute differences) used as the bd10 fast-loop chroma distortion in
-/// `search_best_independent_uv_mode` when `mds0_dist_type != VAR`
-/// (product_coding_loop.c:7658). `mds0_dist_type` is NEVER assigned in the C
-/// tree (definitions.h:892 `enum { SAD=0, VAR=1, SSD=2 }`, default 0 = SAD), so
-/// the ind_uv fast loop scores SAD, NOT the `vf_hbd_10` variance the mainline
-/// LUMA mds0 uses unconditionally (product_coding_loop.c:1004). Using variance
-/// here mis-orders the candidate SET on non-flat recon: variance is DC-invariant
-/// so a flat prediction (e.g. off-frame-left H) scores 0 and displaces the
-/// above-following modes (V/PAETH/D45) that SAD ranks best, dropping UV_PAETH
-/// from the nfl=32 survivors where C keeps it.
+/// C `sad_16b_kernel` (svt_aom_sad_16b_kernel_c), used for 16-bit
+/// independent chroma admission when Ratchet's MDS0 distortion type differs
+/// from VAR. Variance and SAD can admit different candidates at the cutoff.
 pub(super) fn residual_sad_hbd(
     src: &[u16],
     src_stride: usize,

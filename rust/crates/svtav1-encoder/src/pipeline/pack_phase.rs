@@ -37,6 +37,7 @@ impl EncodePipeline {
         inter_ref_frame_side: [i8; 8],
         inter_mvp_env: Option<crate::partition::InterMdEnv>,
         all_trees: Vec<crate::partition::PartitionTree>,
+        prefilter10: PrefilterRecon10,
         sb_min_sq_sizes: Vec<u8>,
         sb_max_sq_sizes: Vec<u8>,
         cw: usize,
@@ -157,6 +158,23 @@ impl EncodePipeline {
                 cdef_walk,
                 recon_only,
             )
+            .map(|(t, geom, mut u, mut v, sz)| {
+                // The walk allocates the chroma recon canvases at the
+                // SB-extent capacity (`ext_cbuf`) but writes them tightly at
+                // stride `cw == acw` — the padding rows are slack, never
+                // content. Truncate to the valid plane so downstream length
+                // heuristics (`chroma_shift`: `len >= w*h` means 4:4:4) read
+                // the true geometry: a small frame's slack otherwise outweighs
+                // the luma plane and flips the derived subsampling to ss=0,
+                // which made the CDEF strength search read the chroma source
+                // with LUMA geometry (the `dist_block_v3` range panic on a
+                // 17x19 frame padded to 24x24).
+                if chroma.is_some() {
+                    u.truncate(acw * ach);
+                    v.truncate(acw * ach);
+                }
+                (t, geom, u, v, sz)
+            })
         };
         // Whether the walk's side effects (the recon planes + deblock
         // geometry) are consumed downstream: the CDEF search (when this
@@ -245,8 +263,7 @@ impl EncodePipeline {
                 filter_chroma,
             );
         }
-        self.dump_recon10_bin();
-        let mut recon10 = self.take_recon10(chroma);
+        let mut recon10 = self.take_recon10(chroma, &prefilter10);
         // ---- deblock signal derivation inputs (C enc_mode_config.c) -----
         //
         // `dlf_enc_mode`: C starts from `pcs->enc_mode` and, when
@@ -449,9 +466,9 @@ impl EncodePipeline {
         // The in-loop post-filters (deblock -> CDEF) apply only when
         // `postfilter_consumed` says the filtered pixels have a reader —
         // see the derivation comment at the entropy walk above.
-        if self.recon_output {
-            self.last_recon_unfiltered = Some((recon.clone(), u_recon.clone(), v_recon.clone()));
-        }
+        let recon_unfiltered = self
+            .recon_output
+            .then(|| (recon.clone(), u_recon.clone(), v_recon.clone()));
         // C `dlf_process.c:103-112`, and it is NOT dead code on the inter
         // path even though the port's key-frame comment used to say the guard
         // "can never fire": `search_filter_level` seeds its hill climb at
@@ -470,11 +487,11 @@ impl EncodePipeline {
                 lf_levels = crate::deblock::LfLevels::default();
             }
         }
-        // 4:4:4 staged bring-up (`filter_chroma` above): signal chroma
-        // loop-filter levels 0 so the decoder skips chroma filtering — the
-        // ss=0 edge kernels are not yet ported. Luma is untouched; a level-0
-        // chroma entry is identity in every `lpf_params` gate.
-        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
+        // Staged 4:4:4 compatibility: non-funnel 4:4:4 paths (Mainline / inter)
+        // set `filter_chroma = false` and must still signal chroma loop-filter
+        // levels 0 so the decoder skips chroma filtering; Ratchet 4:4:4 stills
+        // set `filter_chroma = true` and use the ported 4:4:4 edge kernels.
+        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 && !filter_chroma {
             lf_levels.levels[2] = 0;
             lf_levels.levels[3] = 0;
         }
@@ -805,11 +822,10 @@ impl EncodePipeline {
             cdef_ctrls,
             cdef_force_off,
         )?;
-        // 4:4:4 staged bring-up (`filter_chroma`): chroma CDEF is signaled
-        // OFF — zero every uv strength so the header declares "chroma
-        // unfiltered" and the apply call below skips the ss=0 kernels.
+        // Staged 4:4:4 compatibility: non-funnel 4:4:4 paths (Mainline / inter)
+        // set `filter_chroma = false` and still signal CDEF chroma OFF.
         let mut cdef_params = cdef_params;
-        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
+        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 && !filter_chroma {
             for s in cdef_params.strengths.iter_mut() {
                 s.1 = 0;
             }
@@ -830,11 +846,11 @@ impl EncodePipeline {
         // frame header. Without this a gate cannot observe which arm of
         // `svt_pick_cdef_from_qp` the pipeline selected, so dropping the
         // `sc_class5` argument would be invisible to the whole suite.
-        self.last_cdef_signaled = Some(crate::cdef::CdefFrameParams {
+        let cdef_signaled = crate::cdef::CdefFrameParams {
             damping: cdef_params.damping,
             y_strength: cdef_params.strengths[0].0,
             uv_strength: cdef_params.strengths[0].1,
-        });
+        };
         // cdef_bits > 0 adds per-SB cdef_idx literals to the tile — the
         // walk is re-run with the emission armed, but NOT yet: when the LR
         // search below also signals, its walk carries the cdef syntax too
@@ -842,11 +858,10 @@ impl EncodePipeline {
         // overwritten unread. The re-walk runs once, after both searches.
         // The pre-CDEF snapshot is load-bearing when LR is on (its stripe
         // boundaries are saved from it below), and an evidence aid otherwise.
-        if seq_tools.enable_restoration || self.recon_output {
-            self.last_recon_pre_cdef = Some((recon.clone(), u_recon.clone(), v_recon.clone()));
-        }
-        if postfilter_consumed {
-            self.last_cdef_stats = crate::cdef::apply_cdef_frame_with_stop(
+        let recon_pre_cdef = (seq_tools.enable_restoration || self.recon_output)
+            .then(|| (recon.clone(), u_recon.clone(), v_recon.clone()));
+        let cdef_stats = if postfilter_consumed {
+            Some(crate::cdef::apply_cdef_frame_with_stop(
                 &mut recon,
                 &mut u_recon,
                 &mut v_recon,
@@ -856,8 +871,10 @@ impl EncodePipeline {
                 &deblock_geom,
                 &cdef_params,
                 &stop,
-            )?;
-        }
+            )?)
+        } else {
+            None
+        };
         // bd10: the post-deblock / pre-CDEF 10-bit planes are the `after_cdef
         // = 0` stripe-boundary context for the 10-bit LR apply (issue #13) —
         // the 10-bit twin of `last_recon_pre_cdef` above, taken at the same
@@ -901,8 +918,6 @@ impl EncodePipeline {
         // output copy gets the decoder-exact stripe-boundary filter pass
         // (svt_av1_loop_restoration_filter_frame). Prediction sources are
         // untouched — the decoder's split.
-        self.last_lr_stats = ([0; 3], 0);
-        self.last_lr_unit_size = None;
         let mut lr_signal = crate::entropy::obu::LrSignal::none(seq_tools.enable_restoration);
         // The search result the bit-producing walk below is armed with —
         // `Some` exactly when the old code would have run an LR re-walk
@@ -935,8 +950,8 @@ impl EncodePipeline {
         // frame 1.
         // `&self`, not `&mut self`: `run_entropy_walk` holds a shared borrow of
         // `self` across this stage, so the LR records come back out here.
-        let (mut last_lr_unit_size, mut last_lr_stats) =
-            (self.last_lr_unit_size, self.last_lr_stats);
+        let mut lr_unit_size = None;
+        let mut lr_stats = ([0; 3], 0);
         self.search_restoration(
             chroma,
             &hbd_source,
@@ -961,15 +976,14 @@ impl EncodePipeline {
             &mut recon10,
             dlf_is_not_last_layer,
             recon10_pre_cdef,
+            recon_pre_cdef.as_ref(),
             &mut lr_signal,
             &mut walk_rest_info,
             decoder_chroma_recon,
             &mut output_restoration,
-            &mut last_lr_unit_size,
-            &mut last_lr_stats,
+            &mut lr_unit_size,
+            &mut lr_stats,
         )?;
-        self.last_lr_unit_size = last_lr_unit_size;
-        self.last_lr_stats = last_lr_stats;
 
         // The ONE bit-producing walk — C order (rest_process before the EC
         // kernel): armed with whatever CDEF/LR syntax the searches picked,
@@ -989,7 +1003,7 @@ impl EncodePipeline {
             // it fired spuriously on flat+textured content at mid qp,
             // mainline included, pre-dating the fork work).
             #[cfg(debug_assertions)]
-            if let Some((_, u_unf, v_unf)) = self.last_recon_unfiltered.as_ref() {
+            if let Some((_, u_unf, v_unf)) = recon_unfiltered.as_ref() {
                 debug_assert_eq!(&u_f, u_unf, "final walk chroma recon must be identical");
                 debug_assert_eq!(&v_f, v_unf, "final walk chroma recon must be identical");
             }
@@ -1121,9 +1135,12 @@ impl EncodePipeline {
             lf_levels,
             &cdef_params,
             decoder_chroma_recon,
+            &prefilter10,
+            recon_unfiltered.as_ref(),
             output_restoration,
             &mut decoder_output8,
-        );
+            &stop,
+        )?;
 
         crate::stop_check(&stop)?;
 
@@ -1208,8 +1225,7 @@ impl EncodePipeline {
             (down(y10, w * h), down(u10, cn), down(v10, cn))
         });
 
-        self.emit_recon_output(
-            display_order,
+        let output_recon = self.prepare_recon_output(
             w,
             h,
             ss_x,
@@ -1323,6 +1339,40 @@ impl EncodePipeline {
                 ref_frame.mvs.len(),
             );
         }
+        crate::stop_check(&stop)?;
+        // Task #6 chunk 1 — no silent 8-bit fallback. If the caller supplied a
+        // native 10-bit source and NO bd10 stage read it (an out-of-envelope
+        // tree turned the level post-pass off at runtime, say), the bytes
+        // above encode the MSB-truncated content. Emitting them would look
+        // exactly like a real 10-bit encode, so fail loudly instead. The u8
+        // path never takes this branch (`hbd_source` is `None` there), and the
+        // frame counter is left un-advanced so the caller can retry a
+        // supported config on the same pipeline.
+        if hbd_source.is_some() && !hbd_used {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "native 10-bit source went unconsumed (the bd10 level re-encode was skipped for \
+                 this frame's partition trees) — the encode would have silently truncated to 8 \
+                 bits; see docs/hbd-input-port-map.md chunk 2",
+            )));
+        }
+
+        // Publish the current frame's reconstruction and diagnostics together.
+        prefilter10.dump_bin();
+        self.last_recon10_y = prefilter10.y;
+        self.last_recon10_uv = prefilter10.uv;
+        if recon_unfiltered.is_some() {
+            self.last_recon_unfiltered = recon_unfiltered;
+        }
+        if recon_pre_cdef.is_some() {
+            self.last_recon_pre_cdef = recon_pre_cdef;
+        }
+        self.last_cdef_signaled = Some(cdef_signaled);
+        if let Some(stats) = cdef_stats {
+            self.last_cdef_stats = stats;
+        }
+        self.last_lr_unit_size = lr_unit_size;
+        self.last_lr_stats = lr_stats;
+        self.publish_recon_output(display_order, output_recon);
         let hidden_metadata = if show_frame {
             None
         } else {
@@ -1344,8 +1394,6 @@ impl EncodePipeline {
         // This frame's ME results have been consumed by mode decision and the
         // pack; keep the allocation for the next frame's search.
         self.me_scratch = frame_me;
-
-        crate::stop_check(&stop)?;
 
         // C `rc_process_packetization_feedback`'s one-pass CBR arm
         // (rc_process.c:758-792): the packetized bit count
@@ -1372,21 +1420,6 @@ impl EncodePipeline {
         // Step 8: Update rate control state
         update_rc_state(&mut self.rc_state, bitstream.len() as u64 * 8, pcs.qp);
 
-        // Task #6 chunk 1 — no silent 8-bit fallback. If the caller supplied a
-        // native 10-bit source and NO bd10 stage read it (an out-of-envelope
-        // tree turned the level post-pass off at runtime, say), the bytes
-        // above encode the MSB-truncated content. Emitting them would look
-        // exactly like a real 10-bit encode, so fail loudly instead. The u8
-        // path never takes this branch (`hbd_source` is `None` there), and the
-        // frame counter is left un-advanced so the caller can retry a
-        // supported config on the same pipeline.
-        if hbd_source.is_some() && !hbd_used {
-            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "native 10-bit source went unconsumed (the bd10 level re-encode was skipped for \
-                 this frame's partition trees) — the encode would have silently truncated to 8 \
-                 bits; see docs/hbd-input-port-map.md chunk 2",
-            )));
-        }
         self.frame_count += 1;
         Ok(bitstream)
     }

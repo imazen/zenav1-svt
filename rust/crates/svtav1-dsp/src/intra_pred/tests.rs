@@ -682,3 +682,89 @@ fn palette_with_stride() {
     assert_eq!(dst[4], 30); // palette[2]
     assert_eq!(dst[5], 10); // palette[0]
 }
+
+#[test]
+fn dr_edged_lbd_all_tiers_match_core() {
+    use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
+    let mut seed = 0x5A17_9C3Du64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as u8
+    };
+    const ORIGIN: usize = EDGE_ORIGIN;
+    const LEN: usize = 320;
+    let shapes = [
+        (4usize, 4usize),
+        (4, 8),
+        (8, 4),
+        (8, 8),
+        (8, 16),
+        (16, 8),
+        (16, 16),
+        (16, 32),
+        (32, 16),
+        (32, 32),
+        (32, 64),
+        (64, 32),
+        (64, 64),
+        (17, 16),
+        (33, 8),
+    ];
+    let z1_angles = [3i32, 9, 26, 45, 57, 72, 84, 87];
+    let z2_angles = [93i32, 99, 126, 132, 135, 141, 144, 174, 177];
+    let z3_angles = [183i32, 189, 201, 219, 237, 255, 264, 267];
+
+    for pattern in 0..3 {
+        let (above, left): (Vec<u8>, Vec<u8>) = match pattern {
+            0 => (
+                (0..LEN).map(|_| next()).collect(),
+                (0..LEN).map(|_| next()).collect(),
+            ),
+            1 => (vec![0xFFu8; LEN], vec![0x00u8; LEN]),
+            _ => (
+                (0..LEN).map(|i| if i % 2 == 0 { 0 } else { 255 }).collect(),
+                (0..LEN).map(|i| if i % 3 == 0 { 255 } else { 0 }).collect(),
+            ),
+        };
+        for &(bw, bh) in &shapes {
+            for &(ua, ul) in &[(false, false), (true, false), (false, true), (true, true)] {
+                let stride = bw + 7;
+                for &angle in z1_angles
+                    .iter()
+                    .chain(z2_angles.iter())
+                    .chain(z3_angles.iter())
+                {
+                    let dx = get_dx(angle);
+                    let dy = get_dy(angle);
+                    let rep = for_each_token_permutation(CompileTimePolicy::WarnStderr, |perm| {
+                        let mut got = vec![0x5Au8; stride * bh];
+                        let mut want = vec![0xA5u8; stride * bh];
+                        if angle < 90 {
+                            dr_z1_edged(&mut got, stride, bw, bh, &above, ORIGIN, ua, dx);
+                            dr_z1_edged_core(&mut want, stride, bw, bh, &above, ORIGIN, ua, dx);
+                        } else if angle < 180 {
+                            dr_z2_edged(
+                                &mut got, stride, bw, bh, &above, &left, ORIGIN, ua, ul, dx, dy,
+                            );
+                            dr_z2_edged_core(
+                                &mut want, stride, bw, bh, &above, &left, ORIGIN, ua, ul, dx, dy,
+                            );
+                        } else {
+                            dr_z3_edged(&mut got, stride, bw, bh, &left, ORIGIN, ul, dy);
+                            dr_z3_edged_core(&mut want, stride, bw, bh, &left, ORIGIN, ul, dy);
+                        }
+                        for r in 0..bh {
+                            assert_eq!(
+                                &got[r * stride..r * stride + bw],
+                                &want[r * stride..r * stride + bw],
+                                "lbd dr {bw}x{bh} angle={angle} ua={ua} ul={ul} pat={pattern} row={r} tier={perm}"
+                            );
+                        }
+                    });
+                    assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+                    assert!(rep.permutations_run >= 2);
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,51 @@ use super::*;
 /// landing — the 16X8/16X16 rows locked verbatim here, the others by
 /// the parent-major rule those two pin).
 #[test]
+fn uv_tx_count_matches_ratchet_444_geometry() {
+    use super::{max_uv_tx_dims, uv_tx_count, uv_txb_origin};
+    // Ratchet `svt_aom_uv_tx_count`: independent chroma TXBs come from the
+    // 32-pixel transform cap, not from the luma transform depth.
+    assert_eq!(max_uv_tx_dims(64, 64), (32, 32));
+    assert_eq!(uv_tx_count(64, 64), 4);
+    assert_eq!(uv_tx_count(64, 32), 2);
+    assert_eq!(uv_tx_count(32, 64), 2);
+    assert_eq!(uv_tx_count(64, 16), 2);
+    assert_eq!(uv_tx_count(16, 64), 2);
+    assert_eq!(uv_tx_count(32, 32), 1);
+    assert_eq!(uv_tx_count(16, 16), 1);
+    assert_eq!(uv_txb_origin(64, 64, 0), (0, 0, 32, 32));
+    assert_eq!(uv_txb_origin(64, 64, 1), (32, 0, 32, 32));
+    assert_eq!(uv_txb_origin(64, 64, 2), (0, 32, 32, 32));
+    assert_eq!(uv_txb_origin(64, 64, 3), (32, 32, 32, 32));
+    assert_eq!(uv_txb_origin(64, 16, 1), (32, 0, 32, 16));
+}
+
+/// Ratchet `full_loop_uv` crops every independent chroma transform from its
+/// own plane-space origin. A 64x64 4:4:4 block is four 32x32 transforms;
+/// feeding the whole-block crop to each one oversizes the spatial reader,
+/// while a partial edge clips only the transforms that actually reach it.
+#[test]
+fn uv_txb_crop_uses_each_transform_plane_origin() {
+    use super::chroma::uv_txb_crop;
+    // Exact-interior witness geometry: 64x64 frame, block origin (0,0).
+    for (x, y) in [(0usize, 0usize), (32, 0), (0, 32), (32, 32)] {
+        assert_eq!(uv_txb_crop(64, 64, 0, x, y, 32, 32), (32, 32));
+    }
+    // Partial-right witness geometry: aligned 104x104 frame, block origin
+    // (64,0); the second column of transforms straddles the aligned edge.
+    assert_eq!(uv_txb_crop(104, 104, 0, 64, 0, 32, 32), (32, 32));
+    assert_eq!(uv_txb_crop(104, 104, 0, 96, 0, 32, 32), (8, 32));
+    assert_eq!(uv_txb_crop(104, 104, 0, 64, 32, 32, 32), (32, 32));
+    assert_eq!(uv_txb_crop(104, 104, 0, 96, 32, 32, 32), (8, 32));
+    // Partial-bottom witness geometry: aligned 104x104 frame, block origin
+    // (0,64); the second row of transforms straddles the aligned edge.
+    assert_eq!(uv_txb_crop(104, 104, 0, 0, 64, 32, 32), (32, 32));
+    assert_eq!(uv_txb_crop(104, 104, 0, 32, 64, 32, 32), (32, 32));
+    assert_eq!(uv_txb_crop(104, 104, 0, 0, 96, 32, 32), (32, 8));
+    assert_eq!(uv_txb_crop(104, 104, 0, 32, 96, 32, 32), (32, 8));
+}
+
+#[test]
 fn inter_txb_origins_match_c_tx_org() {
     // Depth 0/1: identical to the intra raster for every dim pair.
     for &(w, h) in &[(64, 64), (32, 16), (16, 8), (8, 8), (16, 64)] {
@@ -161,12 +206,12 @@ fn txt_rate_out_of_set_type_costs_zero_like_c() {
 
 /// bd10 ind_uv fast metric: [`residual_sad_hbd`] is the 16-bit SAD C sorts
 /// the `search_best_independent_uv_mode` candidates by when `mds0_dist_type
-/// != VAR` (product_coding_loop.c:7658, `sad_16b_kernel`) — the default,
-/// since `mds0_dist_type` is never assigned in the C tree (0 = SAD). Pin it
-/// BIT-EXACT to the real `svt_aom_sad_16b_kernel_c` across the chroma sizes
-/// the uv search reaches, over randomized 10-bit content. Using variance
-/// here (the mainline LUMA mds0 metric) mis-orders the SET on non-flat
-/// recon and drops UV_PAETH from the survivors where C keeps it.
+/// != VAR` (`sad_16b_kernel` in product_coding_loop.c) — the fork's
+/// complex-HVS SSD arm. Pin it BIT-EXACT to the real
+/// `svt_aom_sad_16b_kernel_c` across the chroma sizes the uv search reaches,
+/// over randomized 10-bit content. The ordinary mds0 levels 0..2 use
+/// residual variance instead; using the wrong metric mis-orders the admitted
+/// SET on non-flat recon.
 #[test]
 fn residual_sad_hbd_matches_c_sad_16b_kernel() {
     // Deterministic xorshift so the test needs no rng dependency.
@@ -301,10 +346,10 @@ fn cfl_ac_producers_agree_once_block_is_committed() {
             blk[r * w..(r + 1) * w].copy_from_slice(&frame[src..src + w]);
         }
         let mut a = alloc::vec![0i16; CFL_BUF_LINE * chh.max(1)];
-        cfl_ac_subsample_hbd(&frame, stride, &blk, bx, by, w, h, &mut a);
+        cfl_ac_subsample_hbd(&frame, stride, &blk, bx, by, w, h, 1, &mut a);
         svtav1_dsp::intra_pred::cfl_subtract_average(&mut a, cw, chh);
         let mut b = alloc::vec![0i16; CFL_BUF_LINE * chh.max(1)];
-        cfl_ac_from_frame_recon_hbd(&frame, stride, bx, by, w, h, cw, chh, &mut b);
+        cfl_ac_from_frame_recon_hbd(&frame, stride, bx, by, w, h, cw, chh, 1, &mut b);
         assert_eq!(a, b, "CfL AC producers disagree for {w}x{h} at ({bx},{by})");
         // Non-degenerate: a flat AC would make the comparison vacuous.
         assert!(
@@ -761,6 +806,7 @@ fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFr
         // picture type 0 either way.
         is_highest_layer: false,
         cli_qp: 32,
+        static_config_qp: 32,
         rdoq_level: 0,
         rdoq: crate::port_enc_mode_config::encdec::RdoqCtrls::DISABLED,
         // These fixtures exercise the still/allintra funnel.
@@ -768,10 +814,13 @@ fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFr
         base_qindex,
         delta_q_present: false,
         fh_qindex: [base_qindex, base_qindex, base_qindex],
+        fh_qindex_dc: [base_qindex, base_qindex, base_qindex],
         bit_depth: 8,
         pic_hbd_md: 0,
         qindex_u: base_qindex,
         qindex_v: base_qindex,
+        qindex_u_dc: base_qindex,
+        qindex_v_dc: base_qindex,
         ac_bias_eff: 0.0,
         sharpness: 0,
         sharp_tx_active: false,
@@ -786,10 +835,13 @@ fn test_frame(base_qindex: u8, frame_w_px: usize, frame_h_px: usize) -> FunnelFr
         dv_tables: None,
         frame_h_px,
         frame_w_px,
+        chroma_ss: 1,
         coded_lossless: false,
         // Allintra M6: `frm_hdr->tx_mode` is always SELECT on that arm.
         tx_mode_select: true,
         cfg: FunnelCfg::for_preset(6),
+        #[cfg(all(test, feature = "fallible-alloc"))]
+        test_fail_multi_uv_alloc: None,
     }
 }
 
@@ -1524,20 +1576,17 @@ fn qmpsnr_idtx_and_1d_stay_in_unweighted_freq_domain_u8_and_hbd() {
             true,
             crop,
             true,
-            tx_pipeline::RateMode::Exact,
+            RateMode::Exact,
             None,
             None,
-            tx_pipeline::TxGate {
+            TxGate {
                 skip_tx: true,
                 n4: true,
-                enc_pass: false,
-                hdr_fork: false,
-                noise_norm_strength: 0,
-                tx_search: false,
-                qmpsnr_only_dct: false,
+                ..TxGate::default()
             },
             &mut out_q,
         )
+        .expect("tx_unit allocation")
         .expect("u8 committed");
         assert!(
             meta_q.eob > 0,
@@ -1566,12 +1615,13 @@ fn qmpsnr_idtx_and_1d_stay_in_unweighted_freq_domain_u8_and_hbd() {
             false, // pure freq distortion without QM-PSNR
             crop,
             true,
-            tx_pipeline::RateMode::Exact,
+            RateMode::Exact,
             None,
             None,
-            tx_pipeline::TxGate::default(),
+            TxGate::default(),
             &mut out_freq,
         )
+        .expect("tx_unit allocation")
         .expect("u8 freq committed");
         // Quantized levels agree because n4 and skip_tx are both suppressed under qmpsnr.
         assert_eq!(
@@ -1665,16 +1715,13 @@ fn qmpsnr_idtx_and_1d_stay_in_unweighted_freq_domain_u8_and_hbd() {
             qt10.qm_level,
             Some(&rd),
             None,
-            tx_pipeline::TxGate {
+            TxGate {
                 skip_tx: true,
                 n4: true,
-                enc_pass: false,
-                hdr_fork: false,
-                noise_norm_strength: 0,
-                tx_search: false,
-                qmpsnr_only_dct: false,
+                ..TxGate::default()
             },
         )
+        .expect("high-bit-depth transform allocation")
         .expect("hbd committed");
         assert!(hbd_q.eob > 0);
 
@@ -1709,8 +1756,9 @@ fn qmpsnr_idtx_and_1d_stay_in_unweighted_freq_domain_u8_and_hbd() {
             qt10.qm_level,
             Some(&rd_freq),
             None,
-            tx_pipeline::TxGate::default(),
+            TxGate::default(),
         )
+        .expect("high-bit-depth transform allocation")
         .expect("hbd freq committed");
         assert_eq!(hbd_q.qcoeff, hbd_freq.qcoeff);
 
@@ -1857,7 +1905,7 @@ fn qmpsnr_video_txt_search_recomputes_spatial_winner_and_keeps_restrictions_u8_a
             frame_c.lambda,
             with_bd10.then_some(&b),
             None,
-            tx_pipeline::RateMode::Exact,
+            RateMode::Exact,
             txt::TxtGate {
                 force_dct,
                 skip_tx: false,
@@ -1909,20 +1957,16 @@ fn qmpsnr_video_txt_search_recomputes_spatial_winner_and_keeps_restrictions_u8_a
         true,
         (8, 8),
         true,
-        tx_pipeline::RateMode::Exact,
+        RateMode::Exact,
         None,
         None,
-        tx_pipeline::TxGate {
-            skip_tx: false,
-            n4: false,
-            enc_pass: false,
-            hdr_fork: false,
-            noise_norm_strength: 0,
+        TxGate {
             tx_search: true,
-            qmpsnr_only_dct: false,
+            ..TxGate::default()
         },
         &mut trial_buf,
     )
+    .unwrap()
     .unwrap();
     assert_ne!(trial_meta.dist, out8.dist);
 
@@ -1967,16 +2011,12 @@ fn qmpsnr_video_txt_search_recomputes_spatial_winner_and_keeps_restrictions_u8_a
             crop: (8, 8),
         }),
         None,
-        tx_pipeline::TxGate {
-            skip_tx: false,
-            n4: false,
-            enc_pass: false,
-            hdr_fork: false,
-            noise_norm_strength: 0,
+        TxGate {
             tx_search: true,
-            qmpsnr_only_dct: false,
+            ..TxGate::default()
         },
     )
+    .expect("high-bit-depth transform allocation")
     .unwrap();
     assert_ne!(trial10.dist, o10.dist);
 
@@ -2224,7 +2264,7 @@ fn qmpsnr_video_spatial_fallbacks_apply_pred_tx_bias_u8_and_hbd() {
             frame.lambda,
             Some(&b),
             None,
-            tx_pipeline::RateMode::Exact,
+            RateMode::Exact,
             txt::TxtGate {
                 force_dct: false,
                 skip_tx: false,
@@ -2294,7 +2334,7 @@ fn qmpsnr_video_spatial_fallbacks_apply_pred_tx_bias_u8_and_hbd() {
             frame.lambda,
             Some(&b),
             None,
-            tx_pipeline::RateMode::Exact,
+            RateMode::Exact,
             txt::TxtGate {
                 force_dct,
                 skip_tx: false,

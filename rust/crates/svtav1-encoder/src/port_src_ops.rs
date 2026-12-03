@@ -109,7 +109,134 @@ pub fn get_perpixel_variance(buf: &[u8], stride: usize, bsize: BlockSize) -> u32
 /// subtraction is exact — the true variance is non-negative — but the
 /// narrowing is C's, so it is spelled the same way.
 pub(crate) fn variance_about_128(buf: &[u8], stride: usize, bw: usize, bh: usize) -> u32 {
-    incant!(variance_about_128_impl(buf, stride, bw, bh), [neon, scalar])
+    // Dispatch + row-pack setup loses to the 16-pixel scalar loop at 4x4
+    // (measured on Core Ultra 7 265K: 17.3 ns v3 vs 14.9 ns scalar); keep tiny blocks scalar.
+    if bw * bh <= 16 {
+        return variance_about_128_impl_scalar(ScalarToken, buf, stride, bw, bh);
+    }
+    incant!(
+        variance_about_128_impl(buf, stride, bw, bh),
+        [v3, neon, scalar]
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn var128_packed_rows_v3<const W: usize>(
+    _token: X64V3Token,
+    buf: &[u8],
+    stride: usize,
+    height: usize,
+) -> (u64, i64) {
+    let k128 = _mm256_set1_epi16(128);
+    let ones = _mm256_set1_epi16(1);
+    let mut sum_v = _mm256_setzero_si256();
+    let mut sse_v = _mm256_setzero_si256();
+    let g = 16 / W;
+    let mut r = 0usize;
+    while r + g <= height {
+        let mut staged = [0u8; 16];
+        for k in 0..g {
+            let off = (r + k) * stride;
+            staged[k * W..(k + 1) * W].copy_from_slice(&buf[off..off + W]);
+        }
+        let d = _mm256_sub_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128(&staged)), k128);
+        sum_v = _mm256_add_epi32(sum_v, _mm256_madd_epi16(d, ones));
+        sse_v = _mm256_add_epi32(sse_v, _mm256_madd_epi16(d, d));
+        r += g;
+    }
+    let mut sum_lanes = [0i32; 8];
+    let mut sse_lanes = [0i32; 8];
+    _mm256_storeu_si256(&mut sum_lanes, sum_v);
+    _mm256_storeu_si256(&mut sse_lanes, sse_v);
+    let mut sum: i64 = sum_lanes.iter().map(|&v| i64::from(v)).sum();
+    let mut sse: u64 = sse_lanes.iter().map(|&v| u64::from(v as u32)).sum();
+    while r < height {
+        let off = r * stride;
+        for &px in &buf[off..off + W] {
+            let d = i32::from(px) - 128;
+            sum += i64::from(d);
+            sse += (d * d) as u64;
+        }
+        r += 1;
+    }
+    (sse, sum)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn variance_about_128_impl_v3(
+    token: X64V3Token,
+    buf: &[u8],
+    stride: usize,
+    bw: usize,
+    bh: usize,
+) -> u32 {
+    if bw * bh > 32_768 {
+        return variance_about_128_impl_scalar(ScalarToken, buf, stride, bw, bh);
+    }
+    let k128 = _mm256_set1_epi16(128);
+    let ones = _mm256_set1_epi16(1);
+    let mut sum_v = _mm256_setzero_si256();
+    let mut sse_v = _mm256_setzero_si256();
+    let mut sum: i64 = 0;
+    let mut sse: u64 = 0;
+    if bw >= 16 {
+        for r in 0..bh {
+            let row = &buf[r * stride..r * stride + bw];
+            let mut c = 0usize;
+            while c + 32 <= bw {
+                let c0: &[u8; 16] = row[c..c + 16].try_into().unwrap();
+                let c1: &[u8; 16] = row[c + 16..c + 32].try_into().unwrap();
+                let d0 = _mm256_sub_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128(c0)), k128);
+                let d1 = _mm256_sub_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128(c1)), k128);
+                sum_v = _mm256_add_epi32(
+                    sum_v,
+                    _mm256_add_epi32(_mm256_madd_epi16(d0, ones), _mm256_madd_epi16(d1, ones)),
+                );
+                sse_v = _mm256_add_epi32(
+                    sse_v,
+                    _mm256_add_epi32(_mm256_madd_epi16(d0, d0), _mm256_madd_epi16(d1, d1)),
+                );
+                c += 32;
+            }
+            if c + 16 <= bw {
+                let ch: &[u8; 16] = row[c..c + 16].try_into().unwrap();
+                let d = _mm256_sub_epi16(_mm256_cvtepu8_epi16(_mm_loadu_si128(ch)), k128);
+                sum_v = _mm256_add_epi32(sum_v, _mm256_madd_epi16(d, ones));
+                sse_v = _mm256_add_epi32(sse_v, _mm256_madd_epi16(d, d));
+                c += 16;
+            }
+            for &px in &row[c..] {
+                let d = i32::from(px) - 128;
+                sum += i64::from(d);
+                sse += (d * d) as u64;
+            }
+        }
+        let mut sum_lanes = [0i32; 8];
+        let mut sse_lanes = [0i32; 8];
+        _mm256_storeu_si256(&mut sum_lanes, sum_v);
+        _mm256_storeu_si256(&mut sse_lanes, sse_v);
+        sum += sum_lanes.iter().map(|&v| i64::from(v)).sum::<i64>();
+        sse += sse_lanes.iter().map(|&v| u64::from(v as u32)).sum::<u64>();
+    } else if bw == 8 {
+        let (s, t) = var128_packed_rows_v3::<8>(token, buf, stride, bh);
+        sse += s;
+        sum += t;
+    } else if bw == 4 {
+        let (s, t) = var128_packed_rows_v3::<4>(token, buf, stride, bh);
+        sse += s;
+        sum += t;
+    } else {
+        for r in 0..bh {
+            for &px in &buf[r * stride..r * stride + bw] {
+                let d = i32::from(px) - 128;
+                sum += i64::from(d);
+                sse += (d * d) as u64;
+            }
+        }
+    }
+    (sse as u32).wrapping_sub((sum * sum / (bw as i64 * bh as i64)) as u32)
 }
 
 fn variance_about_128_impl_scalar(
@@ -409,13 +536,23 @@ mod tests {
         let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| {
             for (bw, bh) in [
                 (4, 4),
-                (8, 8),
-                (16, 16),
+                (4, 8),
                 (8, 4),
+                (8, 8),
+                (8, 16),
                 (4, 16),
                 (16, 8),
+                (16, 16),
+                (16, 32),
                 (32, 16),
+                (32, 32),
+                (32, 64),
+                (64, 32),
                 (64, 64),
+                (128, 128),
+                (13, 7),
+                (23, 11),
+                (37, 5),
             ] {
                 for stride_pad in [0usize, 5] {
                     let stride = bw + stride_pad;
@@ -426,6 +563,18 @@ mod tests {
                         variance_about_128(&buf, stride, bw, bh),
                         variance_about_128_impl_scalar(st, &buf, stride, bw, bh),
                         "{bw}x{bh} stride {stride}"
+                    );
+                    let zeros = vec![0u8; stride * bh];
+                    assert_eq!(
+                        variance_about_128(&zeros, stride, bw, bh),
+                        variance_about_128_impl_scalar(st, &zeros, stride, bw, bh),
+                        "zeros {bw}x{bh} stride {stride}"
+                    );
+                    let maxes = vec![255u8; stride * bh];
+                    assert_eq!(
+                        variance_about_128(&maxes, stride, bw, bh),
+                        variance_about_128_impl_scalar(st, &maxes, stride, bw, bh),
+                        "maxes {bw}x{bh} stride {stride}"
                     );
                 }
             }

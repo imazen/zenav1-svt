@@ -1,7 +1,9 @@
 //! The 10-bit level re-encode pass, kept beside its pipeline caller.
 
-use super::{Bd10CoeffNeighbors, Bd10ModeNeighbors};
-use alloc::vec;
+use super::{Bd10CoeffNeighbors, Bd10ModeNeighbors, EntropyCtx};
+use alloc::{boxed::Box, vec, vec::Vec};
+
+pub(super) mod native444;
 
 /// The INTER arm's 10-bit prediction for one committed leaf — the single-
 /// reference [`crate::inter_pred_arm::predict_inter_leaf_hbd`] or, for a
@@ -299,6 +301,8 @@ fn bd10_block_lambda10(
 /// source canvases) are passed per-plane to the leaf helper, which is the
 /// only place the two planes diverge.
 struct Bd10ChromaFrame<'a> {
+    stop: &'a dyn enough::Stop,
+    trellis_rates: Option<&'a Bd10UvTrellisRates>,
     /// C `seq_header.sb_mi_size` (16 SB64 / 32 SB128), task #91.
     sb_mi_size: usize,
     u_src10: &'a [u16],
@@ -584,6 +588,329 @@ pub(super) fn bd10_reencode_luma(
     Ok(recon10)
 }
 
+/// Native all-intra luma runs after an SB has finished mode decision. Keep
+/// EncDec prediction and coefficient neighbors separate from the MD canvas.
+pub(super) struct Bd10LiveLuma<'a> {
+    source: &'a [u16],
+    stride: usize,
+    pub(super) recon: Vec<u16>,
+    coeff_neighbors: Bd10CoeffNeighbors,
+    mode_neighbors: Bd10ModeNeighbors,
+    frame_rates: Box<crate::leaf_funnel::MdRates>,
+    pub(super) entropy: EntropyCtx,
+    pub(super) chroma_scratch: [Vec<u8>; 2],
+}
+
+impl<'a> Bd10LiveLuma<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        w: usize,
+        h: usize,
+        qindex: u8,
+        frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
+        entropy: EntropyCtx,
+        source: &'a [u16],
+        stride: usize,
+    ) -> crate::EncodeResult<Self> {
+        let frame_rates = match frame_cdfs {
+            Some(cdfs) => crate::leaf_funnel::build_md_rates(&cdfs.fc, &cdfs.coeff),
+            None => crate::leaf_funnel::build_md_rates(
+                &crate::entropy::context::FrameContext::new_default(),
+                &crate::entropy::coeff_c::CoeffFc::default_for_qindex(qindex),
+            ),
+        };
+        Ok(Self {
+            source,
+            stride,
+            recon: svtav1_types::try_vec![512u16; w * h]?,
+            coeff_neighbors: Bd10CoeffNeighbors::new(w, h)?,
+            mode_neighbors: Bd10ModeNeighbors::new(w, h)?,
+            frame_rates,
+            entropy,
+            chroma_scratch: [
+                svtav1_types::try_vec![128u8; w * h / 4]?,
+                svtav1_types::try_vec![128u8; w * h / 4]?,
+            ],
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_sb(
+        &mut self,
+        tree: &mut crate::partition::PartitionTree,
+        frame: &crate::leaf_funnel::FunnelFrame,
+        x: usize,
+        y: usize,
+        qindex: u8,
+        lambda: u64,
+        rdoq_enabled: bool,
+    ) {
+        let mut qt = crate::quant::build_quant_table_bd_sharp(qindex, 10, frame.sharpness);
+        qt.qm_level = frame.qm_levels[0];
+        qt.qmpsnr = frame.qmpsnr;
+        qt.allintra = true;
+        let size = frame.sb_mi_size * 4;
+        let tile_mi = self.entropy.tile_mi;
+        self.coeff_neighbors.enter_sb(x, y, size, tile_mi);
+        self.mode_neighbors.enter_sb(x, y, size, tile_mi);
+        let cfg = Bd10LumaFrame {
+            coded_lossless: qindex == 0,
+            sb_mi_size: frame.sb_mi_size,
+            src10: self.source,
+            src_stride: self.stride,
+            qt: &qt,
+            sharpness: frame.sharpness,
+            allintra_rd_mult: frame.rdoq_allintra_rd_mult,
+            sharp_tx_active: frame.sharp_tx_active,
+            hdr_fork: true,
+            noise_norm_strength: frame.noise_norm_strength,
+            rates: &self.frame_rates,
+            real_coeff_ctx: frame.cfg.real_coeff_ctx,
+            edge_filter: frame.cfg.edge_filter,
+            frame_w: frame.frame_w_px,
+            frame_h: frame.frame_h_px,
+            bd: 10,
+            qm_level: frame.qm_levels[0],
+            ssim_rdmult: frame.ssim_rdmult.as_deref(),
+            inter_refs: None,
+            mi_grid: &[],
+            mi_stride: frame.frame_w_px / 4,
+        };
+        let sb = Bd10Sb {
+            lambda,
+            rdoq_level: if rdoq_enabled { frame.rdoq_level } else { 0 },
+            tile_mi,
+        };
+        bd10_reencode_node(
+            &cfg,
+            sb,
+            tree,
+            x,
+            y,
+            &mut self.recon,
+            &mut self.coeff_neighbors,
+            &mut self.mode_neighbors,
+            &mut alloc::collections::BTreeSet::new(),
+            svtav1_types::partition::PartitionType::None,
+        );
+    }
+}
+
+/// Incoming coefficient rates for 4×4, 4×8, 8×4, 8×8 and 16×16 UV transforms.
+pub(super) struct Bd10UvTrellisRates {
+    txb: [crate::quant::TxbCosts; 3],
+    eob: [crate::quant::EobCosts; 4],
+}
+
+impl Bd10UvTrellisRates {
+    pub(super) fn new(costs: &crate::quant::CoeffCostTables) -> Self {
+        Self {
+            txb: [
+                costs.txb(0, 1).clone(),
+                costs.txb(1, 1).clone(),
+                costs.txb(2, 1).clone(),
+            ],
+            eob: [
+                costs.eob[0][1],
+                costs.eob[1][1],
+                costs.eob[2][1],
+                costs.eob[4][1],
+            ],
+        }
+    }
+
+    fn for_dimensions(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> Option<(&crate::quant::TxbCosts, &crate::quant::EobCosts)> {
+        let (txb_row, eob_row) = match (width, height) {
+            (4, 4) => (0, 0),
+            (8, 8) => (1, 2),
+            // Both rectangles share the 8x8 TXB context and have 32 coefficients.
+            (4, 8) | (8, 4) => (1, 1),
+            // The final stored EOB row is bucket 4 for 256 coefficients.
+            (16, 16) => (2, 3),
+            _ => return None,
+        };
+        Some((&self.txb[txb_row], &self.eob[eob_row]))
+    }
+}
+
+type ChromaDecision = (Vec<i32>, Vec<i32>, u16, u16, Vec<u8>, Vec<u8>);
+enum SavedChroma {
+    NonOwner,
+    Owner(Option<ChromaDecision>),
+}
+
+/// Reconstructs the selected UV blocks for the per-SB coefficient chain.
+pub(super) struct Bd10LiveChroma<'a> {
+    source: [alloc::borrow::Cow<'a, [u16]>; 2],
+    stride: usize,
+    recon: [Vec<u16>; 2],
+    coeff_neighbors: [Bd10CoeffNeighbors; 2],
+    mode_neighbors: Bd10ModeNeighbors,
+    pub(super) entropy: EntropyCtx,
+    pub(super) walk_scratch: [Vec<u8>; 2],
+    saved_chroma: Vec<SavedChroma>,
+}
+
+impl<'a> Bd10LiveChroma<'a> {
+    pub(super) fn new(
+        w: usize,
+        h: usize,
+        stride: usize,
+        source: (&'a [u8], &'a [u8]),
+        hbd_src: Option<(&'a [u16], &'a [u16], &'a [u16])>,
+        entropy: EntropyCtx,
+    ) -> crate::EncodeResult<Self> {
+        use alloc::borrow::Cow;
+        let source = if let Some((_, u, v)) = hbd_src {
+            [Cow::Borrowed(u), Cow::Borrowed(v)]
+        } else {
+            let lift = |plane: &[u8]| -> crate::EncodeResult<_> {
+                let mut lifted = svtav1_types::try_with_capacity!(plane.len())?;
+                lifted.extend(plane.iter().map(|&px| u16::from(px) << 2));
+                Ok(Cow::Owned(lifted))
+            };
+            [lift(source.0)?, lift(source.1)?]
+        };
+        Ok(Self {
+            source,
+            stride,
+            recon: [
+                svtav1_types::try_vec![512u16; w * h / 4]?,
+                svtav1_types::try_vec![512u16; w * h / 4]?,
+            ],
+            coeff_neighbors: [
+                Bd10CoeffNeighbors::new(w / 2, h / 2)?,
+                Bd10CoeffNeighbors::new(w / 2, h / 2)?,
+            ],
+            mode_neighbors: Bd10ModeNeighbors::new(w, h)?,
+            entropy,
+            walk_scratch: [
+                svtav1_types::try_vec![128u8; w * h / 4]?,
+                svtav1_types::try_vec![128u8; w * h / 4]?,
+            ],
+            saved_chroma: Vec::new(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_sb(
+        &mut self,
+        tree: &mut crate::partition::PartitionTree,
+        luma: &Bd10LiveLuma<'_>,
+        trellis_rates: &Bd10UvTrellisRates,
+        frame: &crate::leaf_funnel::FunnelFrame,
+        x: usize,
+        y: usize,
+        qindices: [u8; 2],
+        lambda: u64,
+        rdoq_enabled: bool,
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
+        self.saved_chroma = svtav1_types::try_with_capacity!(tree.count_leaves())?;
+        let qm_uv = [frame.qm_levels[1], frame.qm_levels[2]];
+        let [qt_u, qt_v] = core::array::from_fn(|p| {
+            let mut qt = crate::quant::build_quant_table_bd_sharp(qindices[p], 10, frame.sharpness);
+            qt.qm_level = qm_uv[p];
+            qt.qmpsnr = frame.qmpsnr;
+            qt.allintra = true;
+            qt
+        });
+        let cframe_w = frame.frame_w_px / 2;
+        let cframe_h = frame.frame_h_px / 2;
+        let tile_mi = self.entropy.tile_mi;
+        let size = frame.sb_mi_size * 4;
+        self.mode_neighbors.enter_sb(x, y, size, tile_mi);
+        for neighbors in &mut self.coeff_neighbors {
+            neighbors.enter_sb(
+                x / 2,
+                y / 2,
+                size / 2,
+                crate::intra_edge::TileMi::whole_frame(cframe_w, cframe_h),
+            );
+        }
+        let cfg = Bd10ChromaFrame {
+            stop,
+            trellis_rates: Some(trellis_rates),
+            sb_mi_size: frame.sb_mi_size,
+            u_src10: &self.source[0],
+            v_src10: &self.source[1],
+            cstride: self.stride,
+            y_recon10: &luma.recon,
+            y_stride: luma.stride,
+            qt_u: &qt_u,
+            qt_v: &qt_v,
+            sharpness: frame.sharpness,
+            allintra_rd_mult: frame.rdoq_allintra_rd_mult,
+            hdr_fork: true,
+            noise_norm_strength: frame.noise_norm_strength,
+            rates: &luma.frame_rates,
+            real_coeff_ctx: frame.cfg.real_coeff_ctx,
+            edge_filter: frame.cfg.edge_filter,
+            cframe_w,
+            cframe_h,
+            bd: 10,
+            qm_uv,
+            ssim_rdmult: frame.ssim_rdmult.as_deref(),
+            lossless: qindices == [0, 0],
+            inter_refs: None,
+            mi_grid: &[],
+            mi_stride: cframe_w / 2,
+            committed_skip: &alloc::collections::BTreeSet::new(),
+        };
+        let sb = Bd10Sb {
+            lambda,
+            rdoq_level: if rdoq_enabled { frame.rdoq_level } else { 0 },
+            tile_mi,
+        };
+        let [recon_u, recon_v] = &mut self.recon;
+        let [coeff_u, coeff_v] = &mut self.coeff_neighbors;
+        bd10_reencode_chroma_node(
+            &cfg,
+            sb,
+            tree,
+            x,
+            y,
+            recon_u,
+            recon_v,
+            coeff_u,
+            coeff_v,
+            &mut self.mode_neighbors,
+            svtav1_types::partition::PartitionType::None,
+            Some(&mut self.saved_chroma),
+        )
+    }
+
+    // The CDF walk reads the live UV coefficients. Restore MD's UV inputs
+    // before reusing the tree for the separate luma walk and finalization.
+    pub(super) fn restore_sb(&mut self, tree: &mut crate::partition::PartitionTree) {
+        fn restore(
+            tree: &mut crate::partition::PartitionTree,
+            saved: &mut impl Iterator<Item = SavedChroma>,
+        ) {
+            use crate::partition::PartitionTree;
+            match tree {
+                PartitionTree::Leaf(decision) => {
+                    if let SavedChroma::Owner(chroma) = saved.next().expect("saved UV leaf") {
+                        decision.chroma_dec = chroma;
+                    }
+                }
+                PartitionTree::Split { children, .. } => {
+                    for child in children {
+                        restore(child, saved);
+                    }
+                }
+            }
+        }
+        let mut saved = self.saved_chroma.drain(..);
+        restore(tree, &mut saved);
+        debug_assert!(saved.next().is_none());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bd10_reencode_node(
     cfg: &Bd10LumaFrame<'_>,
@@ -687,7 +1014,7 @@ fn bd10_reencode_node(
                     } else {
                         (0, 0)
                     };
-                    let out = crate::leaf_funnel::tx_unit_hbd_gated(
+                    let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
                         true,
                         src10,
                         src_stride,
@@ -719,7 +1046,8 @@ fn bd10_reencode_node(
                             noise_norm_strength,
                             ..crate::leaf_funnel::TxGate::default()
                         },
-                    );
+                    )
+                    .expect("high-bit-depth transform allocation");
                     coeff_neighbors.record(x + dx, y + dy, 4, 4, out.cul);
                     d.eob += out.eob;
                     d.txb_eobs.push(out.eob);
@@ -853,7 +1181,7 @@ fn bd10_reencode_node(
                         0,
                     );
                 }
-                None => crate::leaf_funnel::predict_unit_hbd_partition(
+                None => crate::leaf_funnel::predict_unit_hbd(
                     recon10,
                     stride,
                     x,
@@ -872,7 +1200,6 @@ fn bd10_reencode_node(
                     mode_neighbors.filt_type_y(x, y),
                     &mut pred,
                     bd,
-                    parent_partition,
                 ),
             }
             // Stamp this leaf into the neighbour grid, in decode order, so the
@@ -935,7 +1262,7 @@ fn bd10_reencode_node(
             } else {
                 (0, 0)
             };
-            let out = crate::leaf_funnel::tx_unit_hbd_gated(
+            let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
                 false, // This level-only post-pass currently accepts only lossy depth-0 trees.
                 src10,
                 src_stride,
@@ -967,7 +1294,8 @@ fn bd10_reencode_node(
                     noise_norm_strength,
                     ..crate::leaf_funnel::TxGate::default()
                 },
-            );
+            )
+            .expect("high-bit-depth transform allocation");
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass dump joining C's
             // QLEV `co=` — the pre-quant coefficients recomputed from the same
             // (src10, pred, tx_type) triple tx_unit_hbd consumed.
@@ -1381,7 +1709,9 @@ fn apply_obmc_hbd_postpass(
 /// copies it into the u8 chroma plane, which no `chroma_dec` block reads).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bd10_reencode_chroma(
+    stop: &dyn enough::Stop,
     all_trees: &mut [crate::partition::PartitionTree],
+    uv_trellis_rates: Option<&[Bd10UvTrellisRates]>,
     sb_cols: usize,
     sb_size: usize,
     // ISSUE #18: see the luma twin. Chroma's `UnitGeom` here is built with
@@ -1587,6 +1917,8 @@ pub(super) fn bd10_reencode_chroma(
             (&qt_sb_u, &qt_sb_v)
         };
         let cfg = Bd10ChromaFrame {
+            stop,
+            trellis_rates: uv_trellis_rates.map(|rates| &rates[sb_idx]),
             sb_mi_size: sb_size / 4,
             u_src10,
             v_src10,
@@ -1649,7 +1981,8 @@ pub(super) fn bd10_reencode_chroma(
             &mut coeff_neighbors_v,
             &mut mode_neighbors,
             svtav1_types::partition::PartitionType::None,
-        );
+            None,
+        )?;
     }
     // The frame's true 10-bit CHROMA recon — the post-MD canvas the bd10
     // post-filter chain (deblock -> CDEF search -> LR search) reads, the
@@ -1706,7 +2039,7 @@ fn bd10_reencode_chroma_plane(
     txb_ctx: (usize, usize),
     plane_idx: usize,
     pred_sel: ChromaPred<'_>,
-) -> (alloc::vec::Vec<i32>, u16, alloc::vec::Vec<u8>, u8) {
+) -> crate::EncodeResult<(Vec<i32>, u16, Vec<u8>, u8)> {
     let Bd10ChromaFrame {
         cstride,
         edge_filter,
@@ -1720,7 +2053,8 @@ fn bd10_reencode_chroma_plane(
     let Bd10Sb {
         rdoq_level, lambda, ..
     } = sb;
-    let mut pred = alloc::vec![0u16; cw * ch];
+    crate::stop_check(cfg.stop)?;
+    let mut pred = svtav1_types::try_vec![0u16; cw * ch]?;
     match pred_sel {
         ChromaPred::Inter(p) => {
             // An INTER leaf: the caller already motion-compensated this
@@ -1759,7 +2093,8 @@ fn bd10_reencode_chroma_plane(
                 alpha_q3,
             } = pred_sel
             {
-                let dc = pred.clone();
+                let mut dc = svtav1_types::try_with_capacity!(pred.len())?;
+                dc.extend_from_slice(&pred);
                 svtav1_dsp::hbd::cfl_predict_hbd(
                     ac_luma_q3, &dc, cw, &mut pred, cw, alpha_q3, bd, cw, ch,
                 );
@@ -1767,7 +2102,7 @@ fn bd10_reencode_chroma_plane(
         }
     }
     let src_off = cy * cstride + cx;
-    let out = crate::leaf_funnel::tx_unit_hbd_gated(
+    let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
         false, // This level-only post-pass currently accepts only lossy depth-0 trees.
         src10,
         cstride,
@@ -1798,12 +2133,15 @@ fn bd10_reencode_chroma_plane(
         qm_level,
         None, // level-only re-encode: no RD terms
         crate::leaf_funnel::TxGate {
+            hbd_rdoq_rates: cfg
+                .trellis_rates
+                .and_then(|rates| rates.for_dimensions(cw, ch)),
             enc_pass: hdr_fork,
             hdr_fork,
             noise_norm_strength,
             ..crate::leaf_funnel::TxGate::default()
         },
-    );
+    )?;
     #[cfg(feature = "std")]
     if let Ok(pin) = crate::dbgenv::raw_var("SVTAV1_QLEV_XY") {
         let fire = pin.trim() == "all" || pin.trim() == alloc::format!("{},{}", cx * 2, cy * 2);
@@ -1837,12 +2175,9 @@ fn bd10_reencode_chroma_plane(
         recon10[drow..drow + cwr].copy_from_slice(&out.recon[r * cw..r * cw + cwr]);
     }
     let shift = (bd - 8) as u32;
-    let rec_u8: alloc::vec::Vec<u8> = out
-        .recon
-        .iter()
-        .map(|&s| (s >> shift).min(255) as u8)
-        .collect();
-    (out.qcoeff, out.eob, rec_u8, out.cul)
+    let mut rec_u8 = svtav1_types::try_with_capacity!(out.recon.len())?;
+    rec_u8.extend(out.recon.iter().map(|&s| (s >> shift).min(255) as u8));
+    Ok((out.qcoeff, out.eob, rec_u8, out.cul))
 }
 
 /// The chroma half of the `skip_mode` contract — see the luma twin in
@@ -1893,7 +2228,8 @@ fn bd10_reencode_chroma_node(
     // chroma block was coded under (`xd->mi[0]->partition`), so this mirrors
     // `bd10_reencode_node`'s threading exactly.
     parent_partition: svtav1_types::partition::PartitionType,
-) {
+    mut saved_chroma: Option<&mut Vec<SavedChroma>>,
+) -> crate::EncodeResult<()> {
     let Bd10ChromaFrame {
         sb_mi_size,
         u_src10,
@@ -1920,6 +2256,7 @@ fn bd10_reencode_chroma_node(
     use crate::partition::PartitionType as PT;
     match tree {
         Tr::Leaf(d) => {
+            crate::stop_check(cfg.stop)?;
             let bw = d.width as usize;
             let bh = d.height as usize;
             let sb = Bd10Sb {
@@ -1933,7 +2270,13 @@ fn bd10_reencode_chroma_node(
             let has_uv = ((y / 4) % 2 == 1 || bh_mi.is_multiple_of(2))
                 && ((x / 4) % 2 == 1 || bw_mi.is_multiple_of(2));
             if !has_uv {
-                return;
+                if let Some(saved) = saved_chroma {
+                    saved.push(SavedChroma::NonOwner);
+                }
+                return Ok(());
+            }
+            if let Some(saved) = saved_chroma {
+                saved.push(SavedChroma::Owner(d.chroma_dec.take()));
             }
             // Chroma origin/dims — EXACTLY the walk's derivation.
             let cw = bw.max(8) / 2;
@@ -1974,9 +2317,10 @@ fn bd10_reencode_chroma_node(
                 crate::leaf_funnel::uv_tx_type(d.uv_mode, cw, ch)
             };
             let cfl_ac: Option<alloc::vec::Vec<i16>> = if d.uv_mode == 13 {
-                let mut ac = alloc::vec![0i16; svtav1_dsp::intra_pred::CFL_BUF_LINE * ch.max(1)];
+                let mut ac =
+                    svtav1_types::try_vec![0i16; svtav1_dsp::intra_pred::CFL_BUF_LINE * ch.max(1)]?;
                 crate::leaf_funnel::cfl_ac_from_frame_recon_hbd(
-                    y_recon10, y_stride, x, y, bw, bh, cw, ch, &mut ac,
+                    y_recon10, y_stride, x, y, bw, bh, cw, ch, 1, &mut ac,
                 );
                 Some(ac)
             } else {
@@ -2179,7 +2523,7 @@ fn bd10_reencode_chroma_node(
                             uv_angle_delta: d.uv_angle_delta,
                         }
                     },
-                )
+                )?
             };
             if real_coeff_ctx {
                 coeff_neighbors_u.record(cx, cy, cw, ch, u_cul);
@@ -2230,7 +2574,7 @@ fn bd10_reencode_chroma_node(
                             uv_angle_delta: d.uv_angle_delta,
                         }
                     },
-                )
+                )?
             };
             if real_coeff_ctx {
                 coeff_neighbors_v.record(cx, cy, cw, ch, v_cul);
@@ -2281,7 +2625,8 @@ fn bd10_reencode_chroma_node(
                         PT::VertB => svtav1_types::partition::PartitionType::VertB,
                         _ => svtav1_types::partition::PartitionType::None,
                     },
-                );
+                    saved_chroma.as_deref_mut(),
+                )
             };
             match *partition_type {
                 PT::Split => {
@@ -2292,7 +2637,7 @@ fn bd10_reencode_chroma_node(
                         if cx >= lframe_w || cy >= lframe_h {
                             continue;
                         }
-                        recurse(&mut children[ci], cx, cy);
+                        recurse(&mut children[ci], cx, cy)?;
                         ci += 1;
                     }
                     debug_assert_eq!(
@@ -2304,16 +2649,16 @@ fn bd10_reencode_chroma_node(
                 }
                 PT::Horz => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(bot) = rest.first_mut() {
-                        recurse(bot, x, y + hh);
+                        recurse(bot, x, y + hh)?;
                     }
                 }
                 PT::Vert => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(right) = rest.first_mut() {
-                        recurse(right, x + hw, y);
+                        recurse(right, x + hw, y)?;
                     }
                 }
                 ext => {
@@ -2327,12 +2672,13 @@ fn bd10_reencode_chroma_node(
                         other => panic!("bd10 chroma reencode: unsupported partition {other:?}"),
                     };
                     for (child, &(dx, dy)) in children.iter_mut().zip(offs) {
-                        recurse(child, x + dx, y + dy);
+                        recurse(child, x + dx, y + dy)?;
                     }
                 }
             }
         }
     }
+    Ok(())
 }
 
 /// The `tx_depth > 0` arm of the luma re-encode — C `perform_tx_partitioning`
@@ -2530,7 +2876,7 @@ fn bd10_reencode_leaf_txs(
                 (0, 0)
             };
             let tt = committed_types.get(txb).copied().unwrap_or(0) as usize;
-            let out = crate::leaf_funnel::tx_unit_hbd_gated(
+            let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
                 false,
                 src10,
                 src_stride,
@@ -2562,7 +2908,8 @@ fn bd10_reencode_leaf_txs(
                     noise_norm_strength,
                     ..crate::leaf_funnel::TxGate::default()
                 },
-            );
+            )
+            .expect("high-bit-depth transform allocation");
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass per-txb dump
             // joining C's QLEV `co=` — the pre-quant coefficients recomputed
             // from the same (src10, pred, tt) triple tx_unit_hbd consumed.

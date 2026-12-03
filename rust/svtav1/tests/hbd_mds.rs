@@ -446,3 +446,185 @@ fn hbd_mds_10bit_ra_and_low_delay_inter_decode_cleanly() {
         2 * 2 * (W * H + 2 * (W / 2) * (H / 2)),
     );
 }
+
+#[test]
+fn ratchet_444_multi_txb_directional_tiles_match_aomdec_and_dav1d() {
+    use svtav1::pipeline::ChromaFormat;
+
+    fn assert_444_recon_matches_decoders(tag: &str, obu: &[u8], expected_recon: &[u8], bd: u8) {
+        assert_eq!(expected_recon.len() % 3, 0);
+        if std::env::var_os("ZENAV1_SKIP_DECODER_TESTS").is_some() {
+            eprintln!("444 {tag} decode test skipped by ZENAV1_SKIP_DECODER_TESTS");
+            return;
+        }
+        let dir = scratch_dir().join(format!("r444_{tag}"));
+        std::fs::create_dir_all(&dir).expect("create tag scratch dir");
+        let obu_path = dir.join("stream.obu");
+        let aom_out = dir.join("aomdec.yuv");
+        let dav_out = dir.join("dav1d.yuv");
+        std::fs::write(&obu_path, obu).expect("write stream");
+        run_decoder(
+            &std::env::var("AOMDEC").unwrap_or_else(|_| "aomdec".into()),
+            &[
+                "--rawvideo".into(),
+                format!("--output-bit-depth={bd}"),
+                "-o".into(),
+                aom_out.to_string_lossy().into_owned(),
+                obu_path.to_string_lossy().into_owned(),
+            ],
+            tag,
+        );
+        run_decoder(
+            &std::env::var("DAV1D").unwrap_or_else(|_| "dav1d".into()),
+            &[
+                "-q".into(),
+                "-i".into(),
+                obu_path.to_string_lossy().into_owned(),
+                "-o".into(),
+                dav_out.to_string_lossy().into_owned(),
+            ],
+            tag,
+        );
+        let aom_bytes = std::fs::read(&aom_out).expect("aomdec output");
+        let dav_bytes = std::fs::read(&dav_out).expect("dav1d output");
+        assert_eq!(
+            aom_bytes.len(),
+            expected_recon.len(),
+            "{tag}: unexpected YUV length"
+        );
+        assert_eq!(
+            dav_bytes, aom_bytes,
+            "{tag}: dav1d != aomdec reconstruction"
+        );
+        assert_eq!(
+            aom_bytes, expected_recon,
+            "{tag}: encoder recon != decoder reconstruction"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    let crop_u8 =
+        |planes: &(Vec<u8>, Vec<u8>, Vec<u8>), stride: usize, w: usize, h: usize| -> Vec<u8> {
+            let mut out = Vec::with_capacity(3 * w * h);
+            for p in [&planes.0, &planes.1, &planes.2] {
+                for r in 0..h {
+                    out.extend_from_slice(&p[r * stride..r * stride + w]);
+                }
+            }
+            out
+        };
+
+    let crop_u16_le =
+        |planes: &(Vec<u16>, Vec<u16>, Vec<u16>), stride: usize, w: usize, h: usize| -> Vec<u8> {
+            let mut out = Vec::with_capacity(6 * w * h);
+            for p in [&planes.0, &planes.1, &planes.2] {
+                for r in 0..h {
+                    for &s in &p[r * stride..r * stride + w] {
+                        out.extend_from_slice(&s.to_le_bytes());
+                    }
+                }
+            }
+            out
+        };
+
+    for (tag, w, h, tile_cols_log2, workers) in [
+        ("b8_64x64", 64usize, 64usize, 0u8, 1usize),
+        ("b8_128x64_2c", 128, 64, 1, 2),
+    ] {
+        let grad = |plane: usize| -> Vec<u8> {
+            (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    match plane {
+                        0 => ((y * 255 / h.max(1)) ^ ((x * 3) & 0x3f)) as u8,
+                        1 => 128u8.wrapping_add(((x + y) & 0x1f) as u8),
+                        _ => 128u8.wrapping_sub(((x ^ y) & 0x1f) as u8),
+                    }
+                })
+                .collect()
+        };
+        let (y, u, v) = (grad(0), grad(1), grad(2));
+        let mut p = EncodePipeline::new(
+            w as u32,
+            h as u32,
+            0,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 55,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(8)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_sb_size(Some(64))
+        .with_tile_rows_log2(0)
+        .with_tile_cols_log2(tile_cols_log2)
+        .with_thread_count(workers)
+        .with_recon_output(true);
+        p.hdr.tune = 1;
+        p.hdr.sharpness = 7;
+        p.hdr.screen_content_mode = Some(0);
+        let obu = p
+            .try_encode_frame_444(&y, &u, &v, w)
+            .unwrap_or_else(|e| panic!("{tag}: encode failed: {e}"));
+        let recon = crop_u8(
+            p.last_recon.as_ref().expect("8-bit recon"),
+            p.width as usize,
+            w,
+            h,
+        );
+        assert_444_recon_matches_decoders(tag, &obu, &recon, 8);
+    }
+
+    for (tag, w, h) in [
+        ("b10_128x128_2x2", 128usize, 128usize),
+        ("b10_132x132_2x2", 132, 132),
+    ] {
+        let grad = |plane: usize| -> Vec<u16> {
+            (0..w * h)
+                .map(|idx| {
+                    let x = idx % w;
+                    let y = idx / w;
+                    let wave = ((x * (3 + plane) + y * (2 + plane)) >> (4 + plane)) & 31;
+                    (320 + (x >> 5) % 64 + (y >> 5) % 64 + wave + ((x ^ y) & 3) + plane * 43) as u16
+                })
+                .collect()
+        };
+        let (y, u, v) = (grad(0), grad(1), grad(2));
+        let mut p = EncodePipeline::new(
+            w as u32,
+            h as u32,
+            2,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 55,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_sb_size(Some(64))
+        .with_tile_rows_log2(1)
+        .with_tile_cols_log2(1)
+        .with_thread_count(2)
+        .with_recon_output(true);
+        p.hdr.tune = 1;
+        p.hdr.screen_content_mode = Some(0);
+        let obu = p
+            .try_encode_frame_444_hbd(&y, &u, &v, w)
+            .unwrap_or_else(|e| panic!("{tag}: encode failed: {e}"));
+        let recon = crop_u16_le(
+            p.last_recon10_final.as_ref().expect("10-bit recon"),
+            p.width as usize,
+            w,
+            h,
+        );
+        assert_444_recon_matches_decoders(tag, &obu, &recon, 10);
+    }
+}

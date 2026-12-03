@@ -15,6 +15,7 @@ pub(super) fn encode_coding_unit(
     qmpsnr: bool,
     sc_arm: crate::sc_detect::ScArm,
     cli_qp: u8,
+    static_config_qp: u8,
     picture_qp: u8,
     lw_bump: u32,
     tune_iq: bool,
@@ -41,6 +42,9 @@ pub(super) fn encode_coding_unit(
     use_funnel: bool,
     tile_sc: crate::sc_detect::ScDerivation,
     md_preset: i8,
+    // Ratchet eb4354d81: at 4:4:4 `disallow_4x4`/`disallow_8x8` are forced
+    // false (coding_unit.c), so small partitions stay searchable.
+    chroma444: bool,
     pd0_pred_depth_only: bool,
     pd0_video_recon: bool,
     cwid: usize,
@@ -71,6 +75,8 @@ pub(super) fn encode_coding_unit(
     sim_prev_sb_row: &mut usize,
     fun_rates: &Option<Box<crate::leaf_funnel::MdRates>>,
     tile_frame_recon: &mut [u8],
+    enc_y_recon: Option<&mut [u8]>,
+    enc_uv_recon: Option<(&mut [u8], &mut [u8])>,
     bd10_full_rd: bool,
     bd10_mds3_bump: bool,
     bd10_plumb: bool,
@@ -248,7 +254,17 @@ pub(super) fn encode_coding_unit(
                 // superblock (the whole still envelope).
                 let mut sb_lpd1 = None;
                 let tree = if coded_lossless {
-                    crate::pd0::lossless_tree(x0, y0, unit_size, w, h)
+                    crate::pd0::lossless_tree_cap(
+                        x0,
+                        y0,
+                        unit_size,
+                        w,
+                        h,
+                        // Ratchet eb4354d81 enc_dec_process.c:1526-1532:
+                        // lossless caps the coding square at 4 << ss —
+                        // 4x4 at 4:4:4 (TX_4X4 chroma at full resolution).
+                        if chroma444 { 4 } else { 8 },
+                    )
                 } else if pic_hbd_md != 0 && (speed_config.preset <= 5 || inter_md.is_none()) {
                     // C `set_pd0_ctrls` (enc_mode_config.c:5415) FORCES
                     // PD0_LVL_0 (full-RD partition search) at bd10 (hbd_md
@@ -403,7 +419,7 @@ pub(super) fn encode_coding_unit(
                         in_stride,
                         x0,
                         y0,
-                        cli_qp as u32,
+                        u32::from(static_config_qp),
                         sb_qindex,
                         pd0_qm_level,
                         // C `pcs->lambda_weight` for this frame — the PSNR
@@ -531,7 +547,7 @@ pub(super) fn encode_coding_unit(
                         (x0, y0),
                         funnel_ctx.as_mut(),
                         ref_ctx.as_ref(),
-                    );
+                    )?;
                     // A cancelled walk returned an empty PartitionResult
                     // with the funnel's latch set — surface it.
                     if let Some(fx) = funnel_ctx.as_ref()
@@ -593,6 +609,7 @@ pub(super) fn encode_coding_unit(
                         c_quant
                             .as_ref()
                             .map_or(crate::quant::CoeffLvl::Normal, |q| q.input_coeff_level),
+                        chroma444,
                     )
                 };
                 // C `md_ctx->fixed_partition = md_ctx->pred_depth_only &&
@@ -624,8 +641,16 @@ pub(super) fn encode_coding_unit(
                 // but its resolved cost model uses QP offset 0 and
                 // fast coefficient estimation 2: Rust's Lvl1 model.
                 // The Lvl0 helper's QP+8/closed-rate model is wrong here.
-                // C caps lossless candidate squares at 8x8.
-                let search_max_sq = if coded_lossless { 8 } else { max_tx_size };
+                // C caps lossless candidate squares at `4 << ss`
+                // (enc_dec_process.c:1526-1532, eb4354d81): chroma uses the
+                // coding block's maximum transform and lossless requires
+                // TX_4X4, so at 4:4:4 the cap is 4x4 — an 8x8 block's
+                // full-resolution chroma could not code losslessly.
+                let search_max_sq = if coded_lossless {
+                    if chroma444 { 4 } else { 8 }
+                } else {
+                    max_tx_size
+                };
                 // C `md_encode_block` order (enc_dec_process.c:2977-3031):
                 // PD0 runs ONCE — under the frame's ORIGINAL
                 // `depth_early_exit_lvl` — `lpd1_detector_post_pd0`
@@ -1073,7 +1098,7 @@ pub(super) fn encode_coding_unit(
                         sb_dr_res.map_or_else(
                             || crate::part_arm::disallow_4x4(sc_arm, speed_config.preset),
                             |r| r.disallow_4x4,
-                        ),
+                        ) && !chroma444,
                         // C `ctx->disallow_8x8`
                         // (`get_disallow_8x8_default`) — false on
                         // every reachable arm.
@@ -1263,10 +1288,11 @@ pub(super) fn encode_coding_unit(
                         // mode_decision.c:3994). It MUST move with the leaf costs: the
                         // gates are ratio compares between an
                         // RDCOST(λ, part_rate, 0) term and a block cost.
-                        // NOTE the refinement SCAN above deliberately
-                        // keeps the 8-bit lambda — see
-                        // `build_refined_scan_at`'s call site.
-                        if bd10_full_rd && sb_md_full_lambda10 != 0 {
+                        // The refinement scan has its own bit-depth
+                        // selection at the `build_refined_scan_at` call.
+                        if bd10_full_rd && chroma444 && pd0_hbd_src.is_some() {
+                            sb_md_full_lambda10
+                        } else if bd10_full_rd && sb_md_full_lambda10 != 0 {
                             // `full_sb_lambda_md[EB_10_BIT_MD]` was already
                             // resolved for this SB above, including its
                             // planned qindex and delta-q stats modulation.
@@ -1664,7 +1690,7 @@ pub(super) fn encode_coding_unit(
                             (x0, y0),
                             funnel_ctx.as_mut(),
                             ref_ctx.as_ref(),
-                        );
+                        )?;
                         if let Some(fx) = funnel_ctx.as_ref()
                             && fx.cancelled
                         {
@@ -1712,6 +1738,19 @@ pub(super) fn encode_coding_unit(
     // Identity at SB64 (`units.len() == 1`).
     let sb_enc_rdoq = unit_enc_rdoq.iter().any(|&e| e);
 
+    let enc_recon = if let Some(enc_y) = enc_y_recon {
+        // Preserve MD recon for leaves the encode pass currently leaves
+        // alone (e.g. palette). The already encoded SBs remain in enc_y.
+        let right = (sb_x0 + sb_size).min(w);
+        for y in sb_y0..sb_y0 + sb_size {
+            let span = y * w + sb_x0..y * w + right;
+            enc_y[span.clone()].copy_from_slice(&tile_frame_recon[span]);
+        }
+        enc_y
+    } else {
+        tile_frame_recon
+    };
+
     // [SVT_HDR_MODE] C `svt_aom_encode_sb` (enc_dec_process.c:3112): the
     // per-SB encode pass that runs when `pic_bypass_encdec` is 0 —
     // re-predicts every committed luma txb on the evolving recon canvas
@@ -1734,9 +1773,28 @@ pub(super) fn encode_coding_unit(
                 // (no chroma sources/canvases exist there anyway).
                 let chroma = match (chroma_src, enc_cul_uv.as_mut()) {
                     (Some((u_src, v_src)), Some((cb_cul, cr_cul))) => {
+                        let (u_recon, v_recon) = if let Some((enc_u, enc_v)) = enc_uv_recon {
+                            // Seed this SB with MD samples. Earlier SBs retain
+                            // their EncDec samples for prediction on this pass.
+                            let ss = frame.chroma_ss;
+                            let sb_cur_w = sb_size.min(w - sb_x0) >> ss;
+                            let sb_cur_h = sb_size.min(h - sb_y0) >> ss;
+                            let cx0 = sb_x0 >> ss;
+                            let cy0 = sb_y0 >> ss;
+                            for row in 0..sb_cur_h {
+                                let off = (cy0 + row) * cwid + cx0;
+                                enc_u[off..off + sb_cur_w]
+                                    .copy_from_slice(&fun_u_recon[off..off + sb_cur_w]);
+                                enc_v[off..off + sb_cur_w]
+                                    .copy_from_slice(&fun_v_recon[off..off + sb_cur_w]);
+                            }
+                            (enc_u, enc_v)
+                        } else {
+                            (&mut fun_u_recon[..], &mut fun_v_recon[..])
+                        };
                         Some(crate::leaf_funnel::ChromaEnc {
-                            u_recon: fun_u_recon,
-                            v_recon: fun_v_recon,
+                            u_recon,
+                            v_recon,
                             u_src,
                             v_src,
                             c_stride: cwid,
@@ -1748,7 +1806,7 @@ pub(super) fn encode_coding_unit(
                 };
                 crate::leaf_funnel::encode_pass_luma_sb(
                     tree,
-                    tile_frame_recon,
+                    enc_recon,
                     w,
                     sb_input,
                     in_stride,
@@ -1760,7 +1818,7 @@ pub(super) fn encode_coding_unit(
                     chroma,
                     sb_x0,
                     sb_y0,
-                );
+                )?;
             }
         }
     }

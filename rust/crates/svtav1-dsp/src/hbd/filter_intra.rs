@@ -91,10 +91,156 @@ pub fn predict_filter_intra_hbd(
     assert!(dst.len() >= (height - 1) * dst_stride + width);
     assert!(left.len() >= height);
     assert!(above.len() >= width + 1);
+    if width * height <= 64 {
+        predict_filter_intra_hbd_core(dst, dst_stride, above, left, width, height, mode, bd);
+        return;
+    }
     incant!(
         predict_filter_intra_hbd_impl(dst, dst_stride, above, left, width, height, mode, bd),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+const FILTER_INTRA_TAPS_HBD_V3: [[[i16; 16]; 4]; 5] = {
+    let mut out = [[[0i16; 16]; 4]; 5];
+    let mut m = 0;
+    while m < 5 {
+        let mut p = 0;
+        while p < 4 {
+            let mut t = 0;
+            while t < 8 {
+                out[m][p][t] = FILTER_INTRA_TAPS_HBD[m][2 * p][t] as i16;
+                out[m][p][8 + t] = FILTER_INTRA_TAPS_HBD[m][2 * p + 1][t] as i16;
+                t += 1;
+            }
+            p += 1;
+        }
+        m += 1;
+    }
+    out
+};
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn filter_intra_emit_hbd_v3(
+    _token: X64V3Token,
+    cur: &mut [u16],
+    dst_stride: usize,
+    off: usize,
+    p: &[i16; 8],
+    f01: __m256i,
+    f23: __m256i,
+    f45: __m256i,
+    f67: __m256i,
+    eight: __m256i,
+    zero: __m256i,
+    maxv: __m256i,
+) {
+    let in_v = _mm256_broadcastsi128_si256(_mm_loadu_si128(p));
+    let m01 = _mm256_madd_epi16(in_v, f01);
+    let m23 = _mm256_madd_epi16(in_v, f23);
+    let m45 = _mm256_madd_epi16(in_v, f45);
+    let m67 = _mm256_madd_epi16(in_v, f67);
+    let h0123 = _mm256_hadd_epi32(m01, m23);
+    let h4567 = _mm256_hadd_epi32(m45, m67);
+    let sums = _mm256_hadd_epi32(h0123, h4567); // [k0, k2, k4, k6 | k1, k3, k5, k7]
+    let rounded = _mm256_srai_epi32::<4>(_mm256_add_epi32(sums, eight));
+    let clamped = _mm256_min_epi32(_mm256_max_epi32(rounded, zero), maxv);
+    let evens = _mm256_castsi256_si128(clamped);
+    let odds = _mm256_extracti128_si256::<1>(clamped);
+    let row0 = _mm_unpacklo_epi32(evens, odds);
+    let row1 = _mm_unpackhi_epi32(evens, odds);
+    let out8 = _mm_packus_epi32(row0, row1);
+    let (r0, r1) = cur.split_at_mut(dst_stride);
+    let d0: &mut [u16; 4] = (&mut r0[off..off + 4]).try_into().unwrap();
+    let d1: &mut [u16; 4] = (&mut r1[off..off + 4]).try_into().unwrap();
+    _mm_storeu_si64(d0, out8);
+    _mm_storeu_si64(d1, _mm_srli_si128::<8>(out8));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn predict_filter_intra_hbd_impl_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    width: usize,
+    height: usize,
+    mode: u8,
+    bd: u8,
+) {
+    let hi = above[..=width].iter().fold(0u16, |a, &b| a | b)
+        | left[..height].iter().fold(0u16, |a, &b| a | b);
+    if (hi & 0x8000) != 0 {
+        predict_filter_intra_hbd_core(dst, dst_stride, above, left, width, height, mode, bd);
+        return;
+    }
+    let tp = &FILTER_INTRA_TAPS_HBD_V3[mode as usize];
+    let f01 = _mm256_loadu_si256(&tp[0]);
+    let f23 = _mm256_loadu_si256(&tp[1]);
+    let f45 = _mm256_loadu_si256(&tp[2]);
+    let f67 = _mm256_loadu_si256(&tp[3]);
+    let eight = _mm256_set1_epi32(8);
+    let zero = _mm256_setzero_si256();
+    let maxv = _mm256_set1_epi32(match bd {
+        10 => 1023,
+        12 => 4095,
+        _ => 255,
+    });
+    for r in (1..height + 1).step_by(2) {
+        let (above_rows, cur) = dst.split_at_mut((r - 1) * dst_stride);
+        let up: &[u16] = if r == 1 {
+            &above[1..]
+        } else {
+            &above_rows[(r - 2) * dst_stride..]
+        };
+        {
+            let p = [
+                (if r == 1 { above[0] } else { left[r - 2] }) as i16,
+                up[0] as i16,
+                up[1] as i16,
+                up[2] as i16,
+                up[3] as i16,
+                left[r - 1] as i16,
+                left[r] as i16,
+                0,
+            ];
+            filter_intra_emit_hbd_v3(
+                token, cur, dst_stride, 0, &p, f01, f23, f45, f67, eight, zero, maxv,
+            );
+        }
+        for c in (5..width + 1).step_by(4) {
+            let p = [
+                up[c - 2] as i16,
+                up[c - 1] as i16,
+                up[c] as i16,
+                up[c + 1] as i16,
+                up[c + 2] as i16,
+                cur[c - 2] as i16,
+                cur[dst_stride + c - 2] as i16,
+                0,
+            ];
+            filter_intra_emit_hbd_v3(
+                token,
+                cur,
+                dst_stride,
+                c - 1,
+                &p,
+                f01,
+                f23,
+                f45,
+                f67,
+                eight,
+                zero,
+                maxv,
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

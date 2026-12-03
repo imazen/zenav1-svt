@@ -157,8 +157,8 @@ impl EncodePipeline {
         }
         if !matches!(self.bit_depth, 8 | 10) {
             return Some(
-                "superres supports 8/10-bit only — C v4.2.0 rejects every other depth at \
-                 encoder init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no \
+                "superres supports 8/10-bit only — C v4.3.1 rejects every other depth at \
+                 encoder init (svt_av1_verify_settings, Globals/enc_settings.c:513), so no \
                  oracle exists outside that envelope [C: rejects]",
             );
         }
@@ -193,11 +193,15 @@ impl EncodePipeline {
         // decoder-ungated here. A key frame in a GOP pipeline is still fine —
         // the predicate is the frame type, not `intra_period`.
         if !self.gop.is_key_frame(self.frame_count) {
+            if self.pred_structure == crate::port_picstruct::PredStructure::LowDelay {
+                return Some(
+                    "superres is not supported for low-delay (C verify_settings, \
+                     enc_settings.c:888) [C: rejects]",
+                );
+            }
             return Some(
-                "superres on an INTER frame is not implemented: stills are the measured \
-                 surface and the reference-geometry signaling under a changing coded width \
-                 is decoder-ungated (C accepts it — this is a port capability gap, not a \
-                 C envelope) [C: accepts]",
+                "superres on a non-key frame is refused outside stills (low-delay is rejected by \
+                 C at enc_settings.c:888; random-access superres is gated in ra_config_error)",
             );
         }
         None

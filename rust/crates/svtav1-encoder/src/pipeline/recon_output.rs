@@ -1,10 +1,18 @@
 use super::*;
 
+pub(super) type ReconPlanes<T> = (Vec<T>, Vec<T>, Vec<T>);
+type PendingRecon = (ReconPlanes<u8>, Option<ReconPlanes<u16>>);
+
+/// Current-frame native planes before in-loop filtering.
+pub(super) struct PrefilterRecon10 {
+    pub(super) y: Option<Vec<u16>>,
+    pub(super) uv: Option<(Vec<u16>, Vec<u16>)>,
+}
+
 impl EncodePipeline {
     #[inline(always)]
-    pub(super) fn emit_recon_output(
-        &mut self,
-        display_order: u64,
+    pub(super) fn prepare_recon_output(
+        &self,
         w: usize,
         h: usize,
         ss_x: usize,
@@ -16,11 +24,10 @@ impl EncodePipeline {
         decoder_output8: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
         out8: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
         out10: Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
-    ) {
+    ) -> Option<PendingRecon> {
         if self.recon_output {
             // Output-only replay must not alter the DPB or later frame decisions.
-            self.last_recon_display_order = Some(display_order);
-            let rec_planes = match out8 {
+            let mut rec_planes = match out8 {
                 // Under superres `out8` already holds the upscaled planes of
                 // whichever canvas a decoder displays (replayed filters when
                 // they ran, search recon otherwise).
@@ -28,12 +35,11 @@ impl EncodePipeline {
                 None => decoder_output8
                     .unwrap_or_else(|| (recon.to_vec(), u_recon.to_vec(), v_recon.to_vec())),
             };
-            self.last_recon = Some(rec_planes);
             // Issue #13: the 10-bit final recon (deblock -> CDEF -> LR all
             // applied to the 10-bit canvas), normatively upscaled to the
             // output geometry under superres (`out10`); the coded canvas is
             // the output geometry itself when superres is off.
-            self.last_recon10_final = out10.or(recon10);
+            let mut final10 = out10.or(recon10);
             if let Some(fg) = film_grain.as_ref().filter(|fg| fg.apply_grain) {
                 let stride = if self.superres_denom.is_some() {
                     self.upscaled_width as usize
@@ -41,7 +47,7 @@ impl EncodePipeline {
                     w
                 };
                 if self.bit_depth == 10 {
-                    if let Some((y, u, v)) = self.last_recon10_final.as_mut() {
+                    if let Some((y, u, v)) = final10.as_mut() {
                         crate::film_grain_synthesis::add_grain_for_output(
                             fg,
                             [y, u, v],
@@ -51,7 +57,8 @@ impl EncodePipeline {
                             10,
                         );
                     }
-                } else if let Some((y, u, v)) = self.last_recon.as_mut() {
+                } else {
+                    let (y, u, v) = &mut rec_planes;
                     let mut planes = [
                         y.iter().map(|&v| u16::from(v)).collect::<Vec<_>>(),
                         u.iter().map(|&v| u16::from(v)).collect(),
@@ -73,14 +80,25 @@ impl EncodePipeline {
                     }
                 }
             }
-            // Queued AFTER grain synthesis: a decoder's displayed frame
-            // carries the grain, and the multi-frame dumps read this queue.
-            // Queued before it, every grain inter frame compared the clean
-            // recon against grained decoder output (film_grain_gate's
-            // inter cells, found 2026-09-26).
-            if let Some(planes) = &self.last_recon {
-                self.recon_frames.push_back((display_order, planes.clone()));
-            }
+            Some((rec_planes, final10))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn publish_recon_output(
+        &mut self,
+        display_order: u64,
+        output: Option<PendingRecon>,
+    ) {
+        if let Some((planes, final10)) = output {
+            // Queue the displayed reconstruction after grain synthesis.
+            self.recon_frames.push_back((display_order, planes.clone()));
+            self.last_recon_display_order = Some(display_order);
+            self.last_recon = Some(planes);
+            self.last_recon10_final = final10;
+        } else {
+            self.last_recon10_final = None;
         }
     }
 
@@ -194,7 +212,8 @@ impl EncodePipeline {
     pub(super) fn take_recon10(
         &self,
         chroma: Option<(&[u8], &[u8])>,
-    ) -> Option<(Vec<u16>, Vec<u16>, Vec<u16>)> {
+        prefilter10: &PrefilterRecon10,
+    ) -> Option<ReconPlanes<u16>> {
         // ---- bd10 post-filter canvas ------------------------------------
         // At 10 bits C runs the WHOLE post-MD filter chain on the 16-bit
         // recon against the 16-bit source, and the THREE SEARCHES in that
@@ -215,8 +234,8 @@ impl EncodePipeline {
         // the u8 chain exactly as before.
         let recon10: Option<(Vec<u16>, Vec<u16>, Vec<u16>)> = match (
             self.bit_depth,
-            self.last_recon10_y.as_ref(),
-            self.last_recon10_uv.as_ref(),
+            prefilter10.y.as_ref(),
+            prefilter10.uv.as_ref(),
         ) {
             (10, Some(y10), Some((u10, v10))) if chroma.is_some() => {
                 Some((y10.clone(), u10.clone(), v10.clone()))
@@ -240,49 +259,52 @@ impl EncodePipeline {
         lf_levels: crate::deblock::LfLevels,
         cdef_params: &crate::cdef::CdefPick,
         decoder_chroma_recon: bool,
+        prefilter10: &PrefilterRecon10,
+        unfiltered8: Option<&ReconPlanes<u8>>,
         output_restoration: Option<crate::restoration::FrameRestInfo>,
         decoder_output8: &mut Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
-    ) {
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
         if decoder_chroma_recon {
+            crate::stop_check(stop)?;
             deblock_geom.use_decoder_chroma_bounds();
             macro_rules! decoder_recon {
                 ($input:expr, $deblock:path, $cdef:path $(, $depth:expr)?) => {{
                     let (mut y, mut u, mut v) = $input;
                     $deblock(&mut y, &mut u, &mut v, w, h, filter_chroma, &deblock_geom,
-                        &lf_levels, lf_sharp_eff $(, $depth)?);
+                        &lf_levels, lf_sharp_eff $(, $depth)?, stop)?;
                     let before_cdef = output_restoration.as_ref().map(|_| (y.clone(), u.clone(), v.clone()));
                     $cdef(&mut y, &mut u, &mut v, w, h, filter_chroma, &deblock_geom,
-                        &cdef_params $(, $depth)?);
+                        &cdef_params $(, $depth)?, stop)?;
                     if let (Some(info), Some((py, pu, pv))) = (output_restoration.as_ref(), before_cdef) {
                         let bounds = crate::restoration::save_lr_boundaries_bd(
                             &py, &pu, &pv, &y, &u, &v, self.true_width as usize,
                             self.true_height as usize, w, acw, filter_chroma);
-                        crate::restoration::apply_restoration_frame_bd(
+                        crate::restoration::apply_restoration_frame_bd_with_stop(
                             &mut y, &mut u, &mut v, self.true_width as usize,
-                            self.true_height as usize, w, acw, filter_chroma, info, &bounds, self.bit_depth);
+                            self.true_height as usize, w, acw, filter_chroma, info, &bounds, self.bit_depth, stop)?;
                     }
                     (y, u, v)
                 }};
             }
             if self.bit_depth == 10 {
-                if let (Some(y), Some((u, v))) =
-                    (self.last_recon10_y.as_ref(), self.last_recon10_uv.as_ref())
-                {
+                if let (Some(y), Some((u, v))) = (prefilter10.y.as_ref(), prefilter10.uv.as_ref()) {
                     *recon10 = Some(decoder_recon!(
                         (y.clone(), u.clone(), v.clone()),
-                        crate::deblock::apply_deblock_frame_hbd,
-                        crate::cdef::apply_cdef_frame_hbd,
+                        crate::deblock::apply_deblock_frame_hbd_with_stop,
+                        crate::cdef::apply_cdef_frame_hbd_with_stop,
                         self.bit_depth
                     ));
                 }
-            } else if let Some(unfiltered) = self.last_recon_unfiltered.as_ref() {
+            } else if let Some(unfiltered) = unfiltered8 {
                 *decoder_output8 = Some(decoder_recon!(
                     unfiltered.clone(),
-                    crate::deblock::apply_deblock_frame,
-                    crate::cdef::apply_cdef_frame
+                    crate::deblock::apply_deblock_frame_with_stop,
+                    crate::cdef::apply_cdef_frame_with_stop
                 ));
             }
         }
+        Ok(())
     }
 
     #[inline(always)]

@@ -359,7 +359,26 @@ pub(crate) fn commit_leaf(
             .record_coeff(abs_x + tx_x, abs_y + tx_y, txw, txh, cul);
     }
     if ev.has_uv {
-        fx.ectx.record_coeff_uv(0, ccx, ccy, cw, chh, cand.u_cul);
-        fx.ectx.record_coeff_uv(1, ccx, ccy, cw, chh, cand.v_cul);
+        // Multi-TXB 4:4:4: each independent chroma TXB stamps its own cul
+        // byte over its own span (C's per-`txb_itr` update in the
+        // `svt_aom_full_loop_uv` loop), so a later block's edge reads the
+        // byte of the TXB actually covering that edge position.
+        let n_uv = if fx.frame.chroma_ss == 0 {
+            crate::leaf_funnel::tx_geom::uv_tx_count(cw, chh)
+        } else {
+            1
+        };
+        if n_uv > 1 {
+            for txb in 0..n_uv {
+                let (ox, oy, txw, txh) = crate::leaf_funnel::tx_geom::uv_txb_origin(cw, chh, txb);
+                fx.ectx
+                    .record_coeff_uv(0, ccx + ox, ccy + oy, txw, txh, cand.u_txb_culs[txb]);
+                fx.ectx
+                    .record_coeff_uv(1, ccx + ox, ccy + oy, txw, txh, cand.v_txb_culs[txb]);
+            }
+        } else {
+            fx.ectx.record_coeff_uv(0, ccx, ccy, cw, chh, cand.u_cul);
+            fx.ectx.record_coeff_uv(1, ccx, ccy, cw, chh, cand.v_cul);
+        }
     }
 }

@@ -576,6 +576,32 @@ pub(super) fn out_of_range_hierarchy_and_bad_mg_index_refuse() {
         }),
     );
 
+    // LD-CBR HL1 unexpected temporal_layer (pd_process.c:2128), HL2 bad
+    // pic_idx (pd_process.c:2203), and HL2 unexpected temporal_layer
+    // (pd_process.c:2215) all log and fall through with stale refs in C;
+    // this port refuses each as `RpsError::MiniGopIndex`.
+    let ld_cbr = pp::SeqPicParams {
+        rate_control_mode: pp::RcMode::Cbr,
+        ..ld_flat_cqp_seq()
+    };
+    for (hier, tl, pic_idx) in [(1u8, 2u8, 0u32), (2, 2, 1), (2, 3, 0)] {
+        let mut ctx = pp::PicDecisionCtx::default();
+        let mut pic = inter_frame(1, 0);
+        pic.hierarchical_levels = hier;
+        pic.temporal_layer_index = tl;
+        assert_eq!(
+            pp::picture_decision_per_picture(&mut pic, &ld_cbr, &mut ctx, pic_idx, 0, &|_, _| {
+                pp::INVALID_LUMA
+            }),
+            Err(pp::RpsError::MiniGopIndex {
+                hierarchical_levels: hier,
+                temporal_layer: tl,
+                pic_idx,
+            }),
+            "LD-CBR hier={hier} tl={tl} pic_idx={pic_idx} must refuse as MiniGopIndex"
+        );
+    }
+
     // Positive control, so a blanket "always Err" cannot pass this test: the
     // flat low-delay branch and a real HL3 layer-2 position both succeed.
     let ld = ld_flat_cqp_seq();

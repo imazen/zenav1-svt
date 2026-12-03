@@ -54,6 +54,40 @@ pub(crate) fn try_zeroed_vec<T: bytemuck::Zeroable>(
     })
 }
 
+pub(crate) fn try_reserve_vec<T>(
+    buf: &mut Vec<T>,
+    min_cap: usize,
+) -> Result<(), svtav1_types::EncodeError> {
+    if buf.capacity() >= min_cap {
+        return Ok(());
+    }
+    let additional = min_cap.saturating_sub(buf.len());
+    #[cfg(feature = "fallible-alloc")]
+    {
+        buf.try_reserve(additional)
+            .map_err(|_| svtav1_types::EncodeError::AllocFailed {
+                requested_bytes: (min_cap as u64).saturating_mul(core::mem::size_of::<T>() as u64),
+                context: "",
+            })?;
+    }
+    #[cfg(not(feature = "fallible-alloc"))]
+    {
+        buf.reserve(additional);
+    }
+    Ok(())
+}
+
+pub(crate) fn try_grow_vec<T: Copy + Default>(
+    buf: &mut Vec<T>,
+    n: usize,
+) -> Result<(), svtav1_types::EncodeError> {
+    try_reserve_vec(buf, n)?;
+    if buf.len() < n {
+        buf.resize(n, T::default());
+    }
+    Ok(())
+}
+
 /// Number of SIZE CLASSES. Class `k` holds buffers whose capacity is in
 /// `[2^k, 2^(k+1))`, so a request for `n` elements is served from class
 /// `ceil(log2(n))` and every member of that class is guaranteed to be big
@@ -133,6 +167,74 @@ std::thread_local! {
         const { core::cell::RefCell::new([const { Vec::new() }; CLASS_COUNT]) };
 }
 
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+std::thread_local! {
+    static TEST_FAIL_POOL_RETURN_RESERVE: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static TEST_POOL_RETURN_DISCARDED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+pub(crate) fn arm_test_fail_pool_return_reserve(count: usize) {
+    TEST_POOL_RETURN_DISCARDED.with(|c| c.set(0));
+    TEST_FAIL_POOL_RETURN_RESERVE.with(|c| c.set(count));
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+pub(crate) fn take_test_pool_return_discarded() -> usize {
+    TEST_FAIL_POOL_RETURN_RESERVE.with(|c| c.set(0));
+    TEST_POOL_RETURN_DISCARDED.with(|c| c.replace(0))
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+pub(crate) fn clear_current_thread_pools() {
+    fn clear_pool<T: 'static>(
+        pool: &'static std::thread::LocalKey<core::cell::RefCell<[Vec<Vec<T>>; CLASS_COUNT]>>,
+    ) {
+        pool.with(|p| {
+            for bucket in p.borrow_mut().iter_mut() {
+                bucket.clear();
+                bucket.shrink_to_fit();
+            }
+        });
+    }
+    clear_pool(&I32_POOL);
+    clear_pool(&I16_POOL);
+    clear_pool(&U8_POOL);
+    clear_pool(&U16_POOL);
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+fn take_test_fail_pool_return_reserve() -> bool {
+    TEST_FAIL_POOL_RETURN_RESERVE.with(|rem| {
+        let cur = rem.get();
+        if cur > 0 {
+            rem.set(cur - 1);
+            TEST_POOL_RETURN_DISCARDED.with(|d| d.set(d.get() + 1));
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(feature = "std")]
+#[inline]
+fn try_park_vec<T>(bucket: &mut Vec<Vec<T>>, v: Vec<T>, max_depth: usize) {
+    if bucket.len() >= max_depth {
+        return;
+    }
+    if bucket.len() == bucket.capacity() {
+        #[cfg(all(test, feature = "fallible-alloc"))]
+        if take_test_fail_pool_return_reserve() {
+            return;
+        }
+        if bucket.try_reserve(1).is_err() {
+            return;
+        }
+    }
+    bucket.push(v);
+}
+
 /// An element type that has a per-thread free list.
 ///
 /// Sealed by being `pub(crate)`: the two implementors are the two buffers C
@@ -143,6 +245,10 @@ pub(crate) trait Pooled: Copy + Default + Sized + 'static {
     /// left, not zero. When the class is empty this allocates the class size
     /// exactly, so the buffer it returns can be parked and re-used as-is.
     fn take_pooled(min_cap: usize) -> Vec<Self>;
+    /// Fallible twin of [`Self::take_pooled`] that guarantees capacity `>= min_cap`
+    /// on both `std` and `no_std`, returning `EncodeError::AllocFailed` under
+    /// `fallible-alloc` when reservation fails.
+    fn try_take_pooled(min_cap: usize) -> Result<Vec<Self>, svtav1_types::EncodeError>;
     /// Park `v` in its size class if there is room, else drop it. Does NOT
     /// clear: keeping the high-water length is what lets `grown_out` re-use a
     /// buffer with no `memset` at all (see [`PoolVec::recycled_dirty`]).
@@ -172,6 +278,30 @@ macro_rules! impl_pooled {
                 let _ = min_cap;
                 Vec::new()
             }
+            fn try_take_pooled(min_cap: usize) -> Result<Vec<Self>, svtav1_types::EncodeError> {
+                if min_cap == 0 {
+                    return Ok(Vec::new());
+                }
+                #[cfg(feature = "std")]
+                {
+                    let class = class_for_request(min_cap);
+                    if class < CLASS_COUNT
+                        && let Ok(Some(v)) = $pool.try_with(|p| p.borrow_mut()[class].pop())
+                    {
+                        return Ok(v);
+                    }
+                    let cap = if class < CLASS_COUNT {
+                        1usize << class
+                    } else {
+                        min_cap
+                    };
+                    return svtav1_types::try_with_capacity![cap];
+                }
+                #[cfg(not(feature = "std"))]
+                {
+                    svtav1_types::try_with_capacity![min_cap]
+                }
+            }
             #[cfg_attr(feature = "std", allow(unused_mut))]
             fn give_pooled(mut v: Vec<Self>) {
                 #[cfg(feature = "std")]
@@ -185,11 +315,10 @@ macro_rules! impl_pooled {
                         return;
                     }
                     let _ = $pool.try_with(|p| {
-                        if let Ok(mut p) = p.try_borrow_mut()
-                            && p[class].len()
-                                < pool_depth(class, core::mem::size_of::<Self>().trailing_zeros())
-                        {
-                            p[class].push(v);
+                        if let Ok(mut p) = p.try_borrow_mut() {
+                            let depth =
+                                pool_depth(class, core::mem::size_of::<Self>().trailing_zeros());
+                            try_park_vec(&mut p[class], v, depth);
                         }
                     });
                 }
@@ -234,6 +363,21 @@ impl<T: Pooled> PoolVec<T> {
         PoolVec(v)
     }
 
+    /// Fallible twin of [`Self::pooled`] that guarantees capacity `>= min_cap`
+    /// on both `std` and `no_std`.
+    pub(crate) fn try_pooled(min_cap: usize) -> Result<Self, svtav1_types::EncodeError> {
+        let mut v = T::try_take_pooled(min_cap)?;
+        v.clear();
+        Ok(PoolVec(v))
+    }
+
+    /// Fallible pooled buffer of `len` zeros (`capacity >= len` guaranteed).
+    pub(crate) fn try_zeroed(len: usize) -> Result<Self, svtav1_types::EncodeError> {
+        let mut v = Self::try_pooled(len)?;
+        v.0.resize(len, T::default());
+        Ok(v)
+    }
+
     /// A recycled buffer WITHOUT clearing it: its length and contents are
     /// whatever its previous user left behind.
     ///
@@ -249,6 +393,11 @@ impl<T: Pooled> PoolVec<T> {
     /// (0x5A5A5A5A instead of zero) that left identity_full_8bit at 1100/1100.
     pub(crate) fn recycled_dirty(min_cap: usize) -> Self {
         PoolVec(T::take_pooled(min_cap))
+    }
+
+    /// Fallible twin of [`Self::recycled_dirty`].
+    pub(crate) fn try_recycled_dirty(min_cap: usize) -> Result<Self, svtav1_types::EncodeError> {
+        Ok(PoolVec(T::try_take_pooled(min_cap)?))
     }
 
     /// Leave the pool: the buffer becomes an ordinary owned `Vec`.
@@ -344,6 +493,18 @@ pub(crate) fn dirty_pool<T: Pooled>(n: usize) -> PoolVec<T> {
         v.truncate(n);
     }
     v
+}
+
+/// Fallible twin of [`dirty_pool`] that guarantees `Err(AllocFailed)` under
+/// `fallible-alloc` when reservation fails.
+pub(crate) fn try_dirty_pool<T: Pooled>(n: usize) -> Result<PoolVec<T>, svtav1_types::EncodeError> {
+    let mut v = PoolVec::try_recycled_dirty(n)?;
+    if v.len() < n {
+        v.resize(n, T::default());
+    } else {
+        v.truncate(n);
+    }
+    Ok(v)
 }
 
 /// A pooled buffer of `n` zeros — the pooled `vec![T::default(); n]`.
@@ -499,5 +660,48 @@ mod tests {
         // 256: a 4096-element `i32` class holds 64 buffers, not 256.
         assert_eq!(pool_depth(class_for_request(4096), 2), 64);
         assert_eq!(pool_depth(20, 2), 4, "huge classes keep the floor only");
+    }
+
+    #[cfg(feature = "fallible-alloc")]
+    #[test]
+    fn pool_vec_fallible_constructors_report_alloc_failed() {
+        for err in [
+            PoolVec::<u8>::try_zeroed(usize::MAX).unwrap_err(),
+            PoolVec::<i32>::try_pooled(usize::MAX).unwrap_err(),
+            PoolVec::<u8>::try_recycled_dirty(usize::MAX).unwrap_err(),
+        ] {
+            assert!(
+                matches!(err, svtav1_types::EncodeError::AllocFailed { .. }),
+                "expected AllocFailed, got {err:?}"
+            );
+        }
+        let z = PoolVec::<u8>::try_zeroed(32).expect("small fallible pooled buffer");
+        assert_eq!(z.len(), 32);
+        assert!(z.iter().all(|&b| b == 0));
+    }
+
+    #[cfg(all(feature = "std", feature = "fallible-alloc"))]
+    #[test]
+    fn give_pooled_discards_without_allocating_when_bucket_reserve_fails() {
+        std::thread::spawn(|| {
+            let class = class_for_request(4096);
+            arm_test_fail_pool_return_reserve(1);
+            let v = PoolVec::<u8>::try_zeroed(4096).expect("cold fallible take");
+            drop(v);
+            assert_eq!(
+                take_test_pool_return_discarded(),
+                1,
+                "failed return reservation must discard the buffer without allocating"
+            );
+            let len_after_discard = U8_POOL.with(|p| p.borrow()[class].len());
+            assert_eq!(len_after_discard, 0);
+
+            let v2 = PoolVec::<u8>::try_zeroed(4096).expect("healthy retry take");
+            drop(v2);
+            let len_after_park = U8_POOL.with(|p| p.borrow()[class].len());
+            assert_eq!(len_after_park, 1);
+        })
+        .join()
+        .expect("cold thread test join");
     }
 }

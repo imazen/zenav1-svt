@@ -10,6 +10,15 @@
 
 # Native 10-bit input (real u16 source) — port map (issue #6)
 
+**2026-11-30 correction:** native 10-bit 4:4:4 input is now exposed as
+`EncodePipeline::try_encode_frame_444_hbd` (full-resolution u16 chroma), and
+`identity_run` uses it for `SVT_CHROMA=444 SVTAV1_HBD_SRC=1`. This was the
+root cause of the Ratchet `grad_64_b10_q35_p6_t3` MDS0 mismatch: the harness
+had been reaching the u8 4:4:4 entry, so the funnel saw `src10 == src8 << 2`
+rather than the file's low bits. With the native entry the witness's first
+MDS0 rows and emitted OBU are byte-identical to Ratchet C. The chunk records
+below predate that entry and still describe the 4:2:0/monochrome landings.
+
 **2026-09-07 correction:** the historical 64-alignment requirement below no
 longer describes the implementation. Both native level producers support partial
 superblocks. Native monochrome now pads both source representations consistently

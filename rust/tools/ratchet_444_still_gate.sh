@@ -44,18 +44,22 @@ C_BIN=$(cat "$HERE/capture_c_trace/.selected.ratchet")
 pass=0; refused=0; differs=0; decfail=0; total=0
 
 run_cell() {
-    local label=$1 content=$2 w=$3 h=$4 bd=$5 qp=$6 preset=$7 tune=$8
+    local label=$1 content=$2 w=$3 h=$4 bd=$5 qp=$6 preset=$7 tune=$8 vb=${9:-}
     local d="$work/$label"
     mkdir -p "$d"
     total=$((total + 1))
 
     local -a env_args=("SVT_ORACLE=ratchet" "SVT_CHROMA=444" "SVT_TRACE_OUT=/dev/null" "SVTAV1_BD=$bd" "SVT_FORK_TUNE=$tune")
+    if [[ -n "$vb" ]]; then
+        env_args+=("SVT_FORK_ENABLE_VARIANCE_BOOST=$vb")
+    fi
+    local -a rs_extra=("SVTAV1_FINAL_RECON=$d/enc.yuv")
     if [[ "$bd" -eq 10 ]]; then
-        env_args+=("SVTAV1_HBD_SRC=1")
+        rs_extra+=("SVTAV1_HBD_SRC=1")
     fi
 
     local rc=0
-    env "${env_args[@]}" "$ID_BIN" "$content" "$w" "$h" "$qp" "$preset" "$d/rs" >"$d/rs.log" 2>&1 || rc=$?
+    env "${env_args[@]}" "${rs_extra[@]}" "$ID_BIN" "$content" "$w" "$h" "$qp" "$preset" "$d/rs" >"$d/rs.log" 2>&1 || rc=$?
     if [[ "$rc" -eq 3 ]]; then
         printf '  REFUSED  %-32s\n' "$label"
         refused=$((refused + 1))
@@ -78,13 +82,51 @@ run_cell() {
         return
     fi
 
+    if ! python3 - "$d/rs.obu" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+pos = 0
+while pos < len(b):
+    hdr = b[pos]; pos += 1
+    obu_type = (hdr >> 3) & 0xF
+    if (hdr >> 2) & 1: pos += 1
+    if (hdr >> 1) & 1:
+        sz = 0; sh = 0
+        while True:
+            x = b[pos]; pos += 1; sz |= (x & 0x7F) << sh
+            if not (x & 0x80): break
+            sh += 7
+    else:
+        sz = len(b) - pos
+    payload = b[pos:pos+sz]; pos += sz
+    if obu_type == 1:
+        bits = "".join(f"{x:08b}" for x in payload)
+        idx = [0]
+        def rd(n):
+            v = int(bits[idx[0]:idx[0]+n], 2); idx[0] += n; return v
+        prof = rd(3); still = rd(1); red = rd(1); _lvl = rd(5)
+        fbw = rd(4); fbh = rd(4)
+        _mw = rd(fbw + 1) + 1; _mh = rd(fbh + 1) + 1
+        use_128 = rd(1)
+        assert prof == 1 and still == 1 and red == 1 and use_128 == 0, (prof, still, red, use_128)
+        sys.exit(0)
+raise SystemExit("missing OBU_SEQUENCE_HEADER")
+PY
+    then
+        printf '  SH_FAIL  %-32s\n' "$label"
+        differs=$((differs + 1))
+        return
+    fi
+
     if ! "$AOMDEC" --rawvideo --output-bit-depth="$bd" -o "$d/aom.yuv" "$d/rs.obu" >"$d/aom.log" 2>&1; then
         printf '  AOM_FAIL %-32s\n' "$label"
         decfail=$((decfail + 1))
         return
     fi
-    if ! "$DAV1D" -i "$d/rs.obu" -o "$d/dav.yuv" >"$d/dav.log" 2>&1 || ! cmp -s "$d/aom.yuv" "$d/dav.yuv"; then
-        printf '  DAV_MISMATCH %-28s\n' "$label"
+    if ! "$DAV1D" -i "$d/rs.obu" -o "$d/dav.yuv" >"$d/dav.log" 2>&1 \
+        || ! cmp -s "$d/enc.yuv" "$d/aom.yuv" \
+        || ! cmp -s "$d/aom.yuv" "$d/dav.yuv"; then
+        printf '  RECON_MISMATCH %-26s\n' "$label"
         decfail=$((decfail + 1))
         return
     fi
@@ -101,6 +143,7 @@ for bd in 8 10; do
     run_cell "grad_64_b${bd}_q0_p6_t1" "gradient" 64 64 "$bd" 0 6 1
     run_cell "grad_70x66_b${bd}_q30_p2_t1" "gradient" 70 66 "$bd" 30 2 1
     run_cell "photo_256_b${bd}_q35_p0_t3" "crop:$PHOTO" 256 256 "$bd" 35 0 3
+    run_cell "photo_512x384_b${bd}_q55_p1_t1_vb0" "crop:$PHOTO" 512 384 "$bd" 55 1 1 0
 done
 
 iqa_fail=0

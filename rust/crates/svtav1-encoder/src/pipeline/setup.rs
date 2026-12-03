@@ -92,6 +92,8 @@ impl EncodePipeline {
             enc_pic: crate::port_picstruct::EncCtxPicParams::default(),
             mg_map: crate::port_picstruct::MiniGopMap::for_sequence(hierarchical_levels),
             mrp_ctrls: crate::port_picstruct::MrpCtrls::default(),
+            #[cfg(all(test, feature = "fallible-alloc"))]
+            test_fail_multi_uv_alloc: None,
             speed_config: SpeedConfig::from_native_preset(
                 crate::speed_config::NativePreset::new(preset).unwrap(),
             ),
@@ -274,7 +276,31 @@ impl EncodePipeline {
         };
         self.reference = reference;
         self.hdr = HdrForkConfig::defaults_for(reference, mode);
+        self.refresh_derived_sb_size();
         self
+    }
+
+    /// Recompute `derived_sb_size` from current pipeline configuration and
+    /// resolve active `sb_size` / `sb128_fallback` against `sb_size_override`.
+    pub(super) fn refresh_derived_sb_size(&mut self) {
+        let sb_inputs = crate::sb128_geom::SbSizeInputs {
+            qp: self.rc_config.qp,
+            allintra: self.gop.intra_period == 1,
+            variance_boost: self.hdr.enable_variance_boost,
+            yuv444: self.chroma_format == Some(svtav1_types::chroma::ChromaFormat::Yuv444),
+            ..Default::default()
+        };
+        let derived = crate::sb128_geom::derive_super_block_size(
+            self.width as usize,
+            self.height as usize,
+            self.speed_config.preset as i8,
+            &sb_inputs,
+        );
+        self.derived_sb_size = derived;
+        let (sb_size, fell_back) =
+            Self::resolve_sb_size(derived, self.sb_size_override, self.speed_config.preset);
+        self.sb_size = sb_size;
+        self.sb128_fallback = fell_back;
     }
 
     /// Pin the superblock size instead of deriving it (`SVTAV1_SB`).
@@ -283,10 +309,7 @@ impl EncodePipeline {
     /// what to ASK for, not what to bypass.
     pub fn with_sb_size(mut self, sb: Option<usize>) -> Self {
         self.sb_size_override = sb;
-        let (sb_size, fell_back) =
-            Self::resolve_sb_size(self.derived_sb_size, sb, self.speed_config.preset);
-        self.sb_size = sb_size;
-        self.sb128_fallback = fell_back;
+        self.refresh_derived_sb_size();
         self
     }
 
@@ -321,24 +344,7 @@ impl EncodePipeline {
         self.width = dims.aligned_w as u32;
         self.height = dims.aligned_h as u32;
         // The SB derivation keys off the ALIGNED dims, which just changed.
-        let sb_inputs = crate::sb128_geom::SbSizeInputs {
-            qp: self.rc_config.qp,
-            allintra: self.gop.intra_period == 1,
-            ..Default::default()
-        };
-        self.derived_sb_size = crate::sb128_geom::derive_super_block_size(
-            dims.aligned_w,
-            dims.aligned_h,
-            self.speed_config.preset as i8,
-            &sb_inputs,
-        );
-        let (sb_size, fell_back) = Self::resolve_sb_size(
-            self.derived_sb_size,
-            self.sb_size_override,
-            self.speed_config.preset,
-        );
-        self.sb_size = sb_size;
-        self.sb128_fallback = fell_back;
+        self.refresh_derived_sb_size();
         self
     }
 
@@ -466,6 +472,7 @@ impl EncodePipeline {
     pub fn with_chroma_420(mut self, enabled: bool) -> Self {
         self.chroma_420 = enabled;
         self.chroma_format = enabled.then_some(svtav1_types::chroma::ChromaFormat::Yuv420);
+        self.refresh_derived_sb_size();
         self
     }
 
@@ -494,20 +501,10 @@ impl EncodePipeline {
     ) -> Self {
         self.chroma_format = format;
         self.chroma_420 = format == Some(svtav1_types::chroma::ChromaFormat::Yuv420);
-        if format == Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
-            // Full-resolution chroma uses 64x64 superblocks — C's force is
-            // unconditional and AFTER the resolution/preset ladder
-            // (enc_handle.c:4158-4160, f67a0f74: "at most four 32x32 chroma
-            // transforms per coding block"), so a frame that would derive
-            // 128 at 4:2:0 derives 64 here. An explicit `with_sb_size(128)`
-            // still refuses at the encode envelope rather than silently
-            // degrading.
-            if self.sb_size_override.is_none() {
-                self.sb_size = 64;
-                self.derived_sb_size = 64;
-                self.sb128_fallback = false;
-            }
-        }
+        // Keep `derived_sb_size` current even when an explicit `sb_size_override`
+        // is active, so clearing the override later restores the true derived
+        // 4:4:4 (`64`) or 4:2:0 (`64`/`128`) size instead of stale state.
+        self.refresh_derived_sb_size();
         self
     }
 
