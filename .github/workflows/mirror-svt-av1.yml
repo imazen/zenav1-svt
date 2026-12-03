@@ -36,6 +36,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     steps:
       - name: Mirror gitlab SVT-AV1 -> imazen/zenav1-svt-c (heads no-prune, tags prune)

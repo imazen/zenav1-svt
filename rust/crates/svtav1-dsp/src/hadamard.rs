@@ -1260,11 +1260,10 @@ pub fn aom_highbd_hadamard_32x32(src_diff: &[i16], src_stride: usize, coeff: &mu
 
 /// C `svt_aom_satd_c` (common_dsp_rtcd.c:48): sum of absolute coefficients.
 pub fn aom_satd(coeff: &[i32]) -> i32 {
-    // The AVX2 vector loop consumes 32 coefficients per iteration. Keep
-    // small blocks on the original core; dispatch overhead loses at 4x4.
-    #[cfg(target_arch = "x86_64")]
+    // Vector loops consume 16/32 coefficients per iteration. Keep small
+    // blocks on the original core; dispatch overhead loses at 4x4.
     if coeff.len() >= 32 {
-        return incant!(aom_satd_impl(coeff), [v3, scalar]);
+        return incant!(aom_satd_impl(coeff), [v3, neon, scalar]);
     }
     aom_satd_core(coeff)
 }
@@ -1280,7 +1279,35 @@ fn aom_satd_impl_v3(_token: X64V3Token, coeff: &[i32]) -> i32 {
     aom_satd_core(coeff)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "aarch64")]
+#[arcane]
+fn aom_satd_impl_neon(_token: NeonToken, coeff: &[i32]) -> i32 {
+    let mut acc0 = vdupq_n_s32(0);
+    let mut acc1 = vdupq_n_s32(0);
+    let mut acc2 = vdupq_n_s32(0);
+    let mut acc3 = vdupq_n_s32(0);
+    let (chunks16, rest16) = coeff.as_chunks::<16>();
+    for ch in chunks16 {
+        acc0 = vaddq_s32(acc0, vabsq_s32(vld1q_s32(ch[0..4].try_into().unwrap())));
+        acc1 = vaddq_s32(acc1, vabsq_s32(vld1q_s32(ch[4..8].try_into().unwrap())));
+        acc2 = vaddq_s32(acc2, vabsq_s32(vld1q_s32(ch[8..12].try_into().unwrap())));
+        acc3 = vaddq_s32(acc3, vabsq_s32(vld1q_s32(ch[12..16].try_into().unwrap())));
+    }
+    let mut acc = vaddq_s32(vaddq_s32(acc0, acc1), vaddq_s32(acc2, acc3));
+    if rest16.is_empty() {
+        return vaddvq_s32(acc);
+    }
+    let (chunks4, rest) = rest16.as_chunks::<4>();
+    for ch in chunks4 {
+        acc = vaddq_s32(acc, vabsq_s32(vld1q_s32(ch)));
+    }
+    let mut sum = vaddvq_s32(acc);
+    for &c in rest {
+        sum += c.abs();
+    }
+    sum
+}
+
 fn aom_satd_impl_scalar(_token: ScalarToken, coeff: &[i32]) -> i32 {
     aom_satd_core(coeff)
 }
@@ -1288,14 +1315,7 @@ fn aom_satd_impl_scalar(_token: ScalarToken, coeff: &[i32]) -> i32 {
 /// Sum absolute i32 coefficients in i64, preserving values beyond C's i32 SATD.
 /// In particular, i32::MIN contributes 2^31 rather than overflowing its abs.
 pub fn sum_abs_coeffs_wide(coeff: &[i32]) -> i64 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        incant!(sum_abs_coeffs_wide_impl(coeff), [v3, scalar])
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        sum_abs_coeffs_wide_core(coeff)
-    }
+    incant!(sum_abs_coeffs_wide_impl(coeff), [v3, neon, scalar])
 }
 
 #[inline(always)]
@@ -1309,7 +1329,50 @@ fn sum_abs_coeffs_wide_impl_v3(_token: X64V3Token, coeff: &[i32]) -> i64 {
     sum_abs_coeffs_wide_core(coeff)
 }
 
-#[cfg(target_arch = "x86_64")]
+/// ARMv8 `vabsq_s32(i32::MIN)` wraps to `0x8000_0000`, which reinterpreted as
+/// `u32` via `vreinterpretq_u32_s32` equals `2^31 = i32::MIN.unsigned_abs()`
+/// exact before `vpadalq_u32` widens into `uint64x2_t`.
+#[cfg(target_arch = "aarch64")]
+#[arcane]
+fn sum_abs_coeffs_wide_impl_neon(_token: NeonToken, coeff: &[i32]) -> i64 {
+    let mut acc0 = vdupq_n_u64(0);
+    let mut acc1 = vdupq_n_u64(0);
+    let mut acc2 = vdupq_n_u64(0);
+    let mut acc3 = vdupq_n_u64(0);
+    let (chunks16, rest16) = coeff.as_chunks::<16>();
+    for ch in chunks16 {
+        acc0 = vpadalq_u32(
+            acc0,
+            vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(ch[0..4].try_into().unwrap()))),
+        );
+        acc1 = vpadalq_u32(
+            acc1,
+            vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(ch[4..8].try_into().unwrap()))),
+        );
+        acc2 = vpadalq_u32(
+            acc2,
+            vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(ch[8..12].try_into().unwrap()))),
+        );
+        acc3 = vpadalq_u32(
+            acc3,
+            vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(ch[12..16].try_into().unwrap()))),
+        );
+    }
+    let mut acc = vaddq_u64(vaddq_u64(acc0, acc1), vaddq_u64(acc2, acc3));
+    if rest16.is_empty() {
+        return vaddvq_u64(acc) as i64;
+    }
+    let (chunks4, rest) = rest16.as_chunks::<4>();
+    for ch in chunks4 {
+        acc = vpadalq_u32(acc, vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(ch))));
+    }
+    let mut sum = vaddvq_u64(acc);
+    for &c in rest {
+        sum += u64::from(c.unsigned_abs());
+    }
+    sum as i64
+}
+
 fn sum_abs_coeffs_wide_impl_scalar(_token: ScalarToken, coeff: &[i32]) -> i64 {
     sum_abs_coeffs_wide_core(coeff)
 }

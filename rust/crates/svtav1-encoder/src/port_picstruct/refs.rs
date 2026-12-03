@@ -600,7 +600,7 @@ pub struct RpsBranchUnsupported {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RpsError {
     /// A prediction-structure branch this port has not translated, or one C
-    /// itself rejects (`Unsupported MG structure!`, `pd_process.c:3484`).
+    /// itself rejects (`Unsupported MG structure!` + `exit(0)`, `pd_process.c:3481`).
     UnsupportedBranch {
         /// `pcs->hierarchical_levels` of the refused picture.
         hierarchical_levels: u8,
@@ -609,9 +609,10 @@ pub enum RpsError {
     },
     /// A `(temporal_layer, pic_idx)` pair the branch's table does not cover.
     ///
-    /// C logs `Error in MG indexing - HL%d, temporal layer %d` here and then
-    /// **falls through with the previous picture's `ref_dpb_index`**, so it
-    /// emits an RPS built from stale slots. This port refuses instead.
+    /// C logs `Error in MG indexing` or `Unexpected temporal_layer`
+    /// (`pd_process.c:2128-3474`) here and then **falls through with stale
+    /// `ref_dpb_index` / `show_existing_frame`**, so it emits an RPS built
+    /// from stale slots. This port refuses instead.
     MiniGopIndex {
         /// `pcs->hierarchical_levels` of the refused picture.
         hierarchical_levels: u8,

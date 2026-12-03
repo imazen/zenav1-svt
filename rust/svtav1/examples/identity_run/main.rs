@@ -591,11 +591,14 @@ fn main() {
     let (y, y10) = (y_in, y10_in);
 
     let obu = if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
-        // `SVT_CHROMA=444`: the port's Yuv444 arm (8-bit only — a bd10 cell
-        // is refused inside the envelope check with the named gap, the same
-        // answer the multi-frame arm gives).
         pipeline = pipeline.with_chroma_format(Some(fmt));
-        unwrap_or_refuse(pipeline.try_encode_frame_444(&y, &u, &v, y_stride))
+        if hbd_src {
+            // Native-bd10 4:4:4: the u8 entry would silently discard the low
+            // two bits before the bd10 MD funnel could read them.
+            unwrap_or_refuse(pipeline.try_encode_frame_444_hbd(&y10, &u10, &v10, y_stride))
+        } else {
+            unwrap_or_refuse(pipeline.try_encode_frame_444(&y, &u, &v, y_stride))
+        }
     } else if hbd_src {
         // Task #6: the native-10-bit entry points — the port sees the SAME
         // real u16 samples written to the .yuv the C oracle reads.

@@ -454,6 +454,24 @@ pub fn cfl_luma_subsampling_420(
     }
 }
 
+/// C `svt_cfl_luma_subsampling_444_lbd_c` (intra_prediction.c:418-428): no
+/// decimation at 4:4:4 — each luma pel widens to Q3 (`input << 3`) at the
+/// chroma resolution.
+pub fn cfl_luma_subsampling_444(
+    luma: &[u8],
+    luma_stride: usize,
+    output_q3: &mut [i16],
+    width: usize,
+    height: usize,
+) {
+    for j in 0..height {
+        let out_row = j * CFL_BUF_LINE;
+        for i in 0..width {
+            output_q3[out_row + i] = (luma[j * luma_stride + i] as i16) << 3;
+        }
+    }
+}
+
 /// Subtract the DC (average) from the Q3 luma buffer to get AC-only values.
 pub fn cfl_subtract_average(pred_buf_q3: &mut [i16], width: usize, height: usize) {
     let mut sum: i32 = 0;

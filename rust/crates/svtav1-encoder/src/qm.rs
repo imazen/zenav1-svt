@@ -85,6 +85,32 @@ pub fn still_get_qmlevel(qindex: i32, min: i32, max: i32) -> i32 {
     (result.round() as i32).clamp(min, max)
 }
 
+/// C `svt_av1_still_get_chroma_qmlevel_444` (Ratchet
+/// md_config_process.c:218): full-resolution chroma uses a steeper level
+/// ladder than subsampled chroma, clipped to the configured bounds.
+pub fn still_get_chroma_qmlevel_444(qindex: i32, min: i32, max: i32) -> i32 {
+    let level = if qindex <= 12 {
+        10
+    } else if qindex <= 24 {
+        9
+    } else if qindex <= 32 {
+        8
+    } else if qindex <= 36 {
+        7
+    } else if qindex <= 44 {
+        6
+    } else if qindex <= 48 {
+        5
+    } else if qindex <= 56 {
+        4
+    } else if qindex <= 88 {
+        3
+    } else {
+        2
+    };
+    level.clamp(min, max)
+}
+
 /// (wt, iwt) slices for (qm level, chroma?, C TxSize index), or None when
 /// the level is identity (15) — callers then use the non-QM kernels.
 /// The C plane class is `c >= 1` — U and V share the chroma tables.
@@ -113,7 +139,14 @@ pub fn qm_slices(
 /// the exact remap `dst[y * width + x] = src[scan[x * height + y]]` using
 /// the DCT_DCT scan order. Self-aliased sizes use the adjusted size's
 /// matrix. Returns `None` for identity level 15.
-pub fn qmpsnr_weights(level: usize, is_chroma: bool, c_tx: usize) -> Option<alloc::vec::Vec<u8>> {
+/// Stack-buffer variant of [`qmpsnr_weights`] filling `out[..width * height]`
+/// without heap allocation (`width * height <= 1024`).
+pub fn qmpsnr_weights_into(
+    level: usize,
+    is_chroma: bool,
+    c_tx: usize,
+    out: &mut [u8; 1024],
+) -> Option<usize> {
     if level >= NUM_QM_LEVELS - 1 {
         return None;
     }
@@ -126,13 +159,18 @@ pub fn qmpsnr_weights(level: usize, is_chroma: bool, c_tx: usize) -> Option<allo
     // order therefore belongs to `adj`, not to the caller's original size:
     // TX_64X64/64X32/32X64 all reuse the TX_32X32 scan-position remap.
     let scan = crate::entropy::scan_tables::scan(adj, 0);
-    let mut out = alloc::vec![0u8; width * height];
     for y in 0..height {
         for x in 0..width {
             out[y * width + x] = wt[usize::from(scan[x * height + y])];
         }
     }
-    Some(out)
+    Some(width * height)
+}
+
+pub fn qmpsnr_weights(level: usize, is_chroma: bool, c_tx: usize) -> Option<alloc::vec::Vec<u8>> {
+    let mut buf = [0u8; 1024];
+    let len = qmpsnr_weights_into(level, is_chroma, c_tx, &mut buf)?;
+    Some(buf[..len].to_vec())
 }
 
 /// C `svt_qm_coeff_dist` (qm_psnr.h): one squared coefficient error weighted

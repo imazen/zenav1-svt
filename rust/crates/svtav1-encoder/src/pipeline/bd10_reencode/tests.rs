@@ -439,3 +439,15 @@ fn obmc_leaf_blends_edges_from_the_committed_grid() {
         8,
     );
 }
+
+#[cfg(feature = "fallible-alloc")]
+#[test]
+fn native444_snapshot_reservation_reports_allocation_failure() {
+    let error = super::native444::Native444EncDec::new(64, 64, usize::MAX)
+        .err()
+        .expect("an impossible tile snapshot reservation must be fallible");
+    assert!(matches!(
+        error.error(),
+        svtav1_types::EncodeError::AllocFailed { .. }
+    ));
+}

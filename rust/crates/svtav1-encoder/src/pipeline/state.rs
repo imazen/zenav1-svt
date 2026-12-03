@@ -543,6 +543,10 @@ pub struct EncodePipeline {
     /// `SeqPicParams`; the frame-ME site reads it for `only_l_bwd` and the
     /// `safe_limit_*` pair.
     pub(super) mrp_ctrls: crate::port_picstruct::MrpCtrls,
+    /// Test-only trigger for injecting deterministic `AllocFailed` in `fallible-alloc` tests.
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    pub(super) test_fail_multi_uv_alloc:
+        Option<alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>>,
 }
 
 /// Tighten a strided plane to `w * h` contiguous bytes.

@@ -77,6 +77,10 @@ pub struct SbSizeInputs {
     /// C `scs->allintra` (enc_handle.c:507-518) — set by `avif = true`,
     /// which the identity oracle passes.
     pub allintra: bool,
+    /// Full-resolution 4:4:4 chroma forces 64x64 superblocks unconditionally
+    /// (`enc_handle.c:4220-4222` in Ratchet: "at most four 32x32 chroma
+    /// transforms per coding block, without enlarging 4:2:0 metadata").
+    pub yuv444: bool,
 }
 
 impl Default for SbSizeInputs {
@@ -89,6 +93,7 @@ impl Default for SbSizeInputs {
             variance_boost: false,
             sframe: false,
             allintra: true,
+            yuv444: false,
         }
     }
 }
@@ -138,6 +143,12 @@ pub fn derive_super_block_size(
     // "When switch frame is on, all renditions must have same super block
     // size. See spec 5.5.1, 5.9.15." (enc_handle.c:4095-4098)
     if inputs.sframe {
+        sb = 64;
+    }
+    // "Full-resolution chroma uses 64x64 superblocks: at most four 32x32
+    // chroma transforms per coding block, without enlarging 4:2:0 metadata."
+    // (Ratchet enc_handle.c:4220-4222)
+    if inputs.yuv444 {
         sb = 64;
     }
     sb
@@ -435,6 +446,10 @@ mod tests {
             },
             SbSizeInputs {
                 sframe: true,
+                ..base
+            },
+            SbSizeInputs {
+                yuv444: true,
                 ..base
             },
         ] {

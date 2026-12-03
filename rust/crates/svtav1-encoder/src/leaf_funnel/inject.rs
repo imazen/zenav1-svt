@@ -198,7 +198,7 @@ pub(super) fn inject_candidates(
     // an out-param for the same reason `ind_uv` is: it is produced HERE, by
     // the inter injector, and consumed one stage later.
     warp_blk: &mut crate::inter_md_arm::WarpRefineBlock,
-) -> Vec<Cand> {
+) -> crate::EncodeResult<Vec<Cand>> {
     // Destructure the carriers back into the names the moved body uses, so the
     // body itself is byte-for-byte what it was inside `evaluate_leaf`.
     let frame = fx.frame;
@@ -295,11 +295,12 @@ pub(super) fn inject_candidates(
             }
         }
 
-        // Pristine v4.2.0 ranks by variance; hybrid3115 MODE0/MODE1 ranks
-        // by SAD because its added mds0_dist_type stays zero-initialized.
-        // This fast loop admits the candidates for full RD evaluation, so
-        // changing the metric changes the search set (no rate term here).
-        // See docs/PARITY-REFERENCE-AUDIT-2026-09-08.md.
+        // Mainline and ordinary Ratchet stills rank this loop by residual
+        // variance. Ratchet's complex-HVS still path sets MDS0 distortion
+        // to SSD, which selects SAD for independent UV admission. Preserve
+        // the existing Ratchet video selector, including its key frames.
+        let use_variance = frame.reference == crate::reference::SvtReference::Mainline431
+            || (frame.allintra && !frame.mds0_ssd);
         // Pooled: this fast loop runs once per leaf per UV candidate and was
         // 660,053 allocating calls on the canonical alloc cell, the largest
         // site left after the tx-pipeline buffers were pooled.
@@ -347,7 +348,7 @@ pub(super) fn inject_candidates(
                         &mut v_pred10,
                         b.bd,
                     );
-                    if frame.reference == crate::reference::SvtReference::Mainline431 {
+                    if use_variance {
                         residual_variance_hbd(&b.u_src10, cw, 0, 0, &u_pred10, cw, chh)
                             + residual_variance_hbd(&b.v_src10, cw, 0, 0, &v_pred10, cw, chh)
                     } else {
@@ -388,7 +389,7 @@ pub(super) fn inject_candidates(
                         &mut nb_v,
                         &mut v_pred,
                     );
-                    if frame.reference == crate::reference::SvtReference::Mainline431 {
+                    if use_variance {
                         let offset = ccy * fx.c_stride + ccx;
                         u64::from(svtav1_dsp::variance::variance_diff(
                             &u_pred,
@@ -481,14 +482,14 @@ pub(super) fn inject_candidates(
             let (bits, dist) = match bd10_rd.as_ref() {
                 Some(b) => {
                     let (u_out, v_out) =
-                        chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default());
+                        chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default())?;
                     (
                         u_out.bits as u64 + v_out.bits as u64,
                         u_out.dist + v_out.dist,
                     )
                 }
                 None => {
-                    let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default());
+                    let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default())?;
                     (
                         u_out.bits as u64 + v_out.bits as u64,
                         u_out.dist + v_out.dist,
@@ -501,11 +502,11 @@ pub(super) fn inject_candidates(
                 let (ub, ud, vb, vd) = match bd10_rd.as_ref() {
                     Some(b) => {
                         let (u_out, v_out) =
-                            chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default());
+                            chroma::eval_uv_hbd(cx, fx, b, uvm, uvd, TxGate::default())?;
                         (u_out.bits as u64, u_out.dist, v_out.bits as u64, v_out.dist)
                     }
                     None => {
-                        let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default());
+                        let (u_out, v_out) = chroma::eval_uv(cx, fx, uvm, uvd, TxGate::default())?;
                         (u_out.bits as u64, u_out.dist, v_out.bits as u64, v_out.dist)
                     }
                 };
@@ -1329,6 +1330,8 @@ pub(super) fn inject_candidates(
                 u_eob: 0,
                 v_eob: 0,
                 u_cul: 0,
+                u_txb_culs: [0; 4],
+                v_txb_culs: [0; 4],
                 v_cul: 0,
                 u_recon: crate::vecpool::PoolVec::new(),
                 v_recon: crate::vecpool::PoolVec::new(),
@@ -1750,6 +1753,8 @@ pub(super) fn inject_candidates(
                 u_eob: 0,
                 v_eob: 0,
                 u_cul: 0,
+                u_txb_culs: [0; 4],
+                v_txb_culs: [0; 4],
                 v_cul: 0,
                 u_recon: crate::vecpool::PoolVec::new(),
                 v_recon: crate::vecpool::PoolVec::new(),
@@ -2059,6 +2064,8 @@ pub(super) fn inject_candidates(
                     u_eob: 0,
                     v_eob: 0,
                     u_cul: 0,
+                    u_txb_culs: [0; 4],
+                    v_txb_culs: [0; 4],
                     v_cul: 0,
                     u_recon: crate::vecpool::PoolVec::new(),
                     v_recon: crate::vecpool::PoolVec::new(),
@@ -2498,6 +2505,8 @@ pub(super) fn inject_candidates(
                 u_eob: 0,
                 v_eob: 0,
                 u_cul: 0,
+                u_txb_culs: [0; 4],
+                v_txb_culs: [0; 4],
                 v_cul: 0,
                 u_recon: crate::vecpool::PoolVec::new(),
                 v_recon: crate::vecpool::PoolVec::new(),
@@ -2556,5 +2565,5 @@ pub(super) fn inject_candidates(
             });
         }
     }
-    cands
+    Ok(cands)
 }

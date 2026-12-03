@@ -23,6 +23,22 @@ impl DrCtrls {
     /// !sc_class5 row for every image, over-pruning the depth descent on
     /// screen content at M0-M2 (e1 15 instead of 200/30).
     pub fn for_preset_sc(preset: i8, sc_class5: bool) -> Self {
+        Self::for_preset_sc_impl(preset, sc_class5, false)
+    }
+
+    /// [`Self::for_preset_sc`] with the chroma-format override — Ratchet
+    /// `eb4354d81` forces `disallow_4x4 = false` at 4:4:4 (coding_unit.c:
+    /// `if (pcs->color_format == EB_YUV444) disallow_4x4 = disallow_8x8 =
+    /// false`), so small partitions stay searchable. Inert at 4:2:0.
+    pub fn for_preset_sc_fmt(preset: i8, sc_class5: bool, chroma444: bool) -> Self {
+        if chroma444 {
+            Self::for_preset_sc_impl(preset, sc_class5, true)
+        } else {
+            Self::for_preset_sc(preset, sc_class5)
+        }
+    }
+
+    fn for_preset_sc_impl(preset: i8, sc_class5: bool, chroma444: bool) -> Self {
         let level: u8 = if sc_class5 {
             match preset {
                 -3..=1 => 1,
@@ -43,7 +59,7 @@ impl DrCtrls {
         };
         Self::for_level(
             level,
-            crate::part_arm::disallow_4x4(crate::sc_detect::ScArm::Allintra, preset),
+            crate::part_arm::disallow_4x4(crate::sc_detect::ScArm::Allintra, preset) && !chroma444,
         )
     }
 
@@ -98,9 +114,12 @@ impl DrCtrls {
         sc_class5: bool,
         cli_qp: u32,
         coeff_lvl: crate::quant::CoeffLvl,
+        chroma444: bool,
     ) -> Self {
         match arm {
-            crate::sc_detect::ScArm::Allintra => Self::for_preset_sc(preset, sc_class5),
+            crate::sc_detect::ScArm::Allintra => {
+                Self::for_preset_sc_fmt(preset, sc_class5, chroma444)
+            }
             crate::sc_detect::ScArm::Video { is_islice } => {
                 // C `derive_inter_coeff_level` runs only on non-I-slices
                 // (md_config_process.c:898-903): a video I-slice keeps
@@ -163,7 +182,10 @@ impl DrCtrls {
                         _ => 10,
                     }
                 };
-                let mut c = Self::for_level(level, crate::part_arm::disallow_4x4(arm, preset));
+                let mut c = Self::for_level(
+                    level,
+                    crate::part_arm::disallow_4x4(arm, preset) && !chroma444,
+                );
                 // `q_weight` is 1 in every level the table enables, and 0 at
                 // level 0 (PD0_DEPTH_NO_RESTRICTION assigns nothing else) —
                 // where there is no deviation gate to scale anyway.

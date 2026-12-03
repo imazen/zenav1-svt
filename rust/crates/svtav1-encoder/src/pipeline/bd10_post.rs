@@ -3,6 +3,7 @@ use super::*;
 impl EncodePipeline {
     #[inline(always)]
     pub(super) fn bd10_post_pass(
+        stop: &almost_enough::StopToken,
         bit_depth: u8,
         hbd_mds: i8,
         preset: i8,
@@ -53,6 +54,8 @@ impl EncodePipeline {
         inter_md_frame: Option<crate::inter_md_arm::InterMdFrame<'_>>,
         sb_inter_lambda: Option<Vec<crate::pd0::SbInterLambda>>,
         sb_enc_rdoq: Vec<bool>,
+        encdec_luma_ready: bool,
+        uv_trellis_rates: Option<&[super::bd10_reencode::Bd10UvTrellisRates]>,
         // Signaled per-SB delta-q plan, its frame-header presence flag, and
         // the frame chroma AC deltas. The encode pass must use the same
         // quantizers the coefficient writer signals.
@@ -164,7 +167,10 @@ impl EncodePipeline {
                 // Coded-lossless color is already native full-RD: its 4x4
                 // WHT leaf/chroma paths are not representable by this
                 // level-only overlap. Keep the committed full-RD result.
-                && !coded_lossless;
+                // 4:4:4 stills run `Native444EncDec` inside the tile loop;
+                // the post-pass chroma walker is 4:2:0-shaped.
+                && !coded_lossless
+                && fmt != svtav1_types::chroma::ChromaFormat::Yuv444;
             let bd10_postpass_runs = (!bd10_full_rd || bd10_allintra_encpass)
                 && all_trees
                     .iter()
@@ -198,33 +204,12 @@ impl EncodePipeline {
                     .count();
                 eprintln!(
                     "BD10_POSTPASS runs={bd10_postpass_runs} \
-                     unsupported_sbs={unsupported}/{} edge_filter={bd10_edge_filter}",
+                     unsupported_sbs={unsupported}/{} edge_filter={bd10_edge_filter} reuse_y={encdec_luma_ready}",
                     all_trees.len()
                 );
             }
             if let Some(cq) = c_quant.as_ref().filter(|_| bd10_postpass_runs) {
                 let shift = (bit_depth - 8) as u32;
-                // Task #6 chunk 1: the REAL 10-bit source when the caller
-                // entered through `try_encode_frame_*_hbd` (so the coded
-                // levels carry the low 2 bits), else the `u8 << shift`
-                // widening this site always did.
-                // It is the SB-EXTENT-padded plane (`sb_input` / `hbd_sb_owned`
-                // at `in_stride`), not the aligned one: a straddling leaf's
-                // residual gather reads the full block width. Identical to the
-                // aligned plane on every 64-aligned frame, where
-                // `sb_input == encode_input` and `in_stride == w`.
-                let src10: alloc::vec::Vec<u16> = match hbd_sb_owned
-                    .as_ref()
-                    .map(|(y, _, _)| y)
-                    .or_else(|| hbd_source.as_ref().map(|h| &h.y))
-                {
-                    Some(y10) => {
-                        debug_assert_eq!(y10.len(), sb_input.len());
-                        *hbd_used = true;
-                        y10.clone()
-                    }
-                    None => sb_input.iter().map(|&s| (s as u16) << shift).collect(),
-                };
                 // bd10 ENCODE-PASS lambda (C `pic_full_lambda[EB_10_BIT_MD]`,
                 // assigned in `reset_enc_dec` via `svt_aom_lambda_assign(..,
                 // EB_TEN_BIT, base_q_idx, multiply_lambda = true)`,
@@ -317,55 +302,81 @@ impl EncodePipeline {
                     None
                 };
                 let sb_lambda10_pass = sb_inter_lambda.as_deref().or(sb_key_lambda10.as_deref());
-                let recon10 = bd10_reencode_luma(
-                    all_trees,
-                    sb_cols,
-                    sb_size,
-                    &tile_grid,
-                    w,
-                    h,
-                    &src10,
-                    in_stride,
-                    base_qindex,
-                    cq.rdoq_level,
-                    lambda_bd10,
-                    cq.allintra_rd_mult,
-                    matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
-                    postpass_real_ctx,
-                    bd10_edge_filter,
-                    bit_depth,
-                    qm_levels[0],
-                    qmpsnr_encode,
-                    sharpness,
-                    sharp_tx_active,
-                    hdr_fork,
-                    noise_norm_strength,
-                    // The DPB's reference pictures, whose 10-bit twin the INTER
-                    // arm predicts from. `None` on a key frame, where no leaf
-                    // can be inter.
-                    inter_md_frame.as_ref().map(|f| &f.padded_by_ref),
-                    // The encode-pass RDOQ rate table is estimated from
-                    // `pcs->md_frame_context`, seeded from the primary ref's
-                    // saved CDFs (enc_dec_process.c:2817 +
-                    // md_config_process.c:292) — same source as `fun_rates`.
-                    primary_ref_cdfs.as_deref(),
-                    &mut committed_skip,
-                    sb_qindex_plan,
-                    fh_delta_q_present,
-                    // Per-SB `full_lambda_md[EB_10_BIT_MD]` — C's encode pass
-                    // re-runs `av1_lambda_assign_md` for every superblock
-                    // (mode_decision_configure_sb), so the RDOQ lambda varies
-                    // by SB through `me_q_index - base_q_idx` even with
-                    // `delta_q_present == 0`.
-                    sb_lambda10_pass,
-                    ssim_rdmult,
-                    // Per-SB `rdoq_ctrls->enabled` — the light-PD1 encode arm
-                    // can turn RDOQ off where `pcs->rdoq_level` kept it
-                    // (`sig_deriv_enc_dec_light_pd1_default`, lpd1 > L4 →
-                    // level 0). Uniform `rdoq_level != 0` on key frames, so
-                    // the stills gates are byte-inert.
-                    Some(&sb_enc_rdoq),
-                )?;
+                let recon10 = if encdec_luma_ready {
+                    *hbd_used |= hbd_source.is_some();
+                    last_recon10_y.take().expect("live luma canvas")
+                } else {
+                    // Task #6 chunk 1: the REAL 10-bit source when the caller
+                    // entered through `try_encode_frame_*_hbd` (so the coded
+                    // levels carry the low 2 bits), else the `u8 << shift`
+                    // widening this site always did.
+                    // It is the SB-EXTENT-padded plane (`sb_input` / `hbd_sb_owned`
+                    // at `in_stride`), not the aligned one: a straddling leaf's
+                    // residual gather reads the full block width. Identical to the
+                    // aligned plane on every 64-aligned frame, where
+                    // `sb_input == encode_input` and `in_stride == w`.
+                    let src10: alloc::vec::Vec<u16> = match hbd_sb_owned
+                        .as_ref()
+                        .map(|(y, _, _)| y)
+                        .or_else(|| hbd_source.as_ref().map(|h| &h.y))
+                    {
+                        Some(y10) => {
+                            debug_assert_eq!(y10.len(), sb_input.len());
+                            *hbd_used = true;
+                            y10.clone()
+                        }
+                        None => sb_input.iter().map(|&s| (s as u16) << shift).collect(),
+                    };
+                    bd10_reencode_luma(
+                        all_trees,
+                        sb_cols,
+                        sb_size,
+                        &tile_grid,
+                        w,
+                        h,
+                        &src10,
+                        in_stride,
+                        base_qindex,
+                        cq.rdoq_level,
+                        lambda_bd10,
+                        cq.allintra_rd_mult,
+                        matches!(sc_arm, crate::sc_detect::ScArm::Allintra),
+                        postpass_real_ctx,
+                        bd10_edge_filter,
+                        bit_depth,
+                        qm_levels[0],
+                        qmpsnr_encode,
+                        sharpness,
+                        sharp_tx_active,
+                        hdr_fork,
+                        noise_norm_strength,
+                        // The DPB's reference pictures, whose 10-bit twin the INTER
+                        // arm predicts from. `None` on a key frame, where no leaf
+                        // can be inter.
+                        inter_md_frame.as_ref().map(|f| &f.padded_by_ref),
+                        // The encode-pass RDOQ rate table is estimated from
+                        // `pcs->md_frame_context`, seeded from the primary ref's
+                        // saved CDFs (enc_dec_process.c:2817 +
+                        // md_config_process.c:292) — same source as `fun_rates`.
+                        primary_ref_cdfs.as_deref(),
+                        &mut committed_skip,
+                        sb_qindex_plan,
+                        fh_delta_q_present,
+                        // Per-SB `full_lambda_md[EB_10_BIT_MD]` — C's encode pass
+                        // re-runs `av1_lambda_assign_md` for every superblock
+                        // (mode_decision_configure_sb), so the RDOQ lambda varies
+                        // by SB through `me_q_index - base_q_idx` even with
+                        // `delta_q_present == 0`.
+                        sb_lambda10_pass,
+                        ssim_rdmult,
+                        // Per-SB `rdoq_ctrls->enabled` — the light-PD1 encode arm
+                        // can turn RDOQ off where `pcs->rdoq_level` kept it
+                        // (`sig_deriv_enc_dec_light_pd1_default`, lpd1 > L4 →
+                        // level 0). Uniform `rdoq_level != 0` on key frames, so
+                        // the stills gates are byte-inert.
+                        Some(&sb_enc_rdoq),
+                    )?
+                };
                 // bd10 CHROMA re-encode (task #94): recompute chroma levels at
                 // bd10 too — the luma pass above leaves chroma at the u8 MD
                 // decision, which diverges on content whose subsampled chroma
@@ -422,7 +433,9 @@ impl EncodePipeline {
                         (u10, v10)
                     };
                     let uv10 = bd10_reencode_chroma(
+                        stop,
                         all_trees,
+                        uv_trellis_rates,
                         sb_cols,
                         sb_size,
                         &tile_grid,
@@ -482,7 +495,11 @@ impl EncodePipeline {
                     }
                     *last_recon10_uv = Some((cu, cv));
                 }
-                *last_recon10_y = Some(recon10[..w * h].to_vec());
+                *last_recon10_y = Some(if encdec_luma_ready {
+                    recon10
+                } else {
+                    recon10[..w * h].to_vec()
+                });
             }
             // At hbd_md == 0 (non-I-slice, enc_mode > M5 — the `is_key`/`is_base`
             // terms C encodes in `pcs->hbd_md`, TRACED 2026-09-18) C's mode

@@ -982,6 +982,21 @@ fn finer_tile_search_wiener<P: LrPixel>(
     err
 }
 
+/// AV1 chroma subsampling shift for the supported 4:2:0/4:4:4 LR surfaces.
+/// Search planes are tightly cropped, so a chroma plane covering the luma
+/// true area is 4:4:4. Apply/boundary planes are strided canvases, where a
+/// chroma stride equal to the luma stride is 4:4:4.
+fn lr_search_ss<P>(luma_len_extent: usize, chroma: &[P]) -> i32 {
+    if chroma.len() >= luma_len_extent {
+        0
+    } else {
+        1
+    }
+}
+fn lr_canvas_ss(stride_y: usize, stride_uv: usize) -> i32 {
+    if stride_uv >= stride_y { 0 } else { 1 }
+}
+
 /// The full C-exact still-frame restoration search. `recon_*` are the
 /// POST-CDEF planes, `src_*` the source planes (tight buffers, stride = the
 /// plane width). `rdmult` is `x->rdmult` = the unweighted kf lambda.
@@ -1161,17 +1176,22 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
     for plane in 0..3usize {
         crate::stop_check(stop)?;
         let is_uv = plane > 0;
-        let ss = i32::from(is_uv);
+        let (src, recon) = match plane {
+            0 => (src_y, recon_y),
+            1 => (src_u, recon_u),
+            _ => (src_v, recon_v),
+        };
+        let ss = if is_uv { lr_search_ss(w * h, src) } else { 0 };
         // C whole_frame_rect (restoration.c:58-59): the plane rect is the
-        // TRUE luma dims for Y and ROUND_POWER_OF_TWO (= CEILING (x+1)>>1) for
+        // TRUE luma dims for Y and ROUND_POWER_OF_TWO (= CEILING shift) for
         // chroma. `w`/`h` here are the TRUE dims (the caller feeds tight
         // true/ceil buffers extracted from the aligned-strided recon so the
         // search touches only the true region + edge replication, exactly as
         // C's extend_frame does — task #95 goal 1, odd true dims). For even
-        // (8-aligned) true dims ceiling == floor, so every existing cell is
-        // byte-neutral.
+        // (8-aligned) true dims ceiling == floor, so every existing 4:2:0
+        // cell is byte-neutral; at 4:4:4 the shift is zero.
         let (pw, ph) = if is_uv {
-            (w.div_ceil(2), h.div_ceil(2))
+            (w.div_ceil(1usize << ss), h.div_ceil(1usize << ss))
         } else {
             (w, h)
         };
@@ -1182,11 +1202,6 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
             planes.push(PlaneRest::none(unit_size, hunits, vunits));
             continue;
         }
-        let (src, recon) = match plane {
-            0 => (src_y, recon_y),
-            1 => (src_u, recon_u),
-            _ => (src_v, recon_v),
-        };
         let wiener_win = if plane == 0 {
             wn_luma
         } else {
@@ -1640,10 +1655,14 @@ pub fn save_lr_boundaries_bd<P: LrPixel>(
     let mut out = alloc::vec::Vec::new();
     for plane in 0..3usize {
         let is_uv = plane > 0;
-        let ss = i32::from(is_uv);
-        // C whole_frame_rect: ROUND_POWER_OF_TWO (= CEILING) for chroma.
+        let ss = if is_uv {
+            lr_canvas_ss(stride_y, stride_uv)
+        } else {
+            0
+        };
+        // C whole_frame_rect: ROUND_POWER_OF_TWO (= CEILING shift) for chroma.
         let (pw, ph) = if is_uv {
-            (w.div_ceil(2), h.div_ceil(2))
+            (w.div_ceil(1usize << ss), h.div_ceil(1usize << ss))
         } else {
             (w, h)
         };
@@ -1758,10 +1777,14 @@ pub(crate) fn apply_restoration_frame_bd_with_stop<P: LrPixel>(
         if is_uv && !has_chroma {
             continue;
         }
-        let ss = i32::from(is_uv);
-        // C whole_frame_rect: ROUND_POWER_OF_TWO (= CEILING) for chroma.
+        let ss = if is_uv {
+            lr_canvas_ss(stride_y, stride_uv)
+        } else {
+            0
+        };
+        // C whole_frame_rect: ROUND_POWER_OF_TWO (= CEILING shift) for chroma.
         let (pw, ph) = if is_uv {
-            (w.div_ceil(2), h.div_ceil(2))
+            (w.div_ceil(1usize << ss), h.div_ceil(1usize << ss))
         } else {
             (w, h)
         };
@@ -1836,18 +1859,42 @@ pub fn corners_in_sb(
     frame_h: usize,
     sr_denom: Option<u8>,
 ) -> Option<(i32, i32, i32, i32)> {
+    // Historical 4:2:0-only entry point, retained for the superres oracle
+    // tests. The entropy writer calls `corners_in_sb_ss` with the frame's
+    // real chroma subsampling; 4:4:4 chroma uses the full luma-plane grid.
+    corners_in_sb_ss(
+        pr, is_uv, 1, 1, mi_row, mi_col, sb_mi, frame_w, frame_h, sr_denom,
+    )
+}
+
+/// [`corners_in_sb`] with explicit chroma subsampling. `ss_x/ss_y` are used
+/// only for UV planes; luma always uses the unsubsampled geometry.
+#[allow(clippy::too_many_arguments)]
+pub fn corners_in_sb_ss(
+    pr: &PlaneRest,
+    is_uv: bool,
+    ss_x: i32,
+    ss_y: i32,
+    mi_row: i32,
+    mi_col: i32,
+    sb_mi: i32,
+    frame_w: usize,
+    frame_h: usize,
+    sr_denom: Option<u8>,
+) -> Option<(i32, i32, i32, i32)> {
     if pr.frame_rtype == RESTORE_NONE {
         return None;
     }
-    let ss = i32::from(is_uv);
-    let tile_w = (frame_w as i32 + ss) >> ss;
-    let tile_h = (frame_h as i32 + ss) >> ss;
+    let ss_x = if is_uv { ss_x } else { 0 };
+    let ss_y = if is_uv { ss_y } else { 0 };
+    let tile_w = (frame_w as i32 + ss_x) >> ss_x;
+    let tile_h = (frame_h as i32 + ss_y) >> ss_y;
     let size = pr.unit_size;
     let horz_units = svtav1_dsp::restoration::count_units_in_tile(size, tile_w);
     let vert_units = svtav1_dsp::restoration::count_units_in_tile(size, tile_h);
     // MI_SIZE = 4 luma px; one mi spans 4 >> ss plane px.
-    let mi_size_x = 4 >> ss;
-    let mi_size_y = 4 >> ss;
+    let mi_size_x = 4 >> ss_x;
+    let mi_size_y = 4 >> ss_y;
     // C `mi_to_num_x` / `denom_x` (restoration.c:1459-1465): under superres the
     // horizontal mapping carries the denominator; the vertical one never does
     // (superres is horizontal only).
@@ -1905,6 +1952,8 @@ pub fn write_lr_for_sb(
     frame_w: usize,
     frame_h: usize,
     monochrome: bool,
+    chroma_ss_x: i32,
+    chroma_ss_y: i32,
     // Superres chunk B.5: `SuperresDenom` when the frame is scaled (then
     // `frame_w` is the UPSCALED width), `None` otherwise.
     sr_denom: Option<u8>,
@@ -1912,9 +1961,11 @@ pub fn write_lr_for_sb(
     let num_planes = if monochrome { 1 } else { 3 };
     for plane in 0..num_planes {
         let pr = &info.planes[plane];
-        let Some((rcol0, rcol1, rrow0, rrow1)) = corners_in_sb(
+        let Some((rcol0, rcol1, rrow0, rrow1)) = corners_in_sb_ss(
             pr,
             plane > 0,
+            chroma_ss_x,
+            chroma_ss_y,
             mi_row,
             mi_col,
             sb_mi,

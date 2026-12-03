@@ -36,8 +36,15 @@ pub(super) fn cfl_ac_subsample(
     abs_y: usize,
     w: usize,
     h: usize,
+    ss: usize,
     pred_buf_q3: &mut [i16],
 ) {
+    if ss == 0 {
+        // 4:4:4: no decimation and no sub-8 chroma pairing — the CfL luma is
+        // the block's own recon at its own origin (ROUND_UV is a no-op).
+        svtav1_dsp::intra_pred::cfl_luma_subsampling_444(best_recon, w, pred_buf_q3, w, h);
+        return;
+    }
     if w >= 8 && h >= 8 {
         svtav1_dsp::intra_pred::cfl_luma_subsampling_420(best_recon, w, pred_buf_q3, w, h);
         return;
@@ -79,8 +86,13 @@ pub(super) fn cfl_ac_subsample_hbd(
     abs_y: usize,
     w: usize,
     h: usize,
+    ss: usize,
     pred_buf_q3: &mut [i16],
 ) {
+    if ss == 0 {
+        svtav1_dsp::hbd::cfl_luma_subsampling_444_hbd(best_recon10, w, pred_buf_q3, w, h);
+        return;
+    }
     if w >= 8 && h >= 8 {
         svtav1_dsp::hbd::cfl_luma_subsampling_420_hbd(best_recon10, w, pred_buf_q3, w, h);
         return;
@@ -119,18 +131,21 @@ pub(crate) fn cfl_ac_from_frame_recon_hbd(
     h: usize,
     cw: usize,
     chh: usize,
+    ss: usize,
     pred_buf_q3: &mut [i16],
 ) {
+    if ss == 0 {
+        let pair = &y_recon10[abs_y * y_stride + abs_x..];
+        svtav1_dsp::hbd::cfl_luma_subsampling_444_hbd(pair, y_stride, pred_buf_q3, w, h);
+        svtav1_dsp::intra_pred::cfl_subtract_average(pred_buf_q3, cw, chh);
+        return;
+    }
     let luma_w = w.max(8);
     let luma_h = h.max(8);
     let pair_x = abs_x & !7;
     let pair_y = abs_y & !7;
-    let mut pair = alloc::vec![0u16; luma_w * luma_h];
-    for r in 0..luma_h {
-        let src = (pair_y + r) * y_stride + pair_x;
-        pair[r * luma_w..r * luma_w + luma_w].copy_from_slice(&y_recon10[src..src + luma_w]);
-    }
-    svtav1_dsp::hbd::cfl_luma_subsampling_420_hbd(&pair, luma_w, pred_buf_q3, luma_w, luma_h);
+    let pair = &y_recon10[pair_y * y_stride + pair_x..];
+    svtav1_dsp::hbd::cfl_luma_subsampling_420_hbd(pair, y_stride, pred_buf_q3, luma_w, luma_h);
     svtav1_dsp::intra_pred::cfl_subtract_average(pred_buf_q3, cw, chh);
 }
 

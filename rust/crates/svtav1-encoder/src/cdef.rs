@@ -351,6 +351,13 @@ use crate::deblock::DeblockGeom;
 use alloc::vec::Vec;
 use svtav1_dsp::cdef as k;
 
+/// Chroma subsampling shift for the supported 4:2:0/4:4:4 surfaces. CDEF
+/// plane sizing derives it from the actual chroma canvas: 4:4:4 covers the
+/// luma-aligned frame area, 4:2:0 a quarter of it.
+fn chroma_shift<P>(width: usize, height: usize, chroma: &[P]) -> usize {
+    if chroma.len() >= width * height { 0 } else { 1 }
+}
+
 /// Evidence counters from one CDEF frame pass.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CdefStats {
@@ -452,7 +459,11 @@ pub(crate) fn apply_cdef_frame_with_stop(
     // Pre-CDEF (post-deblock) snapshot per plane — see the doc comment.
     let pre_y: Vec<u8> = y.to_vec();
     let (pre_u, pre_v): (Vec<u8>, Vec<u8>) = if chroma_420 {
-        (u.to_vec(), v.to_vec())
+        crate::stop_check(stop)?;
+        let pu = u.to_vec();
+        crate::stop_check(stop)?;
+        let pv = v.to_vec();
+        (pu, pv)
     } else {
         (Vec::new(), Vec::new())
     };
@@ -465,6 +476,9 @@ pub(crate) fn apply_cdef_frame_with_stop(
         crate::stop_check(stop)?;
         let vsize = 64.min(height - fbr * 64); // nvb << 2 in C mi units
         for fbc in 0..nhfb {
+            if fbc > 0 && (fbc & 7) == 0 {
+                crate::stop_check(stop)?;
+            }
             let hsize = 64.min(width - fbc * 64);
             // dlist: non-skip 8x8s of this (possibly partial) 64x64 unit,
             // raster order (av1_cdef_compute_sb_list).
@@ -548,36 +562,39 @@ pub(crate) fn apply_cdef_frame_with_stop(
                 }
             }
 
-            // ---- Chroma (pli 1/2), 4:2:0: 4x4 blocks, luma dirs, no
-            // adjust_strength, damping - 1 (libaom av1_cdef_filter_fb:
-            // damping += coeff_shift - (pli != AOM_PLANE_Y)).
+            // ---- Chroma (pli 1/2): plane blocks are 4x4 at 4:2:0 and
+            // 8x8 at 4:4:4 (Ratchet cdef_process.c:385-386), with luma dirs,
+            // no adjust_strength, damping - 1.
             if chroma_420 && !zero_uv {
-                let (cw, ch) = (width / 2, height / 2);
+                let ss = chroma_shift(width, height, u);
+                let (cw, ch) = (width >> ss, height >> ss);
+                let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
+                let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
                 for (pre_c, buf) in [(&pre_u, &mut *u), (&pre_v, &mut *v)] {
                     build_src(
                         &mut src,
                         pre_c,
                         cw,
                         ch,
-                        fbr * 32,
-                        fbc * 32,
-                        vsize / 2,
-                        hsize / 2,
+                        fbr * fbstep,
+                        fbc * fbstep,
+                        vsize >> ss,
+                        hsize >> ss,
                     );
                     for &(by, bx) in &dlist {
-                        let px = fbc * 32 + bx * 4;
-                        let py = fbr * 32 + by * 4;
+                        let px = fbc * fbstep + bx * bstep;
+                        let py = fbr * fbstep + by * bstep;
                         filter_and_count(
                             buf,
                             py * cw + px,
                             cw,
                             &src,
-                            base + by * 4 * k::CDEF_BSTRIDE + bx * 4,
+                            base + by * bstep * k::CDEF_BSTRIDE + bx * bstep,
                             lvl_uv,
                             sec_uv,
                             if lvl_uv != 0 { dir[by][bx] } else { 0 },
                             damping - 1,
-                            k::BLOCK_4X4,
+                            bsize,
                             &mut stats,
                         );
                     }
@@ -697,7 +714,11 @@ pub(crate) fn apply_cdef_frame_hbd_with_stop(
 
     let pre_y: Vec<u16> = y.to_vec();
     let (pre_u, pre_v): (Vec<u16>, Vec<u16>) = if chroma_420 {
-        (u.to_vec(), v.to_vec())
+        crate::stop_check(stop)?;
+        let pu = u.to_vec();
+        crate::stop_check(stop)?;
+        let pv = v.to_vec();
+        (pu, pv)
     } else {
         (Vec::new(), Vec::new())
     };
@@ -710,6 +731,9 @@ pub(crate) fn apply_cdef_frame_hbd_with_stop(
         crate::stop_check(stop)?;
         let vsize = 64.min(height - fbr * 64);
         for fbc in 0..nhfb {
+            if fbc > 0 && (fbc & 7) == 0 {
+                crate::stop_check(stop)?;
+            }
             let hsize = 64.min(width - fbc * 64);
             let mut dlist: Vec<(usize, usize)> = Vec::with_capacity(64);
             for by in 0..vsize / 8 {
@@ -788,33 +812,36 @@ pub(crate) fn apply_cdef_frame_hbd_with_stop(
             }
 
             if chroma_420 && !zero_uv {
-                let (cw, ch) = (width / 2, height / 2);
+                let ss = chroma_shift(width, height, u);
+                let (cw, ch) = (width >> ss, height >> ss);
+                let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
+                let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
                 for (pre_c, buf) in [(&pre_u, &mut *u), (&pre_v, &mut *v)] {
                     build_src(
                         &mut src,
                         pre_c,
                         cw,
                         ch,
-                        fbr * 32,
-                        fbc * 32,
-                        vsize / 2,
-                        hsize / 2,
+                        fbr * fbstep,
+                        fbc * fbstep,
+                        vsize >> ss,
+                        hsize >> ss,
                     );
                     for &(by, bx) in &dlist {
-                        let px = fbc * 32 + bx * 4;
-                        let py = fbr * 32 + by * 4;
+                        let px = fbc * fbstep + bx * bstep;
+                        let py = fbr * fbstep + by * bstep;
                         svtav1_dsp::hbd::cdef_filter_block_hbd(
                             buf,
                             py * cw + px,
                             cw,
                             &src,
-                            base + by * 4 * k::CDEF_BSTRIDE + bx * 4,
+                            base + by * bstep * k::CDEF_BSTRIDE + bx * bstep,
                             lvl_uv,
                             sec_uv,
                             if lvl_uv != 0 { dir[by][bx] } else { 0 },
                             damping - 1,
                             damping - 1,
-                            k::BLOCK_4X4,
+                            bsize,
                             coeff_shift,
                             1,
                         );
@@ -1162,6 +1189,7 @@ fn filter_fb_packed(
     strength: i32,
     damping: i32,
     pli: usize,
+    chroma_ss: usize,
     subsampling: usize,
     dir: &mut [[i32; 8]; 8],
     var: &mut [[i32; 8]; 8],
@@ -1174,7 +1202,16 @@ fn filter_fb_packed(
     let (bsizex, bsizey, bsize) = if pli == 0 {
         (3usize, 3usize, k::BLOCK_8X8)
     } else {
-        (2, 2, k::BLOCK_4X4)
+        let log = 3usize - chroma_ss;
+        (
+            log,
+            log,
+            if chroma_ss == 0 {
+                k::BLOCK_8X8
+            } else {
+                k::BLOCK_4X4
+            },
+        )
     };
     let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
 
@@ -1255,6 +1292,7 @@ fn filter_fb_packed_hbd(
     strength: i32,
     damping: i32,
     pli: usize,
+    chroma_ss: usize,
     subsampling: usize,
     coeff_shift: i32,
     dir: &mut [[i32; 8]; 8],
@@ -1268,7 +1306,16 @@ fn filter_fb_packed_hbd(
     let (bsizex, bsizey, bsize) = if pli == 0 {
         (3usize, 3usize, k::BLOCK_8X8)
     } else {
-        (2, 2, k::BLOCK_4X4)
+        let log = 3usize - chroma_ss;
+        (
+            log,
+            log,
+            if chroma_ss == 0 {
+                k::BLOCK_8X8
+            } else {
+                k::BLOCK_4X4
+            },
+        )
     };
     let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
 
@@ -1338,10 +1385,9 @@ fn dist_packed(
     fb_y0: usize,
     fb_x0: usize,
     dlist: &[(usize, usize)],
-    luma: bool,
+    dim: usize,
     subsampling: usize,
 ) -> u64 {
-    let dim = if luma { 8usize } else { 4 };
     k::cdef_dist_packed(
         src_plane,
         fb_y0 * plane_w + fb_x0,
@@ -1423,7 +1469,9 @@ pub(crate) fn cdef_search_still_with_stop(
     // Per-plane caps (cdef_process.c:467-486): BLOCK_8X8 -> min(., 4),
     // BLOCK_4X4 -> min(., 1).
     let sub_y = cfg.subsampling.min(4);
-    let sub_uv = cfg.subsampling.min(1);
+    // Plane-block caps (Ratchet cdef_process.c:524-542): 8x8 caps at 4,
+    // 4x4 caps at 1. The actual chroma shift is known per frame below;
+    // computing it there keeps monochrome/420 behavior unchanged.
 
     let mut mse: Vec<MseRow> = Vec::new();
     let mut fb_addr: Vec<(usize, usize)> = Vec::new();
@@ -1435,6 +1483,9 @@ pub(crate) fn cdef_search_still_with_stop(
         crate::stop_check(stop)?;
         let vsize = 64.min(height - fbr * 64);
         for fbc in 0..nhfb {
+            if fbc > 0 && (fbc & 7) == 0 {
+                crate::stop_check(stop)?;
+            }
             let hsize = 64.min(width - fbc * 64);
             dlist.clear();
             for by in 0..vsize / 8 {
@@ -1471,18 +1522,22 @@ pub(crate) fn cdef_search_still_with_stop(
                     fs,
                     damping,
                     0,
+                    0,
                     sub_y,
                     &mut dir,
                     &mut var,
                     &mut dirinit,
                 );
-                let d = dist_packed(&tmp, src_y, width, fbr * 64, fbc * 64, &dlist, true, sub_y);
+                let d = dist_packed(&tmp, src_y, width, fbr * 64, fbc * 64, &dlist, 8, sub_y);
                 row[0][gi] = d * sub_y as u64;
             }
 
             // ---- Chroma: U then V ACCUMULATE into the joint uv row.
             if chroma_420 {
-                let (cw, ch) = (width / 2, height / 2);
+                let ss = chroma_shift(width, height, recon_u);
+                let sub_uv = cfg.subsampling.min(if ss == 0 { 4 } else { 1 });
+                let (cw, ch) = (width >> ss, height >> ss);
+                let (fbstep, bdim) = (64usize >> ss, 8usize >> ss);
                 for (gi, &enabled) in cfg.chroma_search.iter().enumerate() {
                     if !enabled {
                         row[1][gi] = DEFAULT_MSE_UV * 64;
@@ -1494,10 +1549,10 @@ pub(crate) fn cdef_search_still_with_stop(
                         rec_c,
                         cw,
                         ch,
-                        fbr * 32,
-                        fbc * 32,
-                        vsize / 2,
-                        hsize / 2,
+                        fbr * fbstep,
+                        fbc * fbstep,
+                        vsize >> ss,
+                        hsize >> ss,
                     );
                     for (gi, &fs) in cfg
                         .fs
@@ -1512,13 +1567,22 @@ pub(crate) fn cdef_search_still_with_stop(
                             fs,
                             damping,
                             1,
+                            ss,
                             sub_uv,
                             &mut dir,
                             &mut var,
                             &mut dirinit,
                         );
-                        let d =
-                            dist_packed(&tmp, src_c, cw, fbr * 32, fbc * 32, &dlist, false, sub_uv);
+                        let d = dist_packed(
+                            &tmp,
+                            src_c,
+                            cw,
+                            fbr * fbstep,
+                            fbc * fbstep,
+                            &dlist,
+                            bdim,
+                            sub_uv,
+                        );
                         row[1][gi] += d * sub_uv as u64;
                     }
                 }
@@ -1680,7 +1744,6 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
     let n_cand = cfg.fs.len();
     assert_eq!(cfg.chroma_search.len(), n_cand, "CDEF chroma mask length");
     let sub_y = cfg.subsampling.min(4);
-    let sub_uv = cfg.subsampling.min(1);
 
     let mut mse: Vec<MseRow> = Vec::new();
     let mut fb_addr: Vec<(usize, usize)> = Vec::new();
@@ -1693,6 +1756,9 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
         crate::stop_check(stop)?;
         let vsize = 64.min(height - fbr * 64);
         for fbc in 0..nhfb {
+            if fbc > 0 && (fbc & 7) == 0 {
+                crate::stop_check(stop)?;
+            }
             let hsize = 64.min(width - fbc * 64);
             dlist.clear();
             dlist_byx.clear();
@@ -1731,6 +1797,7 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
                     fs,
                     damping,
                     0,
+                    0,
                     sub_y,
                     coeff_shift,
                     &mut dir,
@@ -1752,7 +1819,11 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
 
             // ---- Chroma: U then V ACCUMULATE into the joint uv row.
             if chroma_420 {
-                let (cw, ch) = (width / 2, height / 2);
+                let ss = chroma_shift(width, height, recon_u);
+                let sub_uv = cfg.subsampling.min(if ss == 0 { 4 } else { 1 });
+                let (cw, ch) = (width >> ss, height >> ss);
+                let fbstep = 64usize >> ss;
+                let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
                 for (gi, &enabled) in cfg.chroma_search.iter().enumerate() {
                     if !enabled {
                         row[1][gi] = DEFAULT_MSE_UV * 64;
@@ -1764,10 +1835,10 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
                         rec_c,
                         cw,
                         ch,
-                        fbr * 32,
-                        fbc * 32,
-                        vsize / 2,
-                        hsize / 2,
+                        fbr * fbstep,
+                        fbc * fbstep,
+                        vsize >> ss,
+                        hsize >> ss,
                     );
                     for (gi, &fs) in cfg
                         .fs
@@ -1782,6 +1853,7 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
                             fs,
                             damping,
                             1,
+                            ss,
                             sub_uv,
                             coeff_shift,
                             &mut dir,
@@ -1790,11 +1862,11 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
                         );
                         let d = svtav1_dsp::cdef::compute_cdef_dist_16bit(
                             src_c,
-                            (fbr * 32) * cw + fbc * 32,
+                            (fbr * fbstep) * cw + fbc * fbstep,
                             cw,
                             &tmp,
                             &dlist_byx,
-                            k::BLOCK_4X4,
+                            bsize,
                             coeff_shift,
                             sub_uv,
                         );

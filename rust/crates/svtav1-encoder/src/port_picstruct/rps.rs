@@ -253,15 +253,16 @@ pub(super) fn rps_low_delay_cqp(
 ///
 /// # Errors
 ///
-/// Returns [`RpsBranchUnsupported`] for a hierarchical level or temporal layer
-/// C itself logs as unexpected.
+/// Returns [`RpsError::MiniGopIndex`] for any LD-CBR temporal layer or HL2
+/// mini-GOP position that C logs (`pd_process.c:2128, 2203, 2215`) and
+/// continues past with stale `ref_dpb_index`.
 pub(super) fn rps_low_delay_cbr(
     pic: &mut PicParams,
     seq: &SeqPicParams,
     ctx: &mut PicDecisionCtx,
     pic_idx: u32,
     mg_idx: usize,
-) -> Result<(), RpsBranchUnsupported> {
+) -> Result<(), RpsError> {
     let mrp = &seq.mrp_ctrls;
     let hier = pic.hierarchical_levels;
     let temporal_layer = pic.temporal_layer_index;
@@ -336,9 +337,10 @@ pub(super) fn rps_low_delay_cbr(
                 }
             }
             _ => {
-                return Err(RpsBranchUnsupported {
+                return Err(RpsError::MiniGopIndex {
                     hierarchical_levels: hier,
                     temporal_layer,
+                    pic_idx,
                 });
             }
         }
@@ -401,9 +403,10 @@ pub(super) fn rps_low_delay_cbr(
                 } else {
                     // C logs "Error in MG indexing - LD CBR HL2" and leaves the
                     // indices at whatever they were. Refuse instead.
-                    return Err(RpsBranchUnsupported {
+                    return Err(RpsError::MiniGopIndex {
                         hierarchical_levels: hier,
                         temporal_layer,
+                        pic_idx,
                     });
                 }
                 idx[GOLD] = idx[LAST];
@@ -418,9 +421,10 @@ pub(super) fn rps_low_delay_cbr(
                 }
             }
             _ => {
-                return Err(RpsBranchUnsupported {
+                return Err(RpsError::MiniGopIndex {
                     hierarchical_levels: hier,
                     temporal_layer,
+                    pic_idx,
                 });
             }
         }

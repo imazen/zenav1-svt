@@ -1,5 +1,24 @@
 use super::*;
 
+#[inline]
+fn seed_rect<T: Copy>(
+    buf: &mut [T],
+    stride: usize,
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    val: T,
+) {
+    if buf.is_empty() || stride == 0 || w == 0 || h == 0 {
+        return;
+    }
+    for r in 0..h {
+        let off = (y0 + r) * stride + x0;
+        buf[off..off + w].fill(val);
+    }
+}
+
 #[inline(always)]
 pub(super) fn encode_one_tile_body(
     encode_input: &[u8],
@@ -19,6 +38,7 @@ pub(super) fn encode_one_tile_body(
     fh_delta_q_present: bool,
     tpl_rdmult: &Option<alloc::sync::Arc<crate::port_md_lambda::TplRdmult>>,
     chroma_ac_deltas: (i8, i8),
+    chroma_dc_deltas: (i8, i8),
     sharp_tx_active: bool,
     hdr_noise_norm: u8,
     qm_levels: [u8; 3],
@@ -34,6 +54,7 @@ pub(super) fn encode_one_tile_body(
     fh_base_qindex: u8,
     walk_tx_mode_select: bool,
     cli_qp: u8,
+    static_config_qp: u8,
     picture_qp: u8,
     lw_bump: u32,
     tune_iq: bool,
@@ -73,15 +94,19 @@ pub(super) fn encode_one_tile_body(
     chroma_src: Option<(&[u8], &[u8])>,
     hbd_src: Option<(&[u16], &[u16], &[u16])>,
     tile_idx: usize,
+    #[cfg(all(test, feature = "fallible-alloc"))] test_fail_multi_uv_alloc: Option<
+        alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>,
+    >,
 ) -> Result<
     (
         Vec<u8>,
         Vec<crate::partition::PartitionTree>,
-        Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
+        Option<TileCanvas10>,
         Vec<bool>,
     ),
     whereat::prelude::At<EncodeError>,
 > {
+    crate::stop_check(stop)?;
     let (tile_sb_row_start, tile_sb_row_end) = tile_grid.row_span(tile_idx / tile_grid.tile_cols);
     let (tile_sb_col_start, tile_sb_col_end) = tile_grid.col_span(tile_idx % tile_grid.tile_cols);
     let tile_sb_cols = tile_sb_col_end - tile_sb_col_start;
@@ -296,6 +321,9 @@ pub(super) fn encode_one_tile_body(
     // PD0_DEPTH_PRED_PART_ONLY`, which only level 10 sets — frame-level,
     // read by the per-SB `refined_pd0_model` below (it feeds
     // `set_depth_early_exit_ctrls`, enc_mode_config.c:7229-7233).
+    // Ratchet `eb4354d81`: at 4:4:4 `disallow_4x4`/`disallow_8x8` are
+    // forced false (coding_unit.c / md_process.c `min_bsize = 4`).
+    let chroma444 = chroma_format.subsampling_x() == 0;
     let pd0_pred_depth_only = crate::depth_refine::DrCtrls::for_arm(
         sc_arm,
         md_preset,
@@ -304,6 +332,7 @@ pub(super) fn encode_one_tile_body(
         c_quant
             .as_ref()
             .map_or(crate::quant::CoeffLvl::Normal, |q| q.input_coeff_level),
+        chroma444,
     )
     .pred_depth_only;
     // C `pcs->pic_pd0_lvl` -> `set_pd0_ctrls` -> `pd0_detector` is resolved
@@ -394,8 +423,10 @@ pub(super) fn encode_one_tile_body(
     let ext_h = h.div_ceil(sb_size) * sb_size;
     // chroma buffer capacity at `cwid` stride
     let ext_cbuf = chroma_format.chroma_width(ext_w) * chroma_format.chroma_height(ext_h);
-    let mut fun_u_recon = svtav1_types::try_vec![128u8; if use_funnel { ext_cbuf } else { 0 }]?;
-    let mut fun_v_recon = svtav1_types::try_vec![128u8; if use_funnel { ext_cbuf } else { 0 }]?;
+    let mut fun_u_recon =
+        crate::vecpool::try_zeroed_vec::<u8>(if use_funnel { ext_cbuf } else { 0 })?;
+    let mut fun_v_recon =
+        crate::vecpool::try_zeroed_vec::<u8>(if use_funnel { ext_cbuf } else { 0 })?;
     let mut fun_ectx = if use_funnel || coded_lossless {
         let mut e = EntropyCtx::new(
             w / 4,
@@ -434,11 +465,17 @@ pub(super) fn encode_one_tile_body(
         None
     };
     // `ep_cb/cr_dc_sign_level_coeff_na_update` — the chroma twins, in
-    // chroma px (4:2:0). Same reset-per-tile lifetime as `enc_cul`.
+    // chroma px. Same reset-per-tile lifetime as `enc_cul`.
     let mut enc_cul_uv = if use_funnel || coded_lossless {
         Some((
-            crate::leaf_funnel::EncPassCul::new(w / 2, h / 2),
-            crate::leaf_funnel::EncPassCul::new(w / 2, h / 2),
+            crate::leaf_funnel::EncPassCul::new(
+                chroma_format.chroma_width(w),
+                chroma_format.chroma_height(h),
+            ),
+            crate::leaf_funnel::EncPassCul::new(
+                chroma_format.chroma_width(w),
+                chroma_format.chroma_height(h),
+            ),
         ))
     } else {
         None
@@ -464,6 +501,7 @@ pub(super) fn encode_one_tile_body(
     } else {
         None
     };
+    crate::stop_check(stop)?;
     #[allow(unused_mut)]
     // The frame `av1_lambda_assign_md` lambda (with `lambda_weight`)
     // — IntraBC's error-per-bit derivation and the per-SB fallbacks.
@@ -539,6 +577,7 @@ pub(super) fn encode_one_tile_body(
             // `r0_delta_qp_md` ran; `None` elsewhere.
             tpl_rdmult: tpl_rdmult.clone(),
             cli_qp: cli_qp as u32,
+            static_config_qp: u32::from(static_config_qp),
             rdoq_level: cq.rdoq_level,
             // `ctx->rdoq_ctrls` for the regular lane —
             // `set_rdoq_controls(pcs->rdoq_level)`
@@ -560,10 +599,20 @@ pub(super) fn encode_one_tile_body(
             base_qindex,
             delta_q_present: fh_delta_q_present,
             fh_qindex: [base_qindex, qindex_u, qindex_v],
+            fh_qindex_dc: [
+                base_qindex,
+                (i32::from(base_qindex) + i32::from(chroma_dc_deltas.0)).clamp(0, 255) as u8,
+                (i32::from(base_qindex) + i32::from(chroma_dc_deltas.1)).clamp(0, 255) as u8,
+            ],
             bit_depth,
             pic_hbd_md,
             qindex_u,
             qindex_v,
+            qindex_u_dc: (i32::from(base_qindex) + i32::from(chroma_dc_deltas.0)).clamp(0, 255)
+                as u8,
+            qindex_v_dc: (i32::from(base_qindex) + i32::from(chroma_dc_deltas.1)).clamp(0, 255)
+                as u8,
+            chroma_ss: chroma_format.subsampling_x() as usize,
             ac_bias_eff,
             // IBC chunk 7: frame-constant DV RD tables (default ndvc at
             // MV_SUBPEL_NONE — `build_dv_cost_tables`'s cadence doc) +
@@ -592,6 +641,8 @@ pub(super) fn encode_one_tile_body(
                 u32::from(cli_qp),
             ),
             cfg: funnel_cfg,
+            #[cfg(all(test, feature = "fallible-alloc"))]
+            test_fail_multi_uv_alloc,
         })
     } else {
         None
@@ -621,7 +672,7 @@ pub(super) fn encode_one_tile_body(
                 ctrls.max_cand_per_bucket,
                 // `pcs->pic_disallow_4x4` — arm-forked at M3
                 // (`part_arm::disallow_4x4`), not the flat `preset >= 4`.
-                crate::part_arm::disallow_4x4(sc_arm, md_preset),
+                crate::part_arm::disallow_4x4(sc_arm, md_preset) && !chroma444,
             );
             // svt_aom_get_sad_per_bit(base_q_idx, 0): init_me_luts_bd's
             // `(int)(0.0418*q + 2.4107)` with q = ac_qlookup/4.0
@@ -650,7 +701,7 @@ pub(super) fn encode_one_tile_body(
                 sb_mi_size: (sb_size / 4) as i32,
                 sb_size_log2_mi: (sb_size as u32 / 4).trailing_zeros(),
                 sb_size_px: sb_size as i32,
-                disallow_4x4: crate::part_arm::disallow_4x4(sc_arm, md_preset),
+                disallow_4x4: crate::part_arm::disallow_4x4(sc_arm, md_preset) && !chroma444,
             }))
         } else {
             None
@@ -725,6 +776,10 @@ pub(super) fn encode_one_tile_body(
         // the chain's intrabc_cdf must evolve identically (the C
         // MD-side twin, update_stats md_rate_estimation.c:854-855).
         e.allow_intrabc = tile_sc.allow_intrabc;
+        e.md_side_chroma_ref_420 = reference == crate::reference::SvtReference::Ratchet
+            && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+            && chroma444
+            && bit_depth == 8;
         e.tile_top_px = tile_sb_row_start * sb_size; // task #86, see fun_ectx above
         e.tile_left_px = tile_sb_col_start * sb_size; // task #96
         e.tile_mi = crate::intra_edge::TileMi {
@@ -753,9 +808,10 @@ pub(super) fn encode_one_tile_body(
     // `mi_rows` for edge clipping — but the `record_*` calls are gated
     // on `writer.cdf_only` in `encode_block_syntax`, so nothing is ever
     // written into it.
-    let mut sim_geom = crate::deblock::DeblockGeom::new(w, h, w, h);
-    let mut sim_u = svtav1_types::try_vec![128u8; if funnel_chain { ext_cbuf } else { 0 }]?;
-    let mut sim_v = svtav1_types::try_vec![128u8; if funnel_chain { ext_cbuf } else { 0 }]?;
+    let mut sim_geom = crate::deblock::DeblockGeom::dims_only(w, h, w, h);
+    let mut sim_u = crate::vecpool::try_zeroed_vec::<u8>(if funnel_chain { ext_cbuf } else { 0 })?;
+    let mut sim_v = crate::vecpool::try_zeroed_vec::<u8>(if funnel_chain { ext_cbuf } else { 0 })?;
+    crate::stop_check(stop)?;
     let mut sim_prev_sb_row = usize::MAX;
     let mut fun_rates = fun_rates;
     // One tree per superblock of the tile — the exact final length, for
@@ -777,7 +833,35 @@ pub(super) fn encode_one_tile_body(
     // exact.
     let mut sb_intra_acc = crate::vecpool::try_zeroed_vec::<u8>(sb_cols * sb_rows)?;
     let mut sb_skip_acc = svtav1_types::try_vec![1u8; sb_cols * sb_rows]?;
-    let mut tile_frame_recon = svtav1_types::try_vec![128u8; ext_w * ext_h]?;
+    let mut tile_frame_recon = crate::vecpool::try_zeroed_vec::<u8>(ext_w * ext_h)?;
+    // C's mode search reads md_luma_recon_na across SB boundaries, while
+    // EncDec uses ep_luma_recon_na (product_coding_loop.c:10704,
+    // coding_loop.c:742). Keep a separate luma canvas on the Ratchet still
+    // re-encode path. IntraBC references use their own reconstruction in C.
+    let mut enc_y_recon = if use_funnel
+        && bit_depth == 8
+        && chroma_420
+        && reference == crate::reference::SvtReference::Ratchet
+        && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+        && hdr_noise_norm > 0
+        && !funnel_cfg.bypass_encdec
+        && !funnel_cfg.allow_intrabc
+        && (tile_sb_cols > 1 || tile_sb_row_end - tile_sb_row_start > 1)
+    {
+        Some(crate::vecpool::try_zeroed_vec::<u8>(ext_w * ext_h)?)
+    } else {
+        None
+    };
+    // The same MD/EncDec separation applies to UV. MD reads
+    // md_cb/cr_recon_na while EncDec reads ep_cb/cr_recon_na.
+    let mut enc_uv_recon = if enc_y_recon.is_some() && funnel_cfg.palette_level == 0 {
+        Some((
+            crate::vecpool::try_zeroed_vec::<u8>(ext_cbuf)?,
+            crate::vecpool::try_zeroed_vec::<u8>(ext_cbuf)?,
+        ))
+    } else {
+        None
+    };
     // bd10 LUMA mode funnel (task #94): a parallel TRUE 10-bit recon canvas
     // so the per-block mode decision (evaluate_leaf MDS0) is made on the
     // 10-bit recon rather than the MSB-truncated u8 recon (which scales
@@ -882,10 +966,21 @@ pub(super) fn encode_one_tile_body(
     let pd0_hbd_active = reference == crate::reference::SvtReference::Ratchet
         && pic_hbd_md != 0
         && matches!(sc_arm, crate::sc_detect::ScArm::Allintra);
-    let pd0_src16_owned = pd0_hbd_active.then(|| {
-        let rows = ext_h.max(h);
-        let mut v = alloc::vec::Vec::with_capacity(in_stride * rows);
-        for y in 0..rows {
+    let pd0_rows = ext_h.max(h);
+    let pd0_borrowed_src = (pd0_hbd_active && pd0_rows == h)
+        .then(|| {
+            hbd_src
+                .map(|(y10, _, _)| y10)
+                .filter(|y10| y10.len() >= in_stride * pd0_rows)
+                .map(|y10| &y10[..in_stride * pd0_rows])
+        })
+        .flatten();
+    let pd0_src16_owned = if pd0_hbd_active && pd0_borrowed_src.is_none() {
+        let mut v = svtav1_types::try_with_capacity!(in_stride * pd0_rows)?;
+        for y in 0..pd0_rows {
+            if (y & 63) == 0 {
+                crate::stop_check(stop)?;
+            }
             let sy = y.min(h - 1);
             match hbd_src {
                 Some((y10, _, _)) => {
@@ -901,11 +996,100 @@ pub(super) fn encode_one_tile_body(
                 }
             }
         }
-        v
-    });
-    let pd0_hbd_src = pd0_src16_owned.as_deref().map(|v| (v, in_stride));
+        Some(v)
+    } else {
+        None
+    };
+    let pd0_hbd_src = pd0_borrowed_src
+        .or(pd0_src16_owned.as_deref())
+        .map(|v| (v, in_stride));
+    // Reuse the native EncDec canvas directly for complete-SB stills. The
+    // single-tile gate avoids allocating a frame-sized EncDec canvas per tile.
+    // PD0 has already gathered the same padded native or lifted input.
+    let mut live_luma = if reference == crate::reference::SvtReference::Ratchet
+        && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+        && chroma_format == svtav1_types::chroma::ChromaFormat::Yuv420
+        && bd10_full_rd
+        && speed_config.preset <= 3
+        && !coded_lossless
+        && !funnel_cfg.bypass_encdec
+        && !tile_sc.allow_screen_content_tools
+        && tile_grid.tile_cols == 1
+        && tile_grid.tile_rows == 1
+        && w % sb_size == 0
+        && h % sb_size == 0
+        && let (Some(entropy), Some((source, stride))) = (sim_ectx.as_ref(), pd0_hbd_src)
+    {
+        Some(super::super::bd10_reencode::Bd10LiveLuma::new(
+            w,
+            h,
+            base_qindex,
+            md_frame_cdfs,
+            entropy.clone(),
+            source,
+            stride,
+        )?)
+    } else {
+        None
+    };
+    crate::stop_check(stop)?;
+    let mut native_encdec = if bd10_full_rd
+        && use_funnel
+        && !coded_lossless
+        && funnel_src10.is_some()
+        && chroma444
+        && reference == crate::reference::SvtReference::Ratchet
+        && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
+        && fun_frame.as_ref().is_some_and(|frame| {
+            !frame.cfg.bypass_encdec && !frame.cfg.allow_intrabc && frame.cfg.palette_level == 0
+        }) {
+        let snapshot_count = if funnel_chain {
+            tile_sb_cols * (tile_sb_row_end - tile_sb_row_start)
+        } else {
+            0
+        };
+        Some(
+            super::super::bd10_reencode::native444::Native444EncDec::new(
+                ext_w,
+                ext_h,
+                snapshot_count,
+            )?,
+        )
+    } else {
+        None
+    };
+    let mut live_chroma = live_luma
+        .as_ref()
+        .map(|luma| {
+            let mut entropy = EntropyCtx::try_new(
+                w / 4,
+                h / 4,
+                true,
+                walk_tx_mode_select,
+                false,
+                bit_depth,
+                chroma_format,
+            )?;
+            entropy.tile_mi = luma.entropy.tile_mi;
+            super::super::bd10_reencode::Bd10LiveChroma::new(
+                w,
+                h,
+                cwid,
+                chroma_src.unwrap(),
+                hbd_src,
+                entropy,
+            )
+        })
+        .transpose()?;
+    let mut uv_trellis_rates = live_chroma
+        .as_ref()
+        .map(|_| {
+            svtav1_types::try_with_capacity!((tile_sb_row_end - tile_sb_row_start) * tile_sb_cols)
+        })
+        .transpose()?;
+    crate::stop_check(stop)?;
     let mut tile_frame_recon10: alloc::vec::Vec<u16> = if bd10_plumb {
-        svtav1_types::try_vec![512u16; ext_w * ext_h]?
+        crate::vecpool::try_zeroed_vec::<u16>(ext_w * ext_h)?
     } else {
         alloc::vec::Vec::new()
     };
@@ -919,8 +1103,8 @@ pub(super) fn encode_one_tile_body(
     ) = if bd10_full_rd || bd10_mds3_bump {
         let n = chroma_format.chroma_width(ext_w) * chroma_format.chroma_height(ext_h);
         (
-            svtav1_types::try_vec![512u16; n]?,
-            svtav1_types::try_vec![512u16; n]?,
+            crate::vecpool::try_zeroed_vec::<u16>(n)?,
+            crate::vecpool::try_zeroed_vec::<u16>(n)?,
         )
     } else {
         (alloc::vec::Vec::new(), alloc::vec::Vec::new())
@@ -962,6 +1146,7 @@ pub(super) fn encode_one_tile_body(
     }
     // Frame-level C-exact coding quantizer (still path — quant.rs).
     part_config.c_quant = c_quant.clone();
+    crate::stop_check(stop)?;
 
     for sb_row in tile_sb_row_start..tile_sb_row_end {
         // Feature 1: cooperative cancellation, checked once per SB row of
@@ -979,6 +1164,63 @@ pub(super) fn encode_one_tile_body(
             let sb_y0 = sb_row * sb_size;
             let sb_cur_w = sb_size.min(w - sb_x0);
             let sb_cur_h = sb_size.min(h - sb_y0);
+
+            seed_rect(
+                &mut tile_frame_recon,
+                w,
+                sb_x0,
+                sb_y0,
+                sb_cur_w,
+                sb_cur_h,
+                128u8,
+            );
+            if let Some(enc_y) = enc_y_recon.as_deref_mut() {
+                seed_rect(enc_y, w, sb_x0, sb_y0, sb_cur_w, sb_cur_h, 128u8);
+            }
+            seed_rect(
+                &mut tile_frame_recon10,
+                w,
+                sb_x0,
+                sb_y0,
+                sb_cur_w,
+                sb_cur_h,
+                512u16,
+            );
+            let cx0 = chroma_format.chroma_width(sb_x0);
+            let cy0 = chroma_format.chroma_height(sb_y0);
+            let ext_ch = chroma_format.chroma_height(ext_h);
+            let c_sb_w = chroma_format
+                .chroma_width(sb_size)
+                .min(cwid.saturating_sub(cx0));
+            let c_sb_h = chroma_format
+                .chroma_height(sb_size)
+                .min(ext_ch.saturating_sub(cy0));
+            seed_rect(&mut fun_u_recon, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+            seed_rect(&mut fun_v_recon, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+            seed_rect(&mut sim_u, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+            seed_rect(&mut sim_v, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+            if let Some((eu, ev)) = enc_uv_recon.as_mut() {
+                seed_rect(eu, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+                seed_rect(ev, cwid, cx0, cy0, c_sb_w, c_sb_h, 128u8);
+            }
+            seed_rect(
+                &mut tile_frame_u_recon10,
+                cwid,
+                cx0,
+                cy0,
+                c_sb_w,
+                c_sb_h,
+                512u16,
+            );
+            seed_rect(
+                &mut tile_frame_v_recon10,
+                cwid,
+                cx0,
+                cy0,
+                c_sb_w,
+                c_sb_h,
+                512u16,
+            );
 
             // C `svt_aom_mode_decision_configure_sb` (md_process.c:796):
             // this superblock's MD lambdas, from its own
@@ -1053,6 +1295,10 @@ pub(super) fn encode_one_tile_body(
                 f.base_qindex = sbq;
                 f.qindex_u = (i32::from(sbq) + i32::from(chroma_ac_deltas.0)).clamp(0, 255) as u8;
                 f.qindex_v = (i32::from(sbq) + i32::from(chroma_ac_deltas.1)).clamp(0, 255) as u8;
+                f.qindex_u_dc =
+                    (i32::from(sbq) + i32::from(chroma_dc_deltas.0)).clamp(0, 255) as u8;
+                f.qindex_v_dc =
+                    (i32::from(sbq) + i32::from(chroma_dc_deltas.1)).clamp(0, 255) as u8;
                 // Frame `lambda_weight` + the extended-CRF bump.
                 // `None` with a zero bump keeps the pre-existing
                 // per-SB PSNR ladder this site has always used.
@@ -1372,7 +1618,8 @@ pub(super) fn encode_one_tile_body(
                 .map_or_else(
                     || crate::part_arm::disallow_4x4(sc_arm, md_preset),
                     |r| r.disallow_4x4,
-                );
+                )
+                && !chroma444;
             // The RESOLVED post-detector `Pd0Level` for THIS superblock,
             // plus the things `video_pd0_params` derives alongside it —
             // `coeff_rate_est_lvl`, `use_accurate_part_ctx` and the
@@ -1495,6 +1742,7 @@ pub(super) fn encode_one_tile_body(
             // the separately reset `run_entropy_walk`.
             let local_sb_index =
                 (sb_row - tile_sb_row_start) * tile_sb_cols + (sb_col - tile_sb_col_start);
+            let mut native444_seed = None;
             let chain_base = if funnel_chain {
                 // C `ec_ctx_array[sb]` neighbor rule for the rate-estimation
                 // CDF (enc_dec_process.c:2866-2899). `pic_based_rate_est` is
@@ -1524,7 +1772,12 @@ pub(super) fn encode_one_tile_body(
                 );
                 let left = || chain_snaps[local_sb_index - 1].clone();
                 let top_right = || &chain_snaps[local_sb_index - tile_sb_cols + 1];
-                match src.expect("cdf_enabled") {
+                let source = src.expect("cdf_enabled");
+                if let Some(encdec) = native_encdec.as_ref() {
+                    native444_seed =
+                        Some(encdec.seed(source, local_sb_index, tile_sb_cols, base_qindex));
+                }
+                match source {
                     SbCdfSource::LeftBlendedWithTopRight => {
                         let mut base = left();
                         let tr = top_right();
@@ -1717,14 +1970,23 @@ pub(super) fn encode_one_tile_body(
                 );
             }
             if funnel_chain {
-                fun_rates = Some(match &chain_base {
-                    Some((fc, cfc)) => crate::leaf_funnel::build_md_rates(fc, cfc),
+                let rates = match &chain_base {
+                    Some((fc, cfc)) => crate::leaf_funnel::build_md_rates(
+                        fc,
+                        native444_seed.as_ref().unwrap_or(cfc),
+                    ),
                     None => {
                         let fc = crate::entropy::context::FrameContext::new_default();
                         let cfc = crate::entropy::coeff_c::CoeffFc::default_for_qindex(base_qindex);
                         crate::leaf_funnel::build_md_rates(&fc, &cfc)
                     }
-                });
+                };
+                if let Some(out) = uv_trellis_rates.as_mut() {
+                    out.push(super::super::bd10_reencode::Bd10UvTrellisRates::new(
+                        &rates.coeff,
+                    ));
+                }
+                fun_rates = Some(rates);
             }
             // The INTER half of the same per-SB reseed. C runs
             // `svt_aom_estimate_syntax_rate` + `svt_aom_estimate_mv_rate`
@@ -1797,6 +2059,15 @@ pub(super) fn encode_one_tile_body(
                 ..b
             });
             let sb_pd0_max_min: Option<(usize, usize)> = None;
+            let encdec_seed = live_luma.as_ref().map(|_| {
+                chain_base.clone().unwrap_or_else(|| match md_frame_cdfs {
+                    Some(cdfs) => (cdfs.fc.clone(), cdfs.coeff.clone()),
+                    None => (
+                        crate::entropy::context::FrameContext::new_default(),
+                        crate::entropy::coeff_c::CoeffFc::default_for_qindex(base_qindex),
+                    ),
+                })
+            });
             let (sb_result, sb_enc_rdoq) = encode_coding_unit(
                 encode_input,
                 sb_input,
@@ -1811,6 +2082,7 @@ pub(super) fn encode_one_tile_body(
                 qmpsnr,
                 sc_arm,
                 cli_qp,
+                static_config_qp,
                 picture_qp,
                 lw_bump,
                 tune_iq,
@@ -1839,6 +2111,7 @@ pub(super) fn encode_one_tile_body(
                 use_funnel,
                 tile_sc,
                 md_preset,
+                chroma444,
                 pd0_pred_depth_only,
                 pd0_video_recon,
                 cwid,
@@ -1859,6 +2132,10 @@ pub(super) fn encode_one_tile_body(
                 &mut sim_prev_sb_row,
                 &fun_rates,
                 &mut tile_frame_recon,
+                enc_y_recon.as_deref_mut(),
+                enc_uv_recon
+                    .as_mut()
+                    .map(|(u, v)| (u.as_mut_slice(), v.as_mut_slice())),
                 bd10_full_rd,
                 bd10_mds3_bump,
                 bd10_plumb,
@@ -1906,11 +2183,12 @@ pub(super) fn encode_one_tile_body(
             // `tile_recon` — an allocation, a zero-fill and a second pass
             // over every pixel of every superblock, for bytes that were
             // already contiguous per row. Same bytes, same order.
+            let output_recon = enc_y_recon.as_deref().unwrap_or(&tile_frame_recon);
             for r in 0..sb_cur_h {
                 let src_off = (sb_y0 + r) * w + sb_x0;
-                tile_recon.extend_from_slice(&tile_frame_recon[src_off..src_off + sb_cur_w]);
+                tile_recon.extend_from_slice(&output_recon[src_off..src_off + sb_cur_w]);
             }
-            if let Some(tree) = sb_result.tree {
+            if let Some(mut tree) = sb_result.tree {
                 // C `update_b`'s `pcs->sb_intra[sb] |= is_intra` /
                 // `pcs->sb_skip[sb] &= !block_has_coeff` fold — the
                 // values the NEXT superblocks' `pd0_detector` neighbour
@@ -1918,6 +2196,153 @@ pub(super) fn encode_one_tile_body(
                 let (intra, skip) = tree.sb_intra_skip();
                 sb_intra_acc[sb_index] = u8::from(intra);
                 sb_skip_acc[sb_index] = u8::from(skip);
+                if let (Some(live), Some((mut syntax, mut coeff))) =
+                    (live_luma.as_mut(), encdec_seed)
+                {
+                    // The ordinary chain and PD0 neighbor stats above used
+                    // the MD tree. Feed the selected EncDec CDFs into the
+                    // snapshot for the next SB.
+                    let (next_syntax, next_coeff) = chain_snaps.last_mut().unwrap();
+                    let frame = fun_frame.as_ref().unwrap();
+                    let qindex = if fh_delta_q_present {
+                        sb_qindex
+                    } else {
+                        base_qindex
+                    };
+                    let lambda = if fh_delta_q_present && sb_qindex_plan.is_some() {
+                        sb_md_full_lambda10
+                    } else {
+                        u64::from(crate::pd0::kf_full_lambda_bd10(
+                            base_qindex,
+                            u32::from(picture_qp),
+                            speed_config.preset,
+                        ))
+                    };
+                    live.encode_sb(&mut tree, frame, sb_x0, sb_y0, qindex, lambda, sb_enc_rdoq);
+                    if let Some(uv) = live_chroma.as_mut() {
+                        crate::stop_check(stop)?;
+                        let plane_q = if fh_delta_q_present {
+                            [frame.qindex_u, frame.qindex_v]
+                        } else {
+                            [qindex_u, qindex_v]
+                        };
+                        uv.encode_sb(
+                            &mut tree,
+                            live,
+                            &uv_trellis_rates.as_ref().expect("live UV rates")[local_sb_index],
+                            frame,
+                            sb_x0,
+                            sb_y0,
+                            plane_q,
+                            lambda,
+                            sb_enc_rdoq,
+                            stop,
+                        )?;
+                        crate::stop_check(stop)?;
+                        if sb_col == tile_sb_col_start {
+                            uv.entropy.reset_left_for_sb_row();
+                        }
+                        let (u_src, v_src) = chroma_src.unwrap();
+                        let [u_recon, v_recon] = &mut uv.walk_scratch;
+                        let mut chroma = Some(ChromaPass {
+                            u_src,
+                            v_src,
+                            u_recon,
+                            v_recon,
+                            stride: cwid,
+                            qindex_u,
+                            qindex_v,
+                            qm_u: qm_levels[1],
+                            qm_v: qm_levels[2],
+                            c_quant: None,
+                            ref_uv: None,
+                            sb_size,
+                            frame_w: w,
+                            frame_h: h,
+                        });
+                        let mut writer = crate::entropy::writer::AomWriter::new(0);
+                        writer.cdf_only = true;
+                        let mut uv_syntax = syntax.clone();
+                        let mut uv_coeff = (*coeff).clone();
+                        encode_partition_tree(
+                            &tree,
+                            &mut writer,
+                            &mut uv_syntax,
+                            &mut uv_coeff,
+                            base_qindex,
+                            &mut uv.entropy,
+                            true,
+                            sb_x0,
+                            sb_y0,
+                            &mut chroma,
+                            &mut sim_geom,
+                            false,
+                        );
+                        uv.restore_sb(&mut tree);
+                        crate::stop_check(stop)?;
+                        next_coeff.copy_chroma_coefficients_from(&uv_coeff);
+                        // Block skip depends on the selected Y, U and V together.
+                        // This walk had all three EncDec planes selected.
+                        next_syntax.skip_cdf = uv_syntax.skip_cdf;
+                    }
+                    if sb_col == tile_sb_col_start {
+                        live.entropy.reset_left_for_sb_row();
+                    }
+                    let (u_src, v_src) = chroma_src.unwrap();
+                    let [u_recon, v_recon] = &mut live.chroma_scratch;
+                    let mut chroma = Some(ChromaPass {
+                        u_src,
+                        v_src,
+                        u_recon,
+                        v_recon,
+                        stride: cwid,
+                        qindex_u,
+                        qindex_v,
+                        qm_u: qm_levels[1],
+                        qm_v: qm_levels[2],
+                        c_quant: None,
+                        ref_uv: None,
+                        sb_size,
+                        frame_w: w,
+                        frame_h: h,
+                    });
+                    let mut writer = crate::entropy::writer::AomWriter::new(0);
+                    writer.cdf_only = true;
+                    encode_partition_tree(
+                        &tree,
+                        &mut writer,
+                        &mut syntax,
+                        &mut coeff,
+                        base_qindex,
+                        &mut live.entropy,
+                        true,
+                        sb_x0,
+                        sb_y0,
+                        &mut chroma,
+                        &mut sim_geom,
+                        false,
+                    );
+                    next_coeff.copy_luma_coefficients_from(&coeff);
+                    // EncDec updates intra transform-type probabilities with
+                    // the same selected luma coefficients.
+                    next_coeff
+                        .intra_ext_tx_cdf
+                        .copy_from_slice(&coeff.intra_ext_tx_cdf);
+                } else if let Some(encdec) = native_encdec.as_mut() {
+                    encdec.encode_sb(
+                        &mut tree,
+                        funnel_src10.expect("native EncDec source"),
+                        fun_frame.as_ref().expect("native EncDec frame"),
+                        fun_rates.as_deref().expect("native EncDec rates"),
+                        (sb_x0, sb_y0),
+                        fun_ectx.as_ref().expect("native tile edges").tile_mi,
+                        sb_md_full_lambda10,
+                        sb_enc_rdoq,
+                        base_qindex,
+                        native444_seed,
+                        stop,
+                    )?;
+                }
                 tile_trees.push(tree);
                 tile_enc_rdoq.push(sb_enc_rdoq);
             }
@@ -1930,6 +2355,13 @@ pub(super) fn encode_one_tile_body(
     // band (p9..p13) allocates the LUMA canvas without the chroma ones,
     // so the complete 3-plane canvas exists exactly at `bd10_full_rd`.
     let tile_canvas10 = if bd10_full_rd {
+        if let Some(encdec) = native_encdec {
+            [
+                tile_frame_recon10,
+                tile_frame_u_recon10,
+                tile_frame_v_recon10,
+            ] = encdec.into_recon();
+        }
         // The frame merger consumes aligned-stride canvases. Compact
         // only visible chroma rows after all mode decisions are complete.
         if cwid != acw {
@@ -1939,11 +2371,14 @@ pub(super) fn encode_one_tile_body(
                 }
             }
         }
-        Some((
-            tile_frame_recon10,
-            tile_frame_u_recon10,
-            tile_frame_v_recon10,
-        ))
+        let encdec_luma = live_luma.is_some();
+        Some(TileCanvas10 {
+            y: live_luma.map_or(tile_frame_recon10, |live| live.recon),
+            u: tile_frame_u_recon10,
+            v: tile_frame_v_recon10,
+            encdec_luma,
+            uv_trellis_rates,
+        })
     } else {
         None
     };

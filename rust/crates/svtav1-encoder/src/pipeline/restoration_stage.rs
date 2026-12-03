@@ -26,7 +26,8 @@ impl EncodePipeline {
         v_recon: &mut Vec<u8>,
         recon10: &mut Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
         dlf_is_not_last_layer: u8,
-        recon10_pre_cdef: Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
+        recon10_pre_cdef: Option<ReconPlanes<u16>>,
+        recon8_pre_cdef: Option<&ReconPlanes<u8>>,
         lr_signal: &mut crate::entropy::obu::LrSignal,
         walk_rest_info: &mut Option<crate::restoration::FrameRestInfo>,
         decoder_chroma_recon: bool,
@@ -136,31 +137,29 @@ impl EncodePipeline {
                 // source (luma stride `w`, chroma stride `cw`); on an 8-aligned
                 // frame true == aligned, so these are byte-neutral copies.
                 let (lr_tcw, lr_tch) = (fmt.chroma_width(lr_true_w), fmt.chroma_height(lr_true_h));
-                let extract_tight = |src: &[u8], src_stride: usize, pw: usize, ph: usize| {
-                    let mut out = alloc::vec![0u8; pw * ph];
-                    for r in 0..ph {
-                        out[r * pw..(r + 1) * pw]
-                            .copy_from_slice(&src[r * src_stride..r * src_stride + pw]);
+                fn tight_plane<'a, T: Copy>(
+                    src: &'a [T],
+                    src_stride: usize,
+                    pw: usize,
+                    ph: usize,
+                    stop: &dyn enough::Stop,
+                ) -> crate::EncodeResult<alloc::borrow::Cow<'a, [T]>> {
+                    if src.is_empty() {
+                        return Ok(alloc::borrow::Cow::Borrowed(&[]));
                     }
-                    out
-                };
-                let lr_src_y = extract_tight(&encode_input, w, lr_true_w, lr_true_h);
-                let lr_rec_y = extract_tight(&*recon, w, lr_true_w, lr_true_h);
-                let (lr_src_u, lr_src_v, lr_rec_u, lr_rec_v) = if chroma.is_some() {
-                    (
-                        extract_tight(su, cw, lr_tcw, lr_tch),
-                        extract_tight(sv, cw, lr_tcw, lr_tch),
-                        extract_tight(&*u_recon, cw, lr_tcw, lr_tch),
-                        extract_tight(&*v_recon, cw, lr_tcw, lr_tch),
-                    )
-                } else {
-                    (
-                        alloc::vec::Vec::new(),
-                        alloc::vec::Vec::new(),
-                        alloc::vec::Vec::new(),
-                        alloc::vec::Vec::new(),
-                    )
-                };
+                    if src_stride == pw && src.len() >= pw * ph {
+                        return Ok(alloc::borrow::Cow::Borrowed(&src[..pw * ph]));
+                    }
+                    crate::stop_check(stop)?;
+                    let mut out = svtav1_types::try_with_capacity![pw * ph]?;
+                    for r in 0..ph {
+                        if (r & 63) == 0 {
+                            crate::stop_check(stop)?;
+                        }
+                        out.extend_from_slice(&src[r * src_stride..r * src_stride + pw]);
+                    }
+                    Ok(alloc::borrow::Cow::Owned(out))
+                }
                 // bd10: run the search on the TRUE 10-bit post-CDEF recon
                 // against the true 10-bit source. Same tight true/ceil
                 // extraction as the u8 arm — the 10-bit canvas is already
@@ -177,9 +176,21 @@ impl EncodePipeline {
                     static CALL: core::sync::atomic::AtomicUsize =
                         core::sync::atomic::AtomicUsize::new(0);
                     let call = CALL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    let lr_rec_y = tight_plane(&*recon, w, lr_true_w, lr_true_h, stop)?;
+                    let (lr_rec_u, lr_rec_v) = if chroma.is_some() {
+                        (
+                            tight_plane(&*u_recon, cw, lr_tcw, lr_tch, stop)?,
+                            tight_plane(&*v_recon, cw, lr_tcw, lr_tch, stop)?,
+                        )
+                    } else {
+                        (
+                            alloc::borrow::Cow::Borrowed(&[][..]),
+                            alloc::borrow::Cow::Borrowed(&[][..]),
+                        )
+                    };
                     for (plane, buf) in [&lr_rec_y, &lr_rec_u, &lr_rec_v].into_iter().enumerate() {
                         if !buf.is_empty() {
-                            std::fs::write(format!("{prefix}.f{call}.p{plane}"), buf)
+                            std::fs::write(format!("{prefix}.f{call}.p{plane}"), &**buf)
                                 .expect("write LR search-input recon");
                         }
                     }
@@ -188,29 +199,25 @@ impl EncodePipeline {
                     Some((y10, u10, v10)) => {
                         let sh = (self.bit_depth - 8) as u32;
                         let widen_tight =
-                            |src: &[u8], src_stride: usize, pw: usize, ph: usize| -> Vec<u16> {
+                            |src: &[u8],
+                             src_stride: usize,
+                             pw: usize,
+                             ph: usize|
+                             -> crate::EncodeResult<Vec<u16>> {
                                 if src.is_empty() {
-                                    return Vec::new();
+                                    return Ok(Vec::new());
                                 }
-                                let mut out = alloc::vec![0u16; pw * ph];
+                                crate::stop_check(stop)?;
+                                let mut out = crate::vecpool::try_zeroed_vec::<u16>(pw * ph)?;
                                 for r in 0..ph {
+                                    if (r & 63) == 0 {
+                                        crate::stop_check(stop)?;
+                                    }
                                     for c in 0..pw {
                                         out[r * pw + c] = (src[r * src_stride + c] as u16) << sh;
                                     }
                                 }
-                                out
-                            };
-                        let tight10 =
-                            |src: &[u16], src_stride: usize, pw: usize, ph: usize| -> Vec<u16> {
-                                if src.is_empty() {
-                                    return Vec::new();
-                                }
-                                let mut out = alloc::vec![0u16; pw * ph];
-                                for r in 0..ph {
-                                    out[r * pw..(r + 1) * pw]
-                                        .copy_from_slice(&src[r * src_stride..r * src_stride + pw]);
-                                }
-                                out
+                                Ok(out)
                             };
                         // Task #6 chunk 2: with a native HBD source the Wiener
                         // tap search sees the caller's real u16 samples (same
@@ -220,26 +227,35 @@ impl EncodePipeline {
                             Some(hbd) => {
                                 *hbd_used = true;
                                 (
-                                    tight10(&hbd.y, w, lr_true_w, lr_true_h),
-                                    tight10(&hbd.u, cw, lr_tcw, lr_tch),
-                                    tight10(&hbd.v, cw, lr_tcw, lr_tch),
+                                    tight_plane(&hbd.y, w, lr_true_w, lr_true_h, stop)?,
+                                    tight_plane(&hbd.u, cw, lr_tcw, lr_tch, stop)?,
+                                    tight_plane(&hbd.v, cw, lr_tcw, lr_tch, stop)?,
                                 )
                             }
                             None => (
-                                widen_tight(&encode_input, w, lr_true_w, lr_true_h),
-                                widen_tight(su, cw, lr_tcw, lr_tch),
-                                widen_tight(sv, cw, lr_tcw, lr_tch),
+                                alloc::borrow::Cow::Owned(widen_tight(
+                                    &encode_input,
+                                    w,
+                                    lr_true_w,
+                                    lr_true_h,
+                                )?),
+                                alloc::borrow::Cow::Owned(widen_tight(su, cw, lr_tcw, lr_tch)?),
+                                alloc::borrow::Cow::Owned(widen_tight(sv, cw, lr_tcw, lr_tch)?),
                             ),
                         };
+                        let lr_ry10 = tight_plane(y10, w, lr_true_w, lr_true_h, stop)?;
+                        let lr_ru10 = tight_plane(u10, acw, lr_tcw, lr_tch, stop)?;
+                        let lr_rv10 = tight_plane(v10, acw, lr_tcw, lr_tch, stop)?;
+                        crate::stop_check(stop)?;
                         crate::restoration::search_restoration_still_bd_with_stop(
                             &ctrls,
                             &sg_ctrls,
                             &lr_sy10,
                             &lr_su10,
                             &lr_sv10,
-                            &tight10(y10, w, lr_true_w, lr_true_h),
-                            &tight10(u10, acw, lr_tcw, lr_tch),
-                            &tight10(v10, acw, lr_tcw, lr_tch),
+                            &lr_ry10,
+                            &lr_ru10,
+                            &lr_rv10,
                             lr_true_w,
                             lr_true_h,
                             filter_chroma,
@@ -249,23 +265,43 @@ impl EncodePipeline {
                             self.reference,
                         )?
                     }
-                    None => crate::restoration::search_restoration_still_bd_with_stop::<u8>(
-                        &ctrls,
-                        &sg_ctrls,
-                        &lr_src_y,
-                        &lr_src_u,
-                        &lr_src_v,
-                        &lr_rec_y,
-                        &lr_rec_u,
-                        &lr_rec_v,
-                        lr_true_w,
-                        lr_true_h,
-                        filter_chroma,
-                        rdmult,
-                        8,
-                        stop,
-                        self.reference,
-                    )?,
+                    None => {
+                        let lr_src_y = tight_plane(&encode_input, w, lr_true_w, lr_true_h, stop)?;
+                        let lr_rec_y = tight_plane(&*recon, w, lr_true_w, lr_true_h, stop)?;
+                        let (lr_src_u, lr_src_v, lr_rec_u, lr_rec_v) = if chroma.is_some() {
+                            (
+                                tight_plane(su, cw, lr_tcw, lr_tch, stop)?,
+                                tight_plane(sv, cw, lr_tcw, lr_tch, stop)?,
+                                tight_plane(&*u_recon, cw, lr_tcw, lr_tch, stop)?,
+                                tight_plane(&*v_recon, cw, lr_tcw, lr_tch, stop)?,
+                            )
+                        } else {
+                            (
+                                alloc::borrow::Cow::Borrowed(&[][..]),
+                                alloc::borrow::Cow::Borrowed(&[][..]),
+                                alloc::borrow::Cow::Borrowed(&[][..]),
+                                alloc::borrow::Cow::Borrowed(&[][..]),
+                            )
+                        };
+                        crate::stop_check(stop)?;
+                        crate::restoration::search_restoration_still_bd_with_stop::<u8>(
+                            &ctrls,
+                            &sg_ctrls,
+                            &lr_src_y,
+                            &lr_src_u,
+                            &lr_src_v,
+                            &lr_rec_y,
+                            &lr_rec_u,
+                            &lr_rec_v,
+                            lr_true_w,
+                            lr_true_h,
+                            filter_chroma,
+                            rdmult,
+                            8,
+                            stop,
+                            self.reference,
+                        )?
+                    }
                 };
                 #[cfg(feature = "std")]
                 if crate::dbgenv::dump_lr() {
@@ -285,10 +321,8 @@ impl EncodePipeline {
                     // boundaries from the post-deblock (pre-CDEF) and
                     // post-CDEF planes (dlf_process.c:134 after_cdef=0,
                     // cdef_process.c:707 after_cdef=1).
-                    let (pre_y, pre_u, pre_v) = self
-                        .last_recon_pre_cdef
-                        .as_ref()
-                        .expect("pre-CDEF recon captured above");
+                    let (pre_y, pre_u, pre_v) =
+                        recon8_pre_cdef.expect("pre-CDEF recon captured above");
                     // Task #95 goal 1 / issue #11: the boundary save and the
                     // unit walk take the SAME TRUE extent the search sized the
                     // RU grid from (C drives all three off one

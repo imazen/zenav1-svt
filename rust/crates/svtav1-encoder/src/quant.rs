@@ -243,6 +243,52 @@ pub fn build_quant_table_bd_sharp(qindex: u8, bd: u8, sharpness: i8) -> QuantTab
     t
 }
 
+/// Ratchet `svt_aom_get_quantizer` (eb4354d81 full_loop.c): when the frame
+/// header signals different DC and AC chroma deltas (`delta_q_dc[plane] !=
+/// delta_q_ac[plane]` — the allintra 4:4:4 TUNE_IQ arm), the quantizer row
+/// mixes lanes: `[0]` (DC) from the dc-qindex row, `[1]` (AC) from the
+/// ac-qindex row. C memcpy's the AC row and overwrites lane 0 from the DC
+/// row; building both rows and picking lanes is the same result, including
+/// each row's own sharpness/zbin derivation. Byte-identical to the plain
+/// builder when `dc_qindex == ac_qindex` (4:2:0 and every non-IQ tune).
+pub fn build_quant_table_dc_ac_sharp(dc_qindex: u8, ac_qindex: u8, sharpness: i8) -> QuantTable {
+    if dc_qindex == ac_qindex {
+        return build_quant_table_sharp(ac_qindex, sharpness);
+    }
+    let dc = build_quant_table_sharp(dc_qindex, sharpness);
+    let ac = build_quant_table_sharp(ac_qindex, sharpness);
+    merge_dc_ac_lanes(&dc, &ac)
+}
+
+/// bd-aware twin of [`build_quant_table_dc_ac_sharp`].
+pub fn build_quant_table_bd_dc_ac_sharp(
+    dc_qindex: u8,
+    ac_qindex: u8,
+    bd: u8,
+    sharpness: i8,
+) -> QuantTable {
+    if dc_qindex == ac_qindex {
+        return build_quant_table_bd_sharp(ac_qindex, bd, sharpness);
+    }
+    let dc = build_quant_table_bd_sharp(dc_qindex, bd, sharpness);
+    let ac = build_quant_table_bd_sharp(ac_qindex, bd, sharpness);
+    merge_dc_ac_lanes(&dc, &ac)
+}
+
+/// Lane mix of C `svt_aom_get_quantizer`: DC lane `[0]` from `dc`, AC lane
+/// `[1]` from `ac`, every table row.
+fn merge_dc_ac_lanes(dc: &QuantTable, ac: &QuantTable) -> QuantTable {
+    let mut t = *ac;
+    t.zbin[0] = dc.zbin[0];
+    t.round[0] = dc.round[0];
+    t.quant[0] = dc.quant[0];
+    t.quant_shift[0] = dc.quant_shift[0];
+    t.round_fp[0] = dc.round_fp[0];
+    t.quant_fp[0] = dc.quant_fp[0];
+    t.dequant[0] = dc.dequant[0];
+    t
+}
+
 /// C `av1_get_tx_scale_tab[TX_SIZES_ALL]` (full_loop.c:22), indexed by the
 /// C TxSize value.
 pub const TX_SCALE_TAB: [i32; 19] = [0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 1, 2, 2, 0, 0, 0, 0, 1, 1];

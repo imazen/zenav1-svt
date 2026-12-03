@@ -966,8 +966,8 @@ impl AvifEncoder {
             }
             if self.tune == SvtTune::Vmaf {
                 return Err(EncodeError::UnsupportedConfig(
-                    "tune 5 (VMAF) on monochrome inputs is not implemented (unsharp \
-                     preprocessing targets 8-bit color inputs only) [C: refuses mono]",
+                    "tune 5 (VMAF) still extension requires 8-bit color input (C refuses \
+                     monochrome and all-intra tune 5, enc_settings.c:656) [C: rejects]",
                 ));
             }
             if self.film_grain.enabled() {
@@ -1007,8 +1007,8 @@ impl AvifEncoder {
         }
         if self.tune == SvtTune::Vmaf && self.bit_depth != 8 {
             return Err(EncodeError::UnsupportedConfig(
-                "tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp \
-                 preprocessing targets 8-bit luma only) [C: accepts]",
+                "tune 5 (VMAF) still extension requires 8-bit input (C refuses \
+                 all-intra tune 5 at every depth, enc_settings.c:656) [C: rejects]",
             ));
         }
         self.validate_quality()?;
@@ -1074,7 +1074,7 @@ impl AvifEncoder {
     fn validate_inert_knobs(&self, _chroma_420: bool) -> Result<(), EncodeError> {
         if self.chroma_subsampling != ChromaSubsampling::Yuv420 {
             return Err(EncodeError::UnsupportedConfig(
-                "only 4:2:0 chroma is implemented (and C v4.2.0 ships 420 only)",
+                "only 4:2:0 chroma is implemented (Mainline C v4.3.1 ships 420 only)",
             ));
         }
         // `with_bit_depth` accepts a u8 and was whitelisting 12, which the
@@ -1082,11 +1082,11 @@ impl AvifEncoder {
         // `unreachable!()` at preset >= 6 (speeds 5-10, including the DEFAULT
         // speed 6) and below that the sequence header would advertise
         // seq_profile 2 without the subsampling bits that profile requires. C
-        // v4.2.0 rejects any depth but 8/10 at init as well
-        // (`svt_av1_verify_settings`, Globals/enc_settings.c:460).
+        // v4.3.1 rejects any depth but 8/10 at init as well
+        // (`svt_av1_verify_settings`, Globals/enc_settings.c:513).
         if !matches!(self.bit_depth, 8 | 10) {
             return Err(EncodeError::UnsupportedConfig(
-                "bit depth must be 8 or 10 (C v4.2.0 rejects every other depth at encoder init)",
+                "bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init)",
             ));
         }
         Ok(())

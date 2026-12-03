@@ -218,8 +218,82 @@ pub fn predict_paeth_hbd(
 ) {
     incant!(
         predict_paeth_hbd_impl(dst, dst_stride, above, left, top_left, width, height),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn predict_paeth_hbd_impl_v3(
+    _token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    top_left: u16,
+    width: usize,
+    height: usize,
+) {
+    let tl = top_left as i32;
+    let tl_v = _mm256_set1_epi32(tl);
+    let two_tl_v = _mm256_set1_epi32(tl * 2);
+    let tl_128 = _mm_set1_epi32(tl);
+    let two_tl_128 = _mm_set1_epi32(tl * 2);
+    for row in 0..height {
+        let lft = left[row] as i32;
+        let lft_v = _mm256_set1_epi32(lft);
+        let p_top_v = _mm256_set1_epi32((lft - tl).abs());
+        let base_row = row * dst_stride;
+        let mut col = 0usize;
+        while col + 8 <= width {
+            let a: &[u16; 8] = above[col..col + 8].try_into().unwrap();
+            let top_v = _mm256_cvtepu16_epi32(_mm_loadu_si128(a));
+            let p_left_v = _mm256_abs_epi32(_mm256_sub_epi32(top_v, tl_v));
+            let p_tl_v =
+                _mm256_abs_epi32(_mm256_sub_epi32(_mm256_add_epi32(top_v, lft_v), two_tl_v));
+            // Left-first tie-break: p_left <= p_top && p_left <= p_tl -> left.
+            let not_left = _mm256_or_si256(
+                _mm256_cmpgt_epi32(p_left_v, p_top_v),
+                _mm256_cmpgt_epi32(p_left_v, p_tl_v),
+            );
+            let gt_ttl = _mm256_cmpgt_epi32(p_top_v, p_tl_v);
+            let top_or_tl = _mm256_blendv_epi8(top_v, tl_v, gt_ttl);
+            let pred = _mm256_blendv_epi8(lft_v, top_or_tl, not_left);
+            let packed = _mm_packus_epi32(
+                _mm256_castsi256_si128(pred),
+                _mm256_extracti128_si256::<1>(pred),
+            );
+            let out: &mut [u16; 8] = (&mut dst[base_row + col..base_row + col + 8])
+                .try_into()
+                .unwrap();
+            _mm_storeu_si128(out, packed);
+            col += 8;
+        }
+        if col + 4 <= width {
+            let mut a4 = [0u16; 8];
+            a4[..4].copy_from_slice(&above[col..col + 4]);
+            let top4 = _mm_cvtepu16_epi32(_mm_loadu_si128(&a4));
+            let lft4 = _mm_set1_epi32(lft);
+            let p_top4 = _mm_set1_epi32((lft - tl).abs());
+            let p_left4 = _mm_abs_epi32(_mm_sub_epi32(top4, tl_128));
+            let p_tl4 = _mm_abs_epi32(_mm_sub_epi32(_mm_add_epi32(top4, lft4), two_tl_128));
+            let not_left = _mm_or_si128(
+                _mm_cmpgt_epi32(p_left4, p_top4),
+                _mm_cmpgt_epi32(p_left4, p_tl4),
+            );
+            let gt_ttl = _mm_cmpgt_epi32(p_top4, p_tl4);
+            let top_or_tl = _mm_blendv_epi8(top4, tl_128, gt_ttl);
+            let pred = _mm_blendv_epi8(lft4, top_or_tl, not_left);
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(pred, pred));
+            dst[base_row + col..base_row + col + 4].copy_from_slice(&tmp[..4]);
+            col += 4;
+        }
+        while col < width {
+            dst[base_row + col] = paeth_predictor_single_hbd(left[row], above[col], top_left);
+            col += 1;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,12 +385,100 @@ pub fn predict_dc_hbd(
     has_left: bool,
     bd: u8,
 ) {
+    if width * height <= 16 {
+        predict_dc_hbd_core(
+            dst, dst_stride, above, left, width, height, has_above, has_left, bd,
+        );
+        return;
+    }
     incant!(
         predict_dc_hbd_impl(
             dst, dst_stride, above, left, width, height, has_above, has_left, bd
         ),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn dc_edge_sum_hbd_v3(_token: X64V3Token, e: &[u16], n: usize) -> u32 {
+    let mut acc = _mm256_setzero_si256();
+    let mut c = 0usize;
+    while c + 16 <= n {
+        let lo: &[u16; 8] = e[c..c + 8].try_into().unwrap();
+        let hi: &[u16; 8] = e[c + 8..c + 16].try_into().unwrap();
+        acc = _mm256_add_epi32(acc, _mm256_cvtepu16_epi32(_mm_loadu_si128(lo)));
+        acc = _mm256_add_epi32(acc, _mm256_cvtepu16_epi32(_mm_loadu_si128(hi)));
+        c += 16;
+    }
+    if c + 8 <= n {
+        let v: &[u16; 8] = e[c..c + 8].try_into().unwrap();
+        acc = _mm256_add_epi32(acc, _mm256_cvtepu16_epi32(_mm_loadu_si128(v)));
+        c += 8;
+    }
+    let sum128 = _mm_add_epi32(
+        _mm256_castsi256_si128(acc),
+        _mm256_extracti128_si256::<1>(acc),
+    );
+    let sum64 = _mm_add_epi32(sum128, _mm_srli_si128::<8>(sum128));
+    let sum32 = _mm_add_epi32(sum64, _mm_srli_si128::<4>(sum64));
+    let mut sum = _mm_cvtsi128_si32(sum32) as u32;
+    for k in c..n {
+        sum += e[k] as u32;
+    }
+    sum
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+fn predict_dc_hbd_impl_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    width: usize,
+    height: usize,
+    has_above: bool,
+    has_left: bool,
+    bd: u8,
+) {
+    let dc = match (has_above, has_left) {
+        (true, true) => {
+            let sum =
+                dc_edge_sum_hbd_v3(token, above, width) + dc_edge_sum_hbd_v3(token, left, height);
+            let count = (width + height) as u32;
+            ((sum + count / 2) / count) as u16
+        }
+        (true, false) => {
+            let sum = dc_edge_sum_hbd_v3(token, above, width);
+            ((sum + width as u32 / 2) / width as u32) as u16
+        }
+        (false, true) => {
+            let sum = dc_edge_sum_hbd_v3(token, left, height);
+            ((sum + height as u32 / 2) / height as u32) as u16
+        }
+        (false, false) => (128u32 << (bd as u32 - 8)) as u16,
+    };
+    let dc256 = _mm256_set1_epi16(dc as i16);
+    let dc128 = _mm256_castsi256_si128(dc256);
+    for row in 0..height {
+        let r = &mut dst[row * dst_stride..row * dst_stride + width];
+        let (c16, rem16) = r.as_chunks_mut::<16>();
+        for out in c16 {
+            _mm256_storeu_si256(out, dc256);
+        }
+        if !rem16.is_empty() {
+            let (c8, rem8) = rem16.as_chunks_mut::<8>();
+            for out in c8 {
+                _mm_storeu_si128(out, dc128);
+            }
+            if !rem8.is_empty() {
+                rem8.fill(dc);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -485,8 +647,104 @@ pub fn predict_smooth_hbd(
 ) {
     incant!(
         predict_smooth_hbd_impl(dst, dst_stride, above, left, width, height),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn predict_smooth_hbd_impl_v3(
+    _token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    width: usize,
+    height: usize,
+) {
+    if width % 4 != 0 || width > 64 {
+        predict_smooth_hbd_core(dst, dst_stride, above, left, width, height);
+        return;
+    }
+    let below = left[height - 1] as i32;
+    let right = above[width - 1] as i32;
+    let sm_h = smooth_weights_hbd(height);
+    let sm_w = smooth_weights_hbd(width);
+    if width == 4 {
+        let mut a4 = [0u16; 8];
+        a4[..4].copy_from_slice(&above[..4]);
+        let top4 = _mm_cvtepu16_epi32(_mm_loadu_si128(&a4));
+        let ww4 = _mm_setr_epi32(
+            sm_w[0] as i32,
+            sm_w[1] as i32,
+            sm_w[2] as i32,
+            sm_w[3] as i32,
+        );
+        for row in 0..height {
+            let wh = sm_h[row] as i32;
+            let dv = _mm_set1_epi32(left[row] as i32 - right);
+            let kv = _mm_set1_epi32(256 * right + (256 - wh) * below + 256);
+            let whv = _mm_set1_epi32(wh);
+            let num = _mm_add_epi32(
+                kv,
+                _mm_add_epi32(_mm_mullo_epi32(top4, whv), _mm_mullo_epi32(ww4, dv)),
+            );
+            let pred = _mm_srai_epi32::<9>(num);
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(pred, pred));
+            let base = row * dst_stride;
+            dst[base..base + 4].copy_from_slice(&tmp[..4]);
+        }
+        return;
+    }
+    let mut tops = [_mm256_setzero_si256(); 8];
+    let mut wws = [_mm256_setzero_si256(); 8];
+    let chunks = width / 8;
+    for j in 0..chunks {
+        let a: &[u16; 8] = above[j * 8..j * 8 + 8].try_into().unwrap();
+        tops[j] = _mm256_cvtepu16_epi32(_mm_loadu_si128(a));
+        wws[j] = _mm256_setr_epi32(
+            sm_w[j * 8] as i32,
+            sm_w[j * 8 + 1] as i32,
+            sm_w[j * 8 + 2] as i32,
+            sm_w[j * 8 + 3] as i32,
+            sm_w[j * 8 + 4] as i32,
+            sm_w[j * 8 + 5] as i32,
+            sm_w[j * 8 + 6] as i32,
+            sm_w[j * 8 + 7] as i32,
+        );
+    }
+    for row in 0..height {
+        let wh = sm_h[row] as i32;
+        let lft = left[row] as i32;
+        let dv = _mm256_set1_epi32(lft - right);
+        let k = 256 * right + (256 - wh) * below + 256;
+        let kv = _mm256_set1_epi32(k);
+        let whv = _mm256_set1_epi32(wh);
+        let base = row * dst_stride;
+        for j in 0..chunks {
+            let num = _mm256_add_epi32(
+                kv,
+                _mm256_add_epi32(
+                    _mm256_mullo_epi32(tops[j], whv),
+                    _mm256_mullo_epi32(wws[j], dv),
+                ),
+            );
+            let pred = _mm256_srai_epi32::<9>(num);
+            let packed = _mm_packus_epi32(
+                _mm256_castsi256_si128(pred),
+                _mm256_extracti128_si256::<1>(pred),
+            );
+            let out: &mut [u16; 8] = (&mut dst[base + j * 8..base + j * 8 + 8])
+                .try_into()
+                .unwrap();
+            _mm_storeu_si128(out, packed);
+        }
+        for col in chunks * 8..width {
+            let ww = sm_w[col] as i32;
+            dst[base + col] = ((wh * above[col] as i32 + ww * (lft - right) + k) >> 9) as u16;
+        }
+    }
 }
 
 fn predict_smooth_hbd_impl_scalar(
@@ -592,10 +850,102 @@ pub fn predict_smooth_v_hbd(
     width: usize,
     height: usize,
 ) {
+    if width * height <= 16 {
+        predict_smooth_v_hbd_core(dst, dst_stride, above, left, width, height);
+        return;
+    }
     incant!(
         predict_smooth_v_hbd_impl(dst, dst_stride, above, left, width, height),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn predict_smooth_v_hbd_impl_v3(
+    _token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    width: usize,
+    height: usize,
+) {
+    let below = left[height - 1] as i32;
+    let sm_weights = smooth_weights_hbd(height);
+    if width == 4 {
+        let mut a4 = [0u16; 8];
+        a4[..4].copy_from_slice(&above[..4]);
+        let top4 = _mm_cvtepu16_epi32(_mm_loadu_si128(&a4));
+        for row in 0..height {
+            let w = sm_weights[row] as i32;
+            let wv = _mm_set1_epi32(w);
+            let kv = _mm_set1_epi32((256 - w) * below + 128);
+            let pred = _mm_srai_epi32::<8>(_mm_add_epi32(kv, _mm_mullo_epi32(top4, wv)));
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(pred, pred));
+            let base = row * dst_stride;
+            dst[base..base + 4].copy_from_slice(&tmp[..4]);
+        }
+        return;
+    }
+    if width <= 64 {
+        let mut tops = [_mm256_setzero_si256(); 8];
+        let chunks = width / 8;
+        for j in 0..chunks {
+            let a: &[u16; 8] = above[j * 8..j * 8 + 8].try_into().unwrap();
+            tops[j] = _mm256_cvtepu16_epi32(_mm_loadu_si128(a));
+        }
+        for row in 0..height {
+            let w = sm_weights[row] as i32;
+            let wv = _mm256_set1_epi32(w);
+            let kv = _mm256_set1_epi32((256 - w) * below + 128);
+            let base = row * dst_stride;
+            for j in 0..chunks {
+                let pred =
+                    _mm256_srai_epi32::<8>(_mm256_add_epi32(kv, _mm256_mullo_epi32(tops[j], wv)));
+                let packed = _mm_packus_epi32(
+                    _mm256_castsi256_si128(pred),
+                    _mm256_extracti128_si256::<1>(pred),
+                );
+                let out: &mut [u16; 8] = (&mut dst[base + j * 8..base + j * 8 + 8])
+                    .try_into()
+                    .unwrap();
+                _mm_storeu_si128(out, packed);
+            }
+            for col in chunks * 8..width {
+                let top = above[col] as u32;
+                let pred = (w as u32 * top + (256 - w as u32) * (below as u32) + 128) / 256;
+                dst[base + col] = pred as u16;
+            }
+        }
+        return;
+    }
+    for row in 0..height {
+        let w = sm_weights[row] as i32;
+        let wv = _mm256_set1_epi32(w);
+        let kv = _mm256_set1_epi32((256 - w) * below + 128);
+        let base = row * dst_stride;
+        let mut col = 0usize;
+        while col + 8 <= width {
+            let a: &[u16; 8] = above[col..col + 8].try_into().unwrap();
+            let top_v = _mm256_cvtepu16_epi32(_mm_loadu_si128(a));
+            let pred = _mm256_srai_epi32::<8>(_mm256_add_epi32(kv, _mm256_mullo_epi32(top_v, wv)));
+            let packed = _mm_packus_epi32(
+                _mm256_castsi256_si128(pred),
+                _mm256_extracti128_si256::<1>(pred),
+            );
+            let out: &mut [u16; 8] = (&mut dst[base + col..base + col + 8]).try_into().unwrap();
+            _mm_storeu_si128(out, packed);
+            col += 8;
+        }
+        while col < width {
+            let top = above[col] as u32;
+            let pred = (w as u32 * top + (256 - w as u32) * (below as u32) + 128) / 256;
+            dst[base + col] = pred as u16;
+            col += 1;
+        }
+    }
 }
 
 fn predict_smooth_v_hbd_impl_scalar(
@@ -681,8 +1031,81 @@ pub fn predict_smooth_h_hbd(
 ) {
     incant!(
         predict_smooth_h_hbd_impl(dst, dst_stride, above, left, width, height),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn predict_smooth_h_hbd_impl_v3(
+    _token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    above: &[u16],
+    left: &[u16],
+    width: usize,
+    height: usize,
+) {
+    if width > 64 {
+        predict_smooth_h_hbd_core(dst, dst_stride, above, left, width, height);
+        return;
+    }
+    let right = above[width - 1] as i32;
+    let sm_weights = smooth_weights_hbd(width);
+    if width == 4 {
+        let ww4 = _mm_setr_epi32(
+            sm_weights[0] as i32,
+            sm_weights[1] as i32,
+            sm_weights[2] as i32,
+            sm_weights[3] as i32,
+        );
+        let kv4 = _mm_set1_epi32(256 * right + 128);
+        for row in 0..height {
+            let dv4 = _mm_set1_epi32(left[row] as i32 - right);
+            let pred = _mm_srai_epi32::<8>(_mm_add_epi32(kv4, _mm_mullo_epi32(ww4, dv4)));
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(pred, pred));
+            let base = row * dst_stride;
+            dst[base..base + 4].copy_from_slice(&tmp[..4]);
+        }
+        return;
+    }
+    let mut wws = [_mm256_setzero_si256(); 8];
+    let chunks = width / 8;
+    for j in 0..chunks {
+        wws[j] = _mm256_setr_epi32(
+            sm_weights[j * 8] as i32,
+            sm_weights[j * 8 + 1] as i32,
+            sm_weights[j * 8 + 2] as i32,
+            sm_weights[j * 8 + 3] as i32,
+            sm_weights[j * 8 + 4] as i32,
+            sm_weights[j * 8 + 5] as i32,
+            sm_weights[j * 8 + 6] as i32,
+            sm_weights[j * 8 + 7] as i32,
+        );
+    }
+    let kv = _mm256_set1_epi32(256 * right + 128);
+    for row in 0..height {
+        let lft = left[row] as i32;
+        let dv = _mm256_set1_epi32(lft - right);
+        let base = row * dst_stride;
+        for j in 0..chunks {
+            let pred = _mm256_srai_epi32::<8>(_mm256_add_epi32(kv, _mm256_mullo_epi32(wws[j], dv)));
+            let packed = _mm_packus_epi32(
+                _mm256_castsi256_si128(pred),
+                _mm256_extracti128_si256::<1>(pred),
+            );
+            let out: &mut [u16; 8] = (&mut dst[base + j * 8..base + j * 8 + 8])
+                .try_into()
+                .unwrap();
+            _mm_storeu_si128(out, packed);
+        }
+        for col in chunks * 8..width {
+            let w = sm_weights[col] as u32;
+            let pred = (w * lft as u32 + (256 - w) * (right as u32) + 128) / 256;
+            dst[base + col] = pred as u16;
+        }
+    }
 }
 
 fn predict_smooth_h_hbd_impl_scalar(

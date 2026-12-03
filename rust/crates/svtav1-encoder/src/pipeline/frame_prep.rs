@@ -136,14 +136,20 @@ pub(super) fn fill_canvas10(
     tile_recons: &[(
         Vec<u8>,
         Vec<crate::partition::PartitionTree>,
-        Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
+        Option<TileCanvas10>,
         Vec<bool>,
     )],
     canvas10: &mut Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
 ) {
     if let Some((cy, cu, cv)) = canvas10.as_mut() {
         for (tile_idx, t) in tile_recons.iter().enumerate() {
-            let Some((ty, tu, tv)) = t.2.as_ref() else {
+            let Some(TileCanvas10 {
+                y: ty,
+                u: tu,
+                v: tv,
+                ..
+            }) = t.2.as_ref()
+            else {
                 continue;
             };
             let (r0, r1) = tile_grid.row_span(tile_idx / tile_grid.tile_cols);

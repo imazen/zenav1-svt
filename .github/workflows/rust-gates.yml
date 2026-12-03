@@ -48,6 +48,7 @@ env:
 
 jobs:
   gates:
+    if: github.repository_owner == 'imazen'
     name: differential + conformance gates (x86-64) ${{ matrix.shard }}/5
     runs-on: ubuntu-latest
     # SHARDED 2026-09-09. The 32 gate steps ran serially in ONE job: 3005 s of
@@ -1099,6 +1100,7 @@ jobs:
   # or a gate step lost its guard, every gate would silently skip while the gates
   # jobs still reported success. This job is what turns that green into a red.
   shard-manifest:
+    if: github.repository_owner == 'imazen'
     name: gate shard partition is exact
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1132,9 +1134,9 @@ jobs:
     # So it runs nightly, on pull requests, and on demand. A push to main that
     # deletes a test is caught by the next nightly rather than immediately; that
     # is the deliberate trade for keeping the push path fast.
-    if: github.event_name != 'push'
+    if: github.repository_owner == 'imazen' && github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       # The recorded floor was measured on a host where the gb82-sc corpus
       # resolves, so this job must resolve it too. Without it
@@ -1202,7 +1204,7 @@ jobs:
             || { echo "FATAL: CID22 3571065.png not fetched" >&2; exit 1; }
 
       - name: Install toolchain deps (C oracle for zenav1-svt-cref)
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm ninja-build
+        run: sudo apt-get update && sudo apt-get install -y cmake nasm ninja-build dav1d
       # The recorded floor was measured on a host WITH a decoder, so this job
       # needs one too or the issue18_repro cells fail and the number is not
       # comparable. Same cache key as the gates job; actions/cache is
@@ -1242,6 +1244,7 @@ jobs:
   # first (cargo does not re-emit warnings for crates it did not recompile, so a
   # naive `cargo clippy` on a warm cache reports ZERO and is vacuously green).
   lint:
+    if: github.repository_owner == 'imazen'
     name: fmt + clippy inventory + MSRV floor (1.98)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1295,6 +1298,7 @@ jobs:
   # preserve/2026-09-08-86adc9495b17, which was written 2026-09-07 and could not be
   # pushed until the token gained `workflow` scope.
   animation:
+    if: github.repository_owner == 'imazen'
     name: animated AVIF (pinned libavif 1.3.0)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1371,6 +1375,7 @@ jobs:
           fi
 
   pure-rust:
+    if: github.repository_owner == 'imazen'
     name: pure-Rust tier (${{ matrix.name }})
     # Issue #4 phase 4: the product crates carry no C, so they must build and
     # pass their C-free tests on every platform the CI policy names —
@@ -1413,6 +1418,7 @@ jobs:
           cargo test -p zenav1-svt --doc
 
   pure-rust-i686:
+    if: github.repository_owner == 'imazen'
     name: pure-Rust tier (i686-unknown-linux-gnu via cross)
     # 32-bit is a primary target: pointer-width and usize-overflow bugs in a
     # frame-sized-buffer encoder only show up here (and in WASM).

@@ -4,7 +4,7 @@ use super::*;
 /// PD0 pass at allintra effective-M9 (CLI preset >= 9).
 ///
 /// `src` is the full luma plane (64-aligned frame, the caller's padding
-/// convention), `qp` the CLI 0..63 qp, `qindex` the frame base_q_idx.
+/// convention), `qp` the configured 0..63 QP, `qindex` the frame base_q_idx.
 #[allow(clippy::too_many_arguments)]
 pub fn pd0_pick_sb_partition(
     src: &[u8],

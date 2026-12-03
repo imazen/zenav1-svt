@@ -104,6 +104,12 @@ pub(super) struct Cand {
     pub(super) v_eob: u16,
     pub(super) u_cul: u8,
     pub(super) v_cul: u8,
+    /// Per-TXB chroma neighbor bytes in raster order for a multi-TXB 4:4:4
+    /// block; index 0 mirrors the scalar cul otherwise. The commit stamps
+    /// each TXB's byte over its own span — C's per-`txb_itr`
+    /// `*_coeff_na_update` writes.
+    pub(super) u_txb_culs: [u8; 4],
+    pub(super) v_txb_culs: [u8; 4],
     pub(super) u_recon: crate::vecpool::PoolVec<u8>,
     pub(super) v_recon: crate::vecpool::PoolVec<u8>,
     /// CfL alpha idx/signs when the MDS3 chroma decision picked
@@ -995,4 +1001,87 @@ pub(super) struct PalFlagRates {
     /// The same flag on the `use_palette_y = 1` row -- what a luma-palette
     /// candidate pays (rd_cost.c:518-520).
     pub(super) uv_no_y1: u64,
+}
+
+/// How the caller consumes [`TxUnitOut::bits`] — C's coefficient-rate tier for
+/// this call site.
+///
+/// C's rate tiers are an `if / else if / else` and the real estimator is NEVER
+/// called when a closed form applies (`product_coding_loop.c:4914-4934`, and
+/// identically `:5540-5564`, `:5883-5890`). This enum carries that structure to
+/// the one place that can act on it. It is NOT a "this value is dead" hint: on
+/// [`RateMode::Lvl0Closed`] `bits` is still exactly the number the consumer
+/// uses, it is just produced by the closed form directly instead of by
+/// [`cost_coeffs_txb`] and then overwritten.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RateMode {
+    /// The real per-coefficient entropy cost (C `svt_aom_txb_estimate_coeff_bits`).
+    Exact,
+    /// C `coeff_rate_est_lvl == 0` on the `perform_tx_partitioning` path:
+    /// `th = (txw*txh) >> 6; eob < th ? 6000 + eob*1000 : 3000 + eob*100`
+    /// (`product_coding_loop.c:5540-5564`). The port used to compute the exact
+    /// rate inside `tx_unit` and then discard it in the depth loop; computing
+    /// the closed form here instead is the SAME ARITHMETIC, so no deadness
+    /// argument is involved.
+    Lvl0Closed,
+    /// C `perform_dct_dct_tx_light_pd1`'s luma coefficient-rate tier
+    /// (product_coding_loop.c:5539-5564), parameterized by the LIGHT signal's
+    /// `coeff_rate_est_lvl` (NOT `frame.cfg.coeff_rate_est_lvl`):
+    ///   `th = (txbwidth*txbheight) >> 6` (the 32-capped TX dims);
+    ///   `eob < th && (lvl >= 2 || lvl == 0)` -> `6000 + eob*1000`;
+    ///   `eob >= th && lvl == 0`              -> `6000 + eob*400`;
+    ///   otherwise (lvl 1, or lvl >= 2 with `eob >= th`) -> the exact
+    ///   `cost_coeffs_txb`. The `eob == 0` early exit (dists 0, bits 6000) is
+    ///   the caller's, not this tier's.
+    LightPd1(u8),
+}
+
+/// C's two tx-shortcut behaviours inside the TX unit
+/// (`tx_shortcut_ctrls`, enc_mode_config.c:6722).
+///
+/// `#[derive(Default)]` gives the all-false struct — C's level-0
+/// (`tx_shortcut_level = 0`, always on a still).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TxGate<'a> {
+    pub hbd_rdoq_rates: Option<(&'a crate::quant::TxbCosts, &'a crate::quant::EobCosts)>,
+    /// `tx_search_skip_flag` (product_coding_loop.c:5413/6990): the MDS3
+    /// `bypass_tx_th` shortcut — C skips residual + forward transform +
+    /// quantize and writes `eob = 0` (recon = pred copy, dist = spatial
+    /// SSE of the prediction).
+    pub skip_tx: bool,
+    /// `pf_shape == N4_SHAPE` — keep only the top-left
+    /// `(w>>2) x (h>>2)` transform quadrant; everything else is zeroed
+    /// (transforms.c `av1_fwd_txfm2d_N4` kernels + `handle64x*_N2_N4`).
+    /// Applied AFTER the forward transform, BEFORE quantize. Not applied
+    /// to the lossless WHT path (C's `svt_av1_estimate_transform` selects
+    /// `fwht4x4` unconditionally on a lossless 4x4).
+    pub n4: bool,
+    /// C `is_encode_pass` (full_loop.c's `svt_aom_quantize_inv_quantize`
+    /// param): set ONLY from the post-decision encode pass
+    /// ([`super::enc_pass`]) — it arms the encode-only quantization arms
+    /// (Ghost Robot's luma noise normalization; the chroma light-RDOQ
+    /// caller sites). Mode-decision callsites all leave it false, which
+    /// is what keeps evaluation coefficients unnormalized — the phase
+    /// C's winner selection actually saw.
+    pub enc_pass: bool,
+    /// C `svt_aom_quantize_inv_quantize`'s encode-pass chroma light-RDOQ
+    /// (full_loop.c:2153-2168) exists only in the Ratchet fork — mainline
+    /// svt-av1 has no `light_rdoq` at all. FALSE on mainline and on every
+    /// mode-decision call.
+    pub hdr_fork: bool,
+    /// C `static_config.noise_norm_strength` — fork-only (mainline svt-av1
+    /// has no noise normalization at all), 0 outside the fork. Arms the
+    /// encode-pass luma noise normalization in the bd10 tx unit.
+    pub noise_norm_strength: u8,
+    /// C `svt_use_qmpsnr`'s `tx_search` input. Only `tx_type_search` sets it;
+    /// full-loop MD and the encode pass rely on `scs->allintra` instead.
+    pub tx_search: bool,
+    /// Video `tx_type_search` restriction (`only_dct_dct`): when spatial mode
+    /// decision is active (`!allintra`), `DCT_DCT`-only searches retain spatial
+    /// costs instead of switching to QM-PSNR weights.
+    pub qmpsnr_only_dct: bool,
+    /// Test-only hook under `fallible-alloc` to trigger a deterministic OOM inside
+    /// `tx_unit_inner` / `tx_unit_hbd_screened`.
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    pub(crate) fail_alloc: bool,
 }

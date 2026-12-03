@@ -1,3 +1,5 @@
+#[cfg(target_arch = "x86_64")]
+use super::directional_x86::*;
 use super::*;
 
 /// Derivative table for directional prediction angles.
@@ -466,7 +468,7 @@ pub(super) fn dr_z1_edged(
         if above.len() >= origin + max_base + if upsample_above { 16 } else { 9 } {
             incant!(
                 dr_z1_edged_small(dst, dst_stride, bw, bh, above, origin, upsample_above, dx),
-                [neon, scalar]
+                [v3, neon, scalar]
             );
             return;
         }
@@ -474,7 +476,7 @@ pub(super) fn dr_z1_edged(
     if bw >= 16 && !upsample_above && above.len() > origin + bw + bh {
         incant!(
             dr_z1_edged_flat(dst, dst_stride, bw, bh, above, origin, dx),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
@@ -802,30 +804,7 @@ pub(super) fn dr_z2_edged(
     dx: i32,
     dy: i32,
 ) {
-    // audit:allow(manual-tier-select) — conditional summon after the edgemode gate — incant! cannot express the predicate.
     debug_assert!(dx > 0 && dy > 0);
-    #[cfg(target_arch = "x86_64")]
-    if (4..=64).contains(&bw)
-        && (4..=64).contains(&bh)
-        && let Some(token) = X64V3Token::summon()
-    {
-        dr_z2_edged_split_v3(
-            token,
-            dst,
-            dst_stride,
-            bw,
-            bh,
-            above,
-            left,
-            origin,
-            upsample_above,
-            upsample_left,
-            dx,
-            dy,
-        );
-        return;
-    }
-
     // `bw >= 16` for the reason [`dr_z1_edged`] records: pass 1 chunks
     // 16 lanes over COLUMNS, so a narrower block cannot run one vector
     // iteration. `bh` is unrestricted — pass 2's row-chunked loop just
@@ -847,17 +826,15 @@ pub(super) fn dr_z2_edged(
     {
         incant!(
             dr_z2_edged_flat(dst, dst_stride, bw, bh, above, left, origin, dx, dy),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
-    // Small blocks: C's `dr_prediction_z2_4xH_neon` / `_8xH_neon` (any
-    // upsample combination). The loads reach `above[base_x .. base_x + 16)`
-    // for `base_x` as low as `min_base_x - 1 - 8 * (1 << upsample_above)`
-    // (only fully-masked lanes ever underflow, and the kernel clamps the
-    // start index to 0 in that case) and `left[origin - 2 .. origin + 46)`,
-    // so `origin >= 16` plus the length guards cover every read.
-    #[cfg(target_arch = "aarch64")]
+    // Small blocks: `bw` 4 or 8 (any upsample combination). The loads reach
+    // `above[base_x .. base_x + 16)` for `base_x` as low as `-2` (with
+    // `origin >= 16` and `above.len() >= origin + 16`), and
+    // `left[origin - 2 .. origin + 46)`, so `origin >= 16` plus the length
+    // guards cover the vector reads (with tight-tail safety in the x86 tail).
     if (bw == 4 || bw == 8)
         && origin >= 16
         && above.len() >= origin + 16
@@ -877,7 +854,7 @@ pub(super) fn dr_z2_edged(
                 dx,
                 dy,
             ),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
@@ -894,104 +871,6 @@ pub(super) fn dr_z2_edged(
         dx,
         dy,
     );
-}
-
-/// The scalar C formula switches edges at one column per row. Hoist that
-/// boundary and the above-edge interpolation weight out of the pixel loop.
-/// The contiguous above suffix can then auto-vectorize under AVX2 without
-/// per-pixel edge selection. Specializing the two upsample flags keeps its
-/// source stride constant (one or two bytes). The prefix retains C's left
-/// indexing and rounding exactly; no gather primitive is needed.
-#[cfg(target_arch = "x86_64")]
-#[arcane]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn dr_z2_edged_split_v3(
-    _token: X64V3Token,
-    dst: &mut [u8],
-    stride: usize,
-    w: usize,
-    h: usize,
-    above: &[u8],
-    left: &[u8],
-    origin: usize,
-    ua: bool,
-    ul: bool,
-    dx: i32,
-    dy: i32,
-) {
-    match (ua, ul) {
-        (false, false) => {
-            dr_z2_edged_split_core::<false, false>(dst, stride, above, left, origin, w, h, dx, dy)
-        }
-        (false, true) => {
-            dr_z2_edged_split_core::<false, true>(dst, stride, above, left, origin, w, h, dx, dy)
-        }
-        (true, false) => {
-            dr_z2_edged_split_core::<true, false>(dst, stride, above, left, origin, w, h, dx, dy)
-        }
-        (true, true) => {
-            dr_z2_edged_split_core::<true, true>(dst, stride, above, left, origin, w, h, dx, dy)
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-pub(super) fn dr_z2_edged_split_core<const UA: bool, const UL: bool>(
-    dst: &mut [u8],
-    stride: usize,
-    above: &[u8],
-    left: &[u8],
-    origin: usize,
-    w: usize,
-    h: usize,
-    dx: i32,
-    dy: i32,
-) {
-    let step = 1usize << (UA as usize);
-    for r in 0..h {
-        let x = -((r as i32 + 1) * dx);
-        let base = x >> (6 - UA as u32);
-        let first =
-            ((-(step as i32) - base + step as i32 - 1) >> (UA as u32)).clamp(0, w as i32) as usize;
-        let row = &mut dst[r * stride..r * stride + w];
-        // `y` steps by `-dy` per column; track it incrementally instead of a
-        // `(c + 1) * dy` multiply per pixel.
-        let mut y = ((r as i32) << 6) - dy;
-        for out in row[..first].iter_mut() {
-            let i = (origin as i32 + (y >> (6 - UL as u32))) as usize;
-            let shift = ((y << (UL as u32)) & 63) >> 1;
-            *out = ((i32::from(left[i]) * (32 - shift) + i32::from(left[i + 1]) * shift + 16) >> 5)
-                as u8;
-            y -= dy;
-        }
-        if first < w {
-            let begin = (origin as i32 + base + (first * step) as i32) as usize;
-            let len = w - first;
-            let end = begin + (len - 1) * step + 2;
-            // Constant shift down the whole row. `a`/`b` are the two taps —
-            // `above[begin + j*step]` and `above[begin + j*step + 1]` — as
-            // paired slices rather than `windows(2).step_by`, so the
-            // `step == 1` case can vectorize.
-            let a = &above[begin..end - 1];
-            let b = &above[begin + 1..end];
-            let shift = ((x << (UA as u32)) & 63) >> 1;
-            let keep = 32 - shift;
-            if UA {
-                for (out, (&p, &q)) in row[first..]
-                    .iter_mut()
-                    .zip(a.iter().step_by(2).zip(b.iter().step_by(2)))
-                {
-                    *out = ((i32::from(p) * keep + i32::from(q) * shift + 16) >> 5) as u8;
-                }
-            } else {
-                // `step == 1`: contiguous taps, a plain zip LLVM can vectorize.
-                for (out, (&p, &q)) in row[first..].iter_mut().zip(a.iter().zip(b.iter())) {
-                    *out = ((i32::from(p) * keep + i32::from(q) * shift + 16) >> 5) as u8;
-                }
-            }
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1233,7 +1112,6 @@ pub(super) fn dr_z2_edged_flat_neon(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dr_z2_edged_small_scalar(
     _token: ScalarToken,
@@ -1679,7 +1557,7 @@ pub(super) fn dr_z3_edged(
         if left.len() >= origin + max_base + if upsample_left { 16 } else { 9 } {
             incant!(
                 dr_z3_edged_small(dst, dst_stride, bw, bh, left, origin, upsample_left, dy),
-                [neon, scalar]
+                [v3, neon, scalar]
             );
             return;
         }
@@ -1687,7 +1565,7 @@ pub(super) fn dr_z3_edged(
     if bh >= 16 && !upsample_left && left.len() > origin + bw + bh {
         incant!(
             dr_z3_edged_flat(dst, dst_stride, bw, bh, left, origin, dy),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }

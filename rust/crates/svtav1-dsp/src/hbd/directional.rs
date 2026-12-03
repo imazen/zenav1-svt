@@ -88,6 +88,108 @@ pub fn upsample_intra_edge_high(p: &mut [u16], origin: usize, sz: usize, bd: u8)
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn hbd_bd_max_v3(_token: X64V3Token, bd: u8) -> u16 {
+    match bd {
+        10 => 1023,
+        12 => 4095,
+        _ => 255,
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn dr_hbd_load_pairs_v3(
+    _token: X64V3Token,
+    buf: &[u16],
+    idx: usize,
+    step2: bool,
+) -> (__m256i, __m256i) {
+    if step2 {
+        let raw = _mm256_loadu_si256::<[u16; 16]>(buf[idx..idx + 16].try_into().unwrap());
+        let mask = _mm256_set1_epi32(0xffff);
+        (_mm256_and_si256(raw, mask), _mm256_srli_epi32::<16>(raw))
+    } else {
+        let a0 = _mm256_cvtepu16_epi32(_mm_loadu_si128::<[u16; 8]>(
+            buf[idx..idx + 8].try_into().unwrap(),
+        ));
+        let a1 = _mm256_cvtepu16_epi32(_mm_loadu_si128::<[u16; 8]>(
+            buf[idx + 1..idx + 9].try_into().unwrap(),
+        ));
+        (a0, a1)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn dr_hbd_interp8_i32_v3(
+    _token: X64V3Token,
+    a0: __m256i,
+    a1: __m256i,
+    shift_v: __m256i,
+    r16: __m256i,
+) -> __m256i {
+    let diff = _mm256_sub_epi32(a1, a0);
+    let base32 = _mm256_add_epi32(_mm256_slli_epi32::<5>(a0), r16);
+    _mm256_srli_epi32::<5>(_mm256_add_epi32(base32, _mm256_mullo_epi32(diff, shift_v)))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn dr_hbd_pack_clamp8_v3(_token: X64V3Token, res: __m256i, bd_max_128: __m128i) -> __m128i {
+    let packed = _mm_packus_epi32(
+        _mm256_castsi256_si128(res),
+        _mm256_extracti128_si256::<1>(res),
+    );
+    _mm_min_epu16(packed, bd_max_128)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn dr_hbd_pack_clamp16_v3(
+    _token: X64V3Token,
+    res0: __m256i,
+    res1: __m256i,
+    bd_max_256: __m256i,
+) -> __m256i {
+    let packed = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(res0, res1));
+    _mm256_min_epu16(packed, bd_max_256)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+fn transpose_8x8_u16_v3(_token: X64V3Token, c: [__m128i; 8]) -> [__m128i; 8] {
+    let a0 = _mm_unpacklo_epi16(c[0], c[1]);
+    let a1 = _mm_unpacklo_epi16(c[2], c[3]);
+    let a2 = _mm_unpacklo_epi16(c[4], c[5]);
+    let a3 = _mm_unpacklo_epi16(c[6], c[7]);
+    let a4 = _mm_unpackhi_epi16(c[0], c[1]);
+    let a5 = _mm_unpackhi_epi16(c[2], c[3]);
+    let a6 = _mm_unpackhi_epi16(c[4], c[5]);
+    let a7 = _mm_unpackhi_epi16(c[6], c[7]);
+
+    let b0 = _mm_unpacklo_epi32(a0, a1);
+    let b1 = _mm_unpackhi_epi32(a0, a1);
+    let b2 = _mm_unpacklo_epi32(a2, a3);
+    let b3 = _mm_unpackhi_epi32(a2, a3);
+    let b4 = _mm_unpacklo_epi32(a4, a5);
+    let b5 = _mm_unpackhi_epi32(a4, a5);
+    let b6 = _mm_unpacklo_epi32(a6, a7);
+    let b7 = _mm_unpackhi_epi32(a6, a7);
+
+    [
+        _mm_unpacklo_epi64(b0, b2),
+        _mm_unpackhi_epi64(b0, b2),
+        _mm_unpacklo_epi64(b1, b3),
+        _mm_unpackhi_epi64(b1, b3),
+        _mm_unpacklo_epi64(b4, b6),
+        _mm_unpackhi_epi64(b4, b6),
+        _mm_unpacklo_epi64(b5, b7),
+        _mm_unpackhi_epi64(b5, b7),
+    ]
+}
+
 /// C `svt_av1_highbd_dr_prediction_z1_c` (intra_prediction.c:2367-2401).
 /// Shares `intra_pred::dr_z1_edged`'s incremental-accumulator structure
 /// exactly (verified line-for-line against the C) — `shift` is constant
@@ -114,7 +216,7 @@ pub(super) fn dr_z1_edged_hbd(
     if bw >= 8 && !upsample_above && above.len() > origin + bw + bh {
         incant!(
             dr_z1_edged_hbd_flat(dst, dst_stride, bw, bh, above, origin, dx, bd),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
@@ -144,6 +246,69 @@ pub(super) fn dr_z1_edged_hbd_flat_scalar(
     bd: u8,
 ) {
     dr_z1_edged_hbd_core(dst, dst_stride, bw, bh, above, origin, false, dx, bd);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dr_z1_edged_hbd_flat_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    bw: usize,
+    bh: usize,
+    above: &[u16],
+    origin: usize,
+    dx: i32,
+    bd: u8,
+) {
+    let max_base_x = (bw + bh) as i32 - 1;
+    let fill = above[origin + max_base_x as usize];
+    let bd_max = hbd_bd_max_v3(token, bd);
+    let bd_max_256 = _mm256_set1_epi16(bd_max as i16);
+    let bd_max_128 = _mm_set1_epi16(bd_max as i16);
+    let r16_256 = _mm256_set1_epi32(16);
+    let mut x = dx;
+    for r in 0..bh {
+        let base = x >> 6;
+        if base >= max_base_x {
+            for row in dst.chunks_mut(dst_stride).skip(r).take(bh - r) {
+                row[..bw].fill(fill);
+            }
+            return;
+        }
+        let shift = (x & 0x3f) >> 1;
+        let shift_v = _mm256_set1_epi32(shift);
+        let bi = origin + base as usize;
+        let valid = core::cmp::min(bw, (max_base_x - base) as usize);
+        let drow = &mut dst[r * dst_stride..r * dst_stride + bw];
+        let mut c = 0usize;
+        while c + 16 <= valid {
+            let (a0_0, a1_0) = dr_hbd_load_pairs_v3(token, above, bi + c, false);
+            let (a0_1, a1_1) = dr_hbd_load_pairs_v3(token, above, bi + c + 8, false);
+            let res0 = dr_hbd_interp8_i32_v3(token, a0_0, a1_0, shift_v, r16_256);
+            let res1 = dr_hbd_interp8_i32_v3(token, a0_1, a1_1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp16_v3(token, res0, res1, bd_max_256);
+            _mm256_storeu_si256::<[u16; 16]>((&mut drow[c..c + 16]).try_into().unwrap(), out);
+            c += 16;
+        }
+        while c + 8 <= valid {
+            let (a0, a1) = dr_hbd_load_pairs_v3(token, above, bi + c, false);
+            let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            _mm_storeu_si128::<[u16; 8]>((&mut drow[c..c + 8]).try_into().unwrap(), out);
+            c += 8;
+        }
+        let bd_max_i32 = bd_max as i32;
+        while c < valid {
+            let v =
+                (above[bi + c] as i32 * (32 - shift) + above[bi + c + 1] as i32 * shift + 16) >> 5;
+            drow[c] = v.min(bd_max_i32) as u16;
+            c += 1;
+        }
+        drow[c..].fill(fill);
+        x += dx;
+    }
 }
 
 /// aarch64 arm of [`dr_z1_edged_hbd`], non-upsampled rows: C's
@@ -318,7 +483,7 @@ pub(super) fn dr_z2_edged_hbd(
                 dy,
                 bd,
             ),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
@@ -461,6 +626,382 @@ pub(super) fn dr_z2_hbd_interp_neon(
         vcombine_u16(vrshrn_n_u32::<6>(lo), vrshrn_n_u32::<6>(hi)),
         bd_max_v,
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[rite]
+#[allow(clippy::too_many_arguments)]
+fn dr_z2_hbd_4xh_v3(
+    _token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    bh: usize,
+    above: &[u16],
+    left: &[u16],
+    origin: usize,
+    upsample_above: bool,
+    upsample_left: bool,
+    dx: i32,
+    dy: i32,
+    bd_max: u16,
+) {
+    let up_a = upsample_above as i32;
+    let up_l = upsample_left as i32;
+    let min_base_x = -(1i32 << up_a);
+    let frac_x = 6 - up_a;
+    let frac_y = 6 - up_l;
+    let step_x = 1usize << up_a;
+    let bd_max_i32 = bd_max as i32;
+    let bd_max_128 = _mm_set1_epi16(bd_max as i16);
+    let r16_128 = _mm_set1_epi32(16);
+    let mask_ffff = _mm_set1_epi32(0xffff);
+
+    for r in 0..bh {
+        let x0 = -((r as i32 + 1) * dx);
+        let base0 = x0 >> frac_x;
+        let need = min_base_x - base0;
+        let c_star = if need <= 0 {
+            0
+        } else {
+            (need as usize).div_ceil(step_x).min(4)
+        };
+        let drow = &mut dst[r * dst_stride..r * dst_stride + 4];
+        if c_star == 0 {
+            let bi = (origin as i32 + base0) as usize;
+            let raw = _mm_loadu_si128::<[u16; 8]>(above[bi..bi + 8].try_into().unwrap());
+            let (a0, a1) = if upsample_above {
+                (_mm_and_si128(raw, mask_ffff), _mm_srli_epi32::<16>(raw))
+            } else {
+                (
+                    _mm_cvtepu16_epi32(raw),
+                    _mm_cvtepu16_epi32(_mm_srli_si128::<2>(raw)),
+                )
+            };
+            let shift_a = ((x0 << up_a) & 0x3f) >> 1;
+            let shift_v = _mm_set1_epi32(shift_a);
+            let diff = _mm_sub_epi32(a1, a0);
+            let base32 = _mm_add_epi32(_mm_slli_epi32::<5>(a0), r16_128);
+            let res = _mm_srli_epi32::<5>(_mm_add_epi32(base32, _mm_mullo_epi32(diff, shift_v)));
+            let packed = _mm_min_epu16(_mm_packus_epi32(res, res), bd_max_128);
+            let w64 = _mm_cvtsi128_si64(packed) as u64;
+            drow[0] = w64 as u16;
+            drow[1] = (w64 >> 16) as u16;
+            drow[2] = (w64 >> 32) as u16;
+            drow[3] = (w64 >> 48) as u16;
+            continue;
+        }
+        let mut y = ((r as i32) << 6) - dy;
+        for out in drow[..c_star].iter_mut() {
+            let i0 = (origin as i32 + (y >> frac_y)) as usize;
+            let sh = ((y << up_l) & 0x3f) >> 1;
+            let v = (left[i0] as i32 * (32 - sh) + left[i0 + 1] as i32 * sh + 16) >> 5;
+            *out = v.min(bd_max_i32) as u16;
+            y -= dy;
+        }
+        if c_star < 4 {
+            let sh = ((x0 << up_a) & 0x3f) >> 1;
+            let keep = 32 - sh;
+            let mut idx = (origin as i32 + base0 + (c_star * step_x) as i32) as usize;
+            for out in drow[c_star..].iter_mut() {
+                let v = (above[idx] as i32 * keep + above[idx + 1] as i32 * sh + 16) >> 5;
+                *out = v.min(bd_max_i32) as u16;
+                idx += step_x;
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dr_z2_edged_hbd_simd_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    bw: usize,
+    bh: usize,
+    above: &[u16],
+    left: &[u16],
+    origin: usize,
+    upsample_above: bool,
+    upsample_left: bool,
+    dx: i32,
+    dy: i32,
+    bd: u8,
+) {
+    if bw == 4 {
+        let bd_max = hbd_bd_max_v3(token, bd);
+        dr_z2_hbd_4xh_v3(
+            token,
+            dst,
+            dst_stride,
+            bh,
+            above,
+            left,
+            origin,
+            upsample_above,
+            upsample_left,
+            dx,
+            dy,
+            bd_max,
+        );
+        return;
+    }
+    dr_z2_edged_hbd_simd_wide_v3(
+        token,
+        dst,
+        dst_stride,
+        bw,
+        bh,
+        above,
+        left,
+        origin,
+        upsample_above,
+        upsample_left,
+        dx,
+        dy,
+        bd,
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn dr_z2_edged_hbd_simd_wide_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    bw: usize,
+    bh: usize,
+    above: &[u16],
+    left: &[u16],
+    origin: usize,
+    upsample_above: bool,
+    upsample_left: bool,
+    dx: i32,
+    dy: i32,
+    bd: u8,
+) {
+    let up_a = upsample_above as i32;
+    let up_l = upsample_left as i32;
+    let min_base_x = -(1i32 << up_a);
+    let frac_x = 6 - up_a;
+    let frac_y = 6 - up_l;
+    let step_x = 1usize << up_a;
+    let step_y = 1usize << up_l;
+    let bd_max = hbd_bd_max_v3(token, bd);
+    let bd_max_i32 = bd_max as i32;
+    let bd_max_256 = _mm256_set1_epi16(bd_max as i16);
+    let bd_max_128 = _mm_set1_epi16(bd_max as i16);
+    let r16_256 = _mm256_set1_epi32(16);
+
+    // Pass A — above region: row suffix `[c_star, bw)`.
+    let mut c0 = [0u16; 64];
+    for r in 0..bh {
+        let x0 = -((r as i32 + 1) * dx);
+        let base0 = x0 >> frac_x;
+        let need = min_base_x - base0;
+        let c_star = if need <= 0 {
+            0
+        } else {
+            (need as usize).div_ceil(step_x).min(bw)
+        };
+        if r < 64 {
+            c0[r] = c_star as u16;
+        }
+        let n = bw - c_star;
+        if n == 0 {
+            continue;
+        }
+        let shift = ((x0 << up_a) & 0x3f) >> 1;
+        let shift_v = _mm256_set1_epi32(shift);
+        let bi = (origin as i32 + base0 + (c_star * step_x) as i32) as usize;
+        let drow = r * dst_stride + c_star;
+        if !upsample_above && n >= 16 {
+            let mut j = 0usize;
+            while j + 16 <= n {
+                let (a0_0, a1_0) = dr_hbd_load_pairs_v3(token, above, bi + j, false);
+                let (a0_1, a1_1) = dr_hbd_load_pairs_v3(token, above, bi + j + 8, false);
+                let res0 = dr_hbd_interp8_i32_v3(token, a0_0, a1_0, shift_v, r16_256);
+                let res1 = dr_hbd_interp8_i32_v3(token, a0_1, a1_1, shift_v, r16_256);
+                let out = dr_hbd_pack_clamp16_v3(token, res0, res1, bd_max_256);
+                _mm256_storeu_si256::<[u16; 16]>(
+                    (&mut dst[drow + j..drow + j + 16]).try_into().unwrap(),
+                    out,
+                );
+                j += 16;
+            }
+            if j < n {
+                let j = n - 16;
+                let (a0_0, a1_0) = dr_hbd_load_pairs_v3(token, above, bi + j, false);
+                let (a0_1, a1_1) = dr_hbd_load_pairs_v3(token, above, bi + j + 8, false);
+                let res0 = dr_hbd_interp8_i32_v3(token, a0_0, a1_0, shift_v, r16_256);
+                let res1 = dr_hbd_interp8_i32_v3(token, a0_1, a1_1, shift_v, r16_256);
+                let out = dr_hbd_pack_clamp16_v3(token, res0, res1, bd_max_256);
+                _mm256_storeu_si256::<[u16; 16]>(
+                    (&mut dst[drow + j..drow + j + 16]).try_into().unwrap(),
+                    out,
+                );
+            }
+        } else if n >= 8 {
+            let mut j = 0usize;
+            while j + 8 <= n {
+                let (a0, a1) = dr_hbd_load_pairs_v3(token, above, bi + j * step_x, up_a == 1);
+                let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+                let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+                _mm_storeu_si128::<[u16; 8]>(
+                    (&mut dst[drow + j..drow + j + 8]).try_into().unwrap(),
+                    out,
+                );
+                j += 8;
+            }
+            if j < n {
+                let j = n - 8;
+                let (a0, a1) = dr_hbd_load_pairs_v3(token, above, bi + j * step_x, up_a == 1);
+                let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+                let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+                _mm_storeu_si128::<[u16; 8]>(
+                    (&mut dst[drow + j..drow + j + 8]).try_into().unwrap(),
+                    out,
+                );
+            }
+        } else {
+            let (a0, a1) = dr_hbd_load_pairs_v3(token, above, bi, up_a == 1);
+            let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, out);
+            dst[drow..drow + n].copy_from_slice(&tmp[..n]);
+        }
+    }
+
+    // Pass B — left region: column tail `[r_star, bh)` in 8-column transposed groups.
+    let mut r0 = 0usize;
+    let mut c = 0usize;
+    let mut tmp = [0u16; 8];
+    while c + 8 <= bw {
+        let mut r_stars = [0usize; 8];
+        let mut bis = [0i32; 8];
+        let mut shifts = [0i32; 8];
+        let mut shift_vs = [_mm256_setzero_si256(); 8];
+        for k in 0..8 {
+            let col = c + k;
+            r_stars[k] = if bh <= 64 {
+                while r0 < bh && (c0[r0] as usize) <= col {
+                    r0 += 1;
+                }
+                r0
+            } else {
+                let t = 64 * col as i32 - (min_base_x << frac_x);
+                if t < 0 { 0 } else { (t / dx) as usize }.min(bh)
+            };
+            let y20 = -((col as i32 + 1) * dy);
+            let sh = ((y20 << up_l) & 0x3f) >> 1;
+            shifts[k] = sh;
+            shift_vs[k] = _mm256_set1_epi32(sh);
+            bis[k] = origin as i32 + (y20 >> frac_y);
+        }
+        if r_stars[0] >= bh {
+            break;
+        }
+        let r_rect = r_stars[7];
+        for k in 0..8 {
+            let col = c + k;
+            let bi = bis[k];
+            let sh = shifts[k];
+            for r in r_stars[k]..r_rect {
+                let i0 = (bi + (r * step_y) as i32) as usize;
+                let v = (left[i0] as i32 * (32 - sh) + left[i0 + 1] as i32 * sh + 16) >> 5;
+                dst[r * dst_stride + col] = v.min(bd_max_i32) as u16;
+            }
+        }
+        if r_rect < bh {
+            if bh - r_rect >= 8 {
+                let mut r = r_rect;
+                loop {
+                    let rr = if r + 8 <= bh {
+                        r
+                    } else if r < bh {
+                        bh - 8
+                    } else {
+                        break;
+                    };
+                    let mut cols = [_mm_setzero_si128(); 8];
+                    for k in 0..8 {
+                        let idx = (bis[k] + (rr * step_y) as i32) as usize;
+                        let (a0, a1) = dr_hbd_load_pairs_v3(token, left, idx, up_l == 1);
+                        let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_vs[k], r16_256);
+                        cols[k] = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+                    }
+                    let rows = transpose_8x8_u16_v3(token, cols);
+                    for (j, &rv) in rows.iter().enumerate() {
+                        let off = (rr + j) * dst_stride + c;
+                        _mm_storeu_si128::<[u16; 8]>(
+                            (&mut dst[off..off + 8]).try_into().unwrap(),
+                            rv,
+                        );
+                    }
+                    r = rr + 8;
+                }
+            } else {
+                let rem = bh - r_rect;
+                for k in 0..8 {
+                    let col = c + k;
+                    let idx = (bis[k] + (r_rect * step_y) as i32) as usize;
+                    let (a0, a1) = dr_hbd_load_pairs_v3(token, left, idx, up_l == 1);
+                    let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_vs[k], r16_256);
+                    let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+                    _mm_storeu_si128(&mut tmp, out);
+                    for (j, &v) in tmp[..rem].iter().enumerate() {
+                        dst[(r_rect + j) * dst_stride + col] = v;
+                    }
+                }
+            }
+        }
+        c += 8;
+    }
+
+    while c < bw {
+        let r_star = if bh <= 64 {
+            while r0 < bh && (c0[r0] as usize) <= c {
+                r0 += 1;
+            }
+            r0
+        } else {
+            let t = 64 * c as i32 - (min_base_x << frac_x);
+            if t < 0 { 0 } else { (t / dx) as usize }.min(bh)
+        };
+        let n = bh - r_star;
+        if n == 0 {
+            break;
+        }
+        let y20 = -((c as i32 + 1) * dy);
+        let shift = ((y20 << up_l) & 0x3f) >> 1;
+        let shift_v = _mm256_set1_epi32(shift);
+        let bi = (origin as i32 + (y20 >> frac_y) + (r_star * step_y) as i32) as usize;
+        let mut k = 0usize;
+        while k + 8 <= n {
+            let (a0, a1) = dr_hbd_load_pairs_v3(token, left, bi + k * step_y, up_l == 1);
+            let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            _mm_storeu_si128(&mut tmp, out);
+            for (j, &v) in tmp.iter().enumerate() {
+                dst[(r_star + k + j) * dst_stride + c] = v;
+            }
+            k += 8;
+        }
+        if k < n {
+            let (a0, a1) = dr_hbd_load_pairs_v3(token, left, bi + k * step_y, up_l == 1);
+            let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            _mm_storeu_si128(&mut tmp, out);
+            for (j, &v) in tmp[..n - k].iter().enumerate() {
+                dst[(r_star + k + j) * dst_stride + c] = v;
+            }
+        }
+        c += 1;
+    }
 }
 
 /// aarch64 arm of [`dr_z2_edged_hbd`]. C ships this as tbl-gather kernels
@@ -626,7 +1167,7 @@ pub(super) fn dr_z3_edged_hbd(
     if bh >= 8 && !upsample_left && left.len() > origin + bw + bh {
         incant!(
             dr_z3_edged_hbd_flat(dst, dst_stride, bw, bh, left, origin, dy, bd),
-            [neon, scalar]
+            [v3, neon, scalar]
         );
         return;
     }
@@ -646,6 +1187,130 @@ pub(super) fn dr_z3_edged_hbd_flat_scalar(
     bd: u8,
 ) {
     dr_z3_edged_hbd_core(dst, dst_stride, bw, bh, left, origin, false, dy, bd);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dr_z3_edged_hbd_flat_v3(
+    token: X64V3Token,
+    dst: &mut [u16],
+    dst_stride: usize,
+    bw: usize,
+    bh: usize,
+    left: &[u16],
+    origin: usize,
+    dy: i32,
+    bd: u8,
+) {
+    let max_base_y = (bw + bh) as i32 - 1;
+    let fill = left[origin + max_base_y as usize];
+    let bd_max = hbd_bd_max_v3(token, bd);
+    let bd_max_i32 = bd_max as i32;
+    let bd_max_128 = _mm_set1_epi16(bd_max as i16);
+    let r16_256 = _mm256_set1_epi32(16);
+    let mut y = dy;
+    let mut c = 0usize;
+    let mut tmp = [0u16; 8];
+
+    while c + 8 <= bw {
+        let mut bis = [0usize; 8];
+        let mut valids = [0usize; 8];
+        let mut shifts = [0i32; 8];
+        let mut shift_vs = [_mm256_setzero_si256(); 8];
+        for k in 0..8 {
+            let base = y >> 6;
+            let shift = (y & 0x3f) >> 1;
+            shifts[k] = shift;
+            shift_vs[k] = _mm256_set1_epi32(shift);
+            valids[k] = if base >= max_base_y {
+                0
+            } else {
+                core::cmp::min(bh, (max_base_y - base) as usize)
+            };
+            bis[k] = (origin as i32 + base).max(0) as usize;
+            y += dy;
+        }
+        let min_valid = valids.iter().copied().min().unwrap();
+        let mut r = 0usize;
+        while r + 8 <= min_valid {
+            let mut cols = [_mm_setzero_si128(); 8];
+            for k in 0..8 {
+                let (a0, a1) = dr_hbd_load_pairs_v3(token, left, bis[k] + r, false);
+                let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_vs[k], r16_256);
+                cols[k] = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            }
+            let rows = transpose_8x8_u16_v3(token, cols);
+            for (j, &rv) in rows.iter().enumerate() {
+                let off = (r + j) * dst_stride + c;
+                _mm_storeu_si128::<[u16; 8]>((&mut dst[off..off + 8]).try_into().unwrap(), rv);
+            }
+            r += 8;
+        }
+        for k in 0..8 {
+            let col = c + k;
+            let bi = bis[k];
+            let valid = valids[k];
+            let sh = shifts[k];
+            let mut rk = r;
+            while rk + 8 <= valid {
+                let (a0, a1) = dr_hbd_load_pairs_v3(token, left, bi + rk, false);
+                let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_vs[k], r16_256);
+                let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+                _mm_storeu_si128(&mut tmp, out);
+                for (j, &v) in tmp.iter().enumerate() {
+                    dst[(rk + j) * dst_stride + col] = v;
+                }
+                rk += 8;
+            }
+            while rk < valid {
+                let v =
+                    (left[bi + rk] as i32 * (32 - sh) + left[bi + rk + 1] as i32 * sh + 16) >> 5;
+                dst[rk * dst_stride + col] = v.min(bd_max_i32) as u16;
+                rk += 1;
+            }
+            while rk < bh {
+                dst[rk * dst_stride + col] = fill;
+                rk += 1;
+            }
+        }
+        c += 8;
+    }
+
+    while c < bw {
+        let base = y >> 6;
+        let shift = (y & 0x3f) >> 1;
+        let shift_v = _mm256_set1_epi32(shift);
+        let bi = (origin as i32 + base).max(0) as usize;
+        let valid = if base >= max_base_y {
+            0
+        } else {
+            core::cmp::min(bh, (max_base_y - base) as usize)
+        };
+        let mut r = 0usize;
+        while r + 8 <= valid {
+            let (a0, a1) = dr_hbd_load_pairs_v3(token, left, bi + r, false);
+            let res = dr_hbd_interp8_i32_v3(token, a0, a1, shift_v, r16_256);
+            let out = dr_hbd_pack_clamp8_v3(token, res, bd_max_128);
+            _mm_storeu_si128(&mut tmp, out);
+            for (k, &v) in tmp.iter().enumerate() {
+                dst[(r + k) * dst_stride + c] = v;
+            }
+            r += 8;
+        }
+        while r < valid {
+            let v =
+                (left[bi + r] as i32 * (32 - shift) + left[bi + r + 1] as i32 * shift + 16) >> 5;
+            dst[r * dst_stride + c] = v.min(bd_max_i32) as u16;
+            r += 1;
+        }
+        while r < bh {
+            dst[r * dst_stride + c] = fill;
+            r += 1;
+        }
+        y += dy;
+        c += 1;
+    }
 }
 
 /// aarch64 arm of [`dr_z3_edged_hbd`], non-upsampled columns: the same

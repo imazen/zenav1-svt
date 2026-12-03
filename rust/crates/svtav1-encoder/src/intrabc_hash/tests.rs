@@ -174,3 +174,50 @@ fn hash_helpers_are_total_when_the_picture_is_smaller_than_the_block() {
         "a fitting block MUST produce hashes, else this test proves nothing"
     );
 }
+
+#[test]
+fn generate_block_hash_value_all_tiers_match_scalar() {
+    use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
+
+    let st = ScalarToken::summon().unwrap();
+    let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| {
+        for (w, h, block_size) in [
+            (16usize, 16usize, 4usize),
+            (17, 13, 4),
+            (32, 24, 8),
+            (64, 48, 16),
+            (65, 33, 32),
+            (8, 8, 8),
+            (4, 4, 8),
+        ] {
+            let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ ((w as u64) << 16) ^ (h as u64);
+            let src: Vec<u32> = (0..w * h)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    (state >> 16) as u32
+                })
+                .collect();
+            let mut got = alloc::vec![0u32; w * h];
+            let mut want = alloc::vec![0u32; w * h];
+            generate_block_hash_value(w, h, block_size, &src, &mut got);
+            if let (Some(x_end), Some(y_end)) = (
+                (w + 1).checked_sub(block_size),
+                (h + 1).checked_sub(block_size),
+            ) {
+                generate_block_hash_value_scalar(
+                    st,
+                    x_end,
+                    y_end,
+                    w,
+                    block_size >> 1,
+                    &src,
+                    &mut want,
+                );
+            }
+            assert_eq!(got, want, "{w}x{h} block_size={block_size}");
+        }
+    });
+    assert!(report.warnings.is_empty());
+}

@@ -197,8 +197,67 @@ pub fn generate_block_hash_value(
     let src_size = block_size >> 1;
     incant!(
         generate_block_hash_value(x_end, y_end, w, src_size, src, dst),
-        [neon_crc, scalar]
+        [v3, neon_crc, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn generate_block_hash_value_v3(
+    _token: X64V3Token,
+    x_end: usize,
+    y_end: usize,
+    w: usize,
+    src_size: usize,
+    src: &[u32],
+    dst: &mut [u32],
+) {
+    if x_end == 0 || y_end == 0 {
+        return;
+    }
+    let row_step = src_size * w;
+    for y in 0..y_end {
+        let base = y * w;
+        let top = &src[base..base + x_end + src_size];
+        let bot = &src[base + row_step..base + row_step + x_end + src_size];
+        let out = &mut dst[base..base + x_end];
+        let mut x = 0usize;
+        while x + 4 <= x_end {
+            let mut c0 = _mm_crc32_u32(0xffff_ffff, top[x]);
+            let mut c1 = _mm_crc32_u32(0xffff_ffff, top[x + 1]);
+            let mut c2 = _mm_crc32_u32(0xffff_ffff, top[x + 2]);
+            let mut c3 = _mm_crc32_u32(0xffff_ffff, top[x + 3]);
+
+            c0 = _mm_crc32_u32(c0, top[x + src_size]);
+            c1 = _mm_crc32_u32(c1, top[x + 1 + src_size]);
+            c2 = _mm_crc32_u32(c2, top[x + 2 + src_size]);
+            c3 = _mm_crc32_u32(c3, top[x + 3 + src_size]);
+
+            c0 = _mm_crc32_u32(c0, bot[x]);
+            c1 = _mm_crc32_u32(c1, bot[x + 1]);
+            c2 = _mm_crc32_u32(c2, bot[x + 2]);
+            c3 = _mm_crc32_u32(c3, bot[x + 3]);
+
+            c0 = _mm_crc32_u32(c0, bot[x + src_size]);
+            c1 = _mm_crc32_u32(c1, bot[x + 1 + src_size]);
+            c2 = _mm_crc32_u32(c2, bot[x + 2 + src_size]);
+            c3 = _mm_crc32_u32(c3, bot[x + 3 + src_size]);
+
+            out[x] = c0 ^ 0xffff_ffff;
+            out[x + 1] = c1 ^ 0xffff_ffff;
+            out[x + 2] = c2 ^ 0xffff_ffff;
+            out[x + 3] = c3 ^ 0xffff_ffff;
+            x += 4;
+        }
+        while x < x_end {
+            let c = _mm_crc32_u32(0xffff_ffff, top[x]);
+            let c = _mm_crc32_u32(c, top[x + src_size]);
+            let c = _mm_crc32_u32(c, bot[x]);
+            let c = _mm_crc32_u32(c, bot[x + src_size]);
+            out[x] = c ^ 0xffff_ffff;
+            x += 1;
+        }
+    }
 }
 
 /// Scalar core of [`generate_block_hash_value`]. `x_end`/`y_end`/`src_size`

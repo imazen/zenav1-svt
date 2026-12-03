@@ -58,6 +58,9 @@ pub(crate) struct EntropyCtx {
     /// `None` on that arm).
     pub(super) ss_x: usize,
     pub(super) ss_y: usize,
+    /// Ratchet's MD syntax stats use 4:2:0 chroma ownership on the 8-bit
+    /// 4:4:4 still chain. The coefficient and real entropy walks use ss_x/y.
+    pub(super) md_side_chroma_ref_420: bool,
     /// Above TXFM context at 4x4 granularity: the WIDTH in pixels of the
     /// last coded TX in each mi column (C TXFM_CONTEXT / txfm_context_array
     /// top array, maintained by set_txfm_ctxs, entropy_coding.c:4614).
@@ -652,7 +655,9 @@ pub(super) struct ChromaPass<'a> {
 /// (`cx`,`cy`) chroma px of `cw`x`ch`, emitted as a clipped grid of
 /// `txw`x`txh` TXBs in decoder `residual()` order (plane-major, raster).
 /// `u`/`v` carry one `(qcoeffs, eob)` per TXB in that order.
-pub(super) struct ChromaBlock {
+type ChromaTxbs<'a> = smallvec::SmallVec<[(alloc::borrow::Cow<'a, [i32]>, u16); 1]>;
+
+pub(super) struct ChromaBlock<'a> {
     pub(super) cx: usize,
     pub(super) cy: usize,
     pub(super) cw: usize,
@@ -669,8 +674,8 @@ pub(super) struct ChromaBlock {
     /// `num_pels(plane_bsize) > num_pels(txb)` — the +10 vs +7 chroma
     /// `txb_skip_ctx` offset (libaom `get_txb_ctx` plane > 0 arm).
     pub(super) larger: bool,
-    pub(super) u: alloc::vec::Vec<(alloc::vec::Vec<i32>, u16)>,
-    pub(super) v: alloc::vec::Vec<(alloc::vec::Vec<i32>, u16)>,
+    pub(super) u: ChromaTxbs<'a>,
+    pub(super) v: ChromaTxbs<'a>,
 }
 
 /// Partition context update lookup table, matching rav1d's `dav1d_al_part_ctx`.
@@ -710,6 +715,28 @@ impl EntropyCtx {
         bit_depth: u8,
         chroma_format: svtav1_types::chroma::ChromaFormat,
     ) -> Self {
+        Self::try_new(
+            width_4x4,
+            height_4x4,
+            seq_filter_intra,
+            tx_mode_select,
+            allow_sct,
+            bit_depth,
+            chroma_format,
+        )
+        .expect("entropy context allocation")
+    }
+
+    pub(crate) fn try_new(
+        width_4x4: usize,
+        height_4x4: usize,
+        seq_filter_intra: bool,
+        // FH `tx_mode == TX_MODE_SELECT` — see the field's doc.
+        tx_mode_select: bool,
+        allow_sct: bool,
+        bit_depth: u8,
+        chroma_format: svtav1_types::chroma::ChromaFormat,
+    ) -> crate::EncodeResult<Self> {
         let width_8x8 = width_4x4.div_ceil(2);
         let height_8x8 = height_4x4.div_ceil(2);
         let ss_x = chroma_format.subsampling_x() as usize;
@@ -719,25 +746,28 @@ impl EntropyCtx {
         // exactly; div_ceil for safety on the general axis).
         let width_c4 = width_4x4.div_ceil(1 << ss_x);
         let height_c4 = height_4x4.div_ceil(1 << ss_y);
-        Self {
+        Ok(Self {
             aligned_w_px: width_4x4 * 4,
             aligned_h_px: height_4x4 * 4,
-            above_mode: alloc::vec![0u8; width_4x4], // DC_PRED = 0
-            left_mode: alloc::vec![0u8; height_4x4],
-            above_uv_mode: alloc::vec![0u8; width_4x4],
-            left_uv_mode: alloc::vec![0u8; height_4x4],
-            above_skip: alloc::vec![false; width_4x4],
-            left_skip: alloc::vec![false; height_4x4],
-            above_partition: alloc::vec![0u8; width_8x8],
-            left_partition: alloc::vec![0u8; height_8x8],
+            above_mode: svtav1_types::try_vec![0u8; width_4x4]?, // DC_PRED = 0
+            left_mode: svtav1_types::try_vec![0u8; height_4x4]?,
+            above_uv_mode: svtav1_types::try_vec![0u8; width_4x4]?,
+            left_uv_mode: svtav1_types::try_vec![0u8; height_4x4]?,
+            above_skip: svtav1_types::try_vec![false; width_4x4]?,
+            left_skip: svtav1_types::try_vec![false; height_4x4]?,
+            above_partition: svtav1_types::try_vec![0u8; width_8x8]?,
+            left_partition: svtav1_types::try_vec![0u8; height_8x8]?,
             // 0xFF = INVALID_NEIGHBOR_DATA at frame edges, like C's
             // neighbor-array init.
-            above_coeff: alloc::vec![0xFFu8; width_4x4],
-            left_coeff: alloc::vec![0xFFu8; height_4x4],
-            above_coeff_uv: [alloc::vec![0xFFu8; width_c4], alloc::vec![0xFFu8; width_c4]],
+            above_coeff: svtav1_types::try_vec![0xFFu8; width_4x4]?,
+            left_coeff: svtav1_types::try_vec![0xFFu8; height_4x4]?,
+            above_coeff_uv: [
+                svtav1_types::try_vec![0xFFu8; width_c4]?,
+                svtav1_types::try_vec![0xFFu8; width_c4]?,
+            ],
             left_coeff_uv: [
-                alloc::vec![0xFFu8; height_c4],
-                alloc::vec![0xFFu8; height_c4],
+                svtav1_types::try_vec![0xFFu8; height_c4]?,
+                svtav1_types::try_vec![0xFFu8; height_c4]?,
             ],
             // C inits the TXFM neighbour arrays to NEIGHBOR_ARRAY_INVALID
             // (0xFF, neighbor_arrays.h:30 / svt_aom_neighbor_array_unit_reset).
@@ -747,26 +777,27 @@ impl EntropyCtx {
             // entropy_coding.c:4490) — a 0 init flips a/l to 1 at
             // tile-top/left blocks and desyncs the txfm_partition CDF row
             // vs the decoder (the chunk-8 gui corruption root).
-            above_txfm: alloc::vec![0xFFu8; width_4x4],
-            above_inter_bw: alloc::vec![0u8; width_4x4],
-            left_txfm: alloc::vec![0xFFu8; height_4x4],
-            left_inter_bh: alloc::vec![0u8; height_4x4],
-            above_palette: alloc::vec![0u8; width_4x4],
-            left_palette: alloc::vec![0u8; height_4x4],
-            above_palette_colors: alloc::vec![
+            above_txfm: svtav1_types::try_vec![0xFFu8; width_4x4]?,
+            above_inter_bw: svtav1_types::try_vec![0u8; width_4x4]?,
+            left_txfm: svtav1_types::try_vec![0xFFu8; height_4x4]?,
+            left_inter_bh: svtav1_types::try_vec![0u8; height_4x4]?,
+            above_palette: svtav1_types::try_vec![0u8; width_4x4]?,
+            left_palette: svtav1_types::try_vec![0u8; height_4x4]?,
+            above_palette_colors: svtav1_types::try_vec![
                 [0u16; svtav1_types::prediction::PALETTE_MAX_SIZE];
                 width_4x4
-            ],
-            left_palette_colors: alloc::vec![
+            ]?,
+            left_palette_colors: svtav1_types::try_vec![
                 [0u16; svtav1_types::prediction::PALETTE_MAX_SIZE];
                 height_4x4
-            ],
+            ]?,
             seq_filter_intra,
             tx_mode_select,
             allow_sct,
             bit_depth,
             ss_x,
             ss_y,
+            md_side_chroma_ref_420: false,
             allow_intrabc: false,
             delta_q_state: None,
             delta_q_sb_qindex: 0,
@@ -782,20 +813,20 @@ impl EntropyCtx {
                 mi_col_start: 0,
                 mi_col_end: width_4x4,
             },
-            above_nmi: alloc::vec![
+            above_nmi: svtav1_types::try_vec![
                 crate::port_entropy_inter::NeighborMi::default();
                 width_4x4
-            ],
-            left_nmi: alloc::vec![
+            ]?,
+            left_nmi: svtav1_types::try_vec![
                 crate::port_entropy_inter::NeighborMi::default();
                 height_4x4
-            ],
+            ]?,
             inter_syntax: None,
             // Armed by the caller on the VIDEO arm only (`CodedAreaAcc`).
             coded_area: None,
             mvp_grid: Vec::new(),
             mvp_env: None,
-        }
+        })
     }
 
     /// Allocate the mode-info grid for a frame that has references

@@ -438,3 +438,385 @@ fn armed_stop_token_is_byte_inert() {
         );
     }
 }
+
+#[test]
+fn strided_restoration_and_odd_decoder_recon_cancel_cleanly() {
+    use crate::pipeline::EncodePipeline;
+    use crate::rate_control::RcConfig;
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    // 1. Non-8-aligned 4:4:4 still (70x66, bd10): exercises strided tight_plane +
+    // apply_restoration_frame_bd_with_stop + pack_phase publication guard.
+    let (w444, h444) = (70usize, 66usize);
+    let y10: Vec<u16> = (0..w444 * h444)
+        .map(|i| (((i / w444) * 9 + (i % w444) * 5) & 0x3ff) as u16)
+        .collect();
+    let u10: Vec<u16> = (0..w444 * h444)
+        .map(|i| (256 + (((i * 7) / w444) & 0x1ff)) as u16)
+        .collect();
+    let v10: Vec<u16> = (0..w444 * h444)
+        .map(|i| (768usize.saturating_sub((i * 5) & 0x1ff)) as u16)
+        .collect();
+
+    let count = ArcStopAfter(alloc::sync::Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let mut ref_p = EncodePipeline::new(
+        w444 as u32,
+        h444 as u32,
+        2,
+        RcConfig {
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_bit_depth(10)
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_format(Some(ChromaFormat::Yuv444))
+    .with_recon_output(true)
+    .with_stop(count.clone());
+    ref_p
+        .try_encode_frame_444_hbd(&y10, &u10, &v10, w444)
+        .expect("strided 70x66 444 bd10 control");
+    assert!(
+        ref_p.last_lr_unit_size.is_some(),
+        "70x66 p2 must exercise restoration search"
+    );
+    let total = count.0.load(Ordering::Relaxed);
+    // Cancel in restoration / publication tail (last 6 checkpoints include pub boundary total - 1).
+    for n in [total - 6, total - 1] {
+        let stop = ArcStopAfter(alloc::sync::Arc::new(AtomicUsize::new(0)), n);
+        let probe = stop.clone();
+        let mut p = EncodePipeline::new(
+            w444 as u32,
+            h444 as u32,
+            2,
+            RcConfig {
+                qp: 35,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_recon_output(true)
+        .with_stop(stop);
+        let err = p
+            .try_encode_frame_444_hbd(&y10, &u10, &v10, w444)
+            .expect_err("expected strided restoration/publication cancel");
+        assert!(matches!(err.error(), EncodeError::Cancelled(_)));
+        assert_eq!(probe.0.load(Ordering::Relaxed), n + 1);
+        assert_eq!(p.frame_count, 0);
+        assert!(p.last_recon.is_none());
+        assert!(p.last_recon10_final.is_none());
+    }
+
+    // 2. Odd-dimension 4:2:0 still with recon_output=true: exercises decoder_chroma_recon_stage.
+    let (w420, h420) = (65usize, 67usize);
+    let y8 = pixels(w420, h420);
+    let uv8 = pixels(w420.div_ceil(2), h420.div_ceil(2));
+    let count420 = ArcStopAfter(alloc::sync::Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let mut ref_odd = EncodePipeline::new(
+        w420 as u32,
+        h420 as u32,
+        6,
+        RcConfig {
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_chroma_420(true)
+    .with_recon_output(true)
+    .with_stop(count420.clone());
+    ref_odd
+        .try_encode_frame_420(&y8, &uv8, &uv8, w420)
+        .expect("odd 65x67 420 control");
+    let total420 = count420.0.load(Ordering::Relaxed);
+    for n in [total420 - 3, total420 - 2, total420 - 1] {
+        let stop = ArcStopAfter(alloc::sync::Arc::new(AtomicUsize::new(0)), n);
+        let probe = stop.clone();
+        let mut p = EncodePipeline::new(
+            w420 as u32,
+            h420 as u32,
+            6,
+            RcConfig {
+                qp: 35,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_chroma_420(true)
+        .with_recon_output(true)
+        .with_stop(stop);
+        let err = p
+            .try_encode_frame_420(&y8, &uv8, &uv8, w420)
+            .expect_err("expected odd decoder_chroma_recon_stage / publication cancel");
+        assert!(matches!(err.error(), EncodeError::Cancelled(_)));
+        assert_eq!(probe.0.load(Ordering::Relaxed), n + 1);
+        assert_eq!(p.frame_count, 0);
+        assert!(p.last_recon.is_none());
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn multi_wave_tile_cancel_joins_active_wave_and_suppresses_later_waves() {
+    use crate::pipeline::EncodePipeline;
+    use crate::rate_control::RcConfig;
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    use std::thread::ThreadId;
+
+    struct WaveStop {
+        count: AtomicUsize,
+        limit: usize,
+        main_tid: ThreadId,
+        worker_tids: Mutex<HashSet<ThreadId>>,
+    }
+    #[derive(Clone)]
+    struct ArcWaveStop(Arc<WaveStop>);
+    impl enough::Stop for ArcWaveStop {
+        fn may_stop(&self) -> bool {
+            true
+        }
+        fn check(&self) -> Result<(), enough::StopReason> {
+            let tid = std::thread::current().id();
+            if tid != self.0.main_tid {
+                self.0.worker_tids.lock().unwrap().insert(tid);
+            }
+            if self.0.count.fetch_add(1, Ordering::AcqRel) >= self.0.limit {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    // 512x256 with 2x4 = 8 tiles and thread_count = 2 => 4 waves of 2 workers each.
+    let (w, h) = (512usize, 256usize);
+    let y = pixels(w, h);
+    let uv = pixels(w / 2, h / 2);
+
+    let full_stop = ArcWaveStop(Arc::new(WaveStop {
+        count: AtomicUsize::new(0),
+        limit: usize::MAX,
+        main_tid: std::thread::current().id(),
+        worker_tids: Mutex::new(HashSet::new()),
+    }));
+    let mut ctrl = EncodePipeline::new(
+        w as u32,
+        h as u32,
+        8,
+        RcConfig {
+            qp: 40,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_chroma_420(true)
+    .with_tile_rows_log2(1)
+    .with_tile_cols_log2(2)
+    .with_thread_count(2)
+    .with_stop(full_stop.clone());
+    ctrl.try_encode_frame_420(&y, &uv, &uv, w)
+        .expect("healthy 8-tile 4-wave encode");
+    assert_eq!(
+        full_stop.0.worker_tids.lock().unwrap().len(),
+        8,
+        "healthy 8-tile run with thread_count=2 must spawn 8 worker threads across 4 waves"
+    );
+
+    // Cancel after the first worker checks inside wave 0 (preamble + 2 entry checks + ~12 polls).
+    let cancel_stop = ArcWaveStop(Arc::new(WaveStop {
+        count: AtomicUsize::new(0),
+        limit: 12,
+        main_tid: std::thread::current().id(),
+        worker_tids: Mutex::new(HashSet::new()),
+    }));
+    let mut pipe = EncodePipeline::new(
+        w as u32,
+        h as u32,
+        8,
+        RcConfig {
+            qp: 40,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_chroma_420(true)
+    .with_tile_rows_log2(1)
+    .with_tile_cols_log2(2)
+    .with_thread_count(2)
+    .with_recon_output(true)
+    .with_stop(cancel_stop.clone());
+    let err = pipe
+        .try_encode_frame_420(&y, &uv, &uv, w)
+        .expect_err("wave 0 cancel must abort before launching waves 1..3");
+    assert!(matches!(err.error(), EncodeError::Cancelled(_)));
+    let tids = cancel_stop.0.worker_tids.lock().unwrap().len();
+    assert!(
+        (1..=2).contains(&tids),
+        "wave 0 cancellation must spawn only 1..=2 wave-0 workers (got {tids})"
+    );
+    assert_eq!(pipe.frame_count, 0);
+    assert!(pipe.last_recon.is_none());
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn low_delay_cqp_reused_filter_stop_preserves_state_and_retry_matches_control() {
+    use crate::pipeline::EncodePipeline;
+    use crate::rate_control::{RcConfig, RcMode};
+    use alloc::sync::Arc;
+
+    let (w, h) = (128usize, 128usize);
+    let mk_frame = |shift: usize| -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let y = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let sx = x.saturating_sub(shift);
+                (((y * 255 / h) ^ ((sx * 3) & 0x3f)) + ((sx ^ y) & 15)) as u8
+            })
+            .collect();
+        let uv: Vec<u8> = (0..(w / 2) * (h / 2))
+            .map(|i| {
+                let (x, y) = (i % (w / 2), i / (w / 2));
+                let sx = x.saturating_sub(shift / 2);
+                (96 + (((sx * 5 + y * 3) ^ shift) & 0x3f)) as u8
+            })
+            .collect();
+        (y, uv.clone(), uv)
+    };
+    let (y0, u0, v0) = mk_frame(0);
+    let (y1, u1, v1) = mk_frame(4);
+    let (y2, u2, v2) = mk_frame(8);
+
+    let count_f1 = ArcStopAfter(Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let mut ctrl = EncodePipeline::new(
+        w as u32,
+        h as u32,
+        4,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        16,
+    )
+    .with_chroma_420(true)
+    .with_recon_output(true);
+    let ctrl_obu0 = ctrl.try_encode_frame_420(&y0, &u0, &v0, w).unwrap();
+    ctrl.stop = almost_enough::StopToken::new(count_f1.clone());
+    let ctrl_obu1 = ctrl.try_encode_frame_420(&y1, &u1, &v1, w).unwrap();
+    let total_f1 = count_f1.0.load(Ordering::Relaxed);
+    assert!(
+        ctrl.last_cdef_signaled.is_some() && ctrl.last_lr_unit_size.is_some(),
+        "frame 1 must reach CDEF and LR downstream filters"
+    );
+    ctrl.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let ctrl_obu2 = ctrl.try_encode_frame_420(&y2, &u2, &v2, w).unwrap();
+
+    let mut pipe = EncodePipeline::new(
+        w as u32,
+        h as u32,
+        4,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        16,
+    )
+    .with_chroma_420(true)
+    .with_recon_output(true);
+    let obu0 = pipe.try_encode_frame_420(&y0, &u0, &v0, w).unwrap();
+    assert_eq!(obu0, ctrl_obu0);
+
+    // Snapshot every observable publication, diagnostic, queue, RC, and DPB field after frame 0.
+    let snap_last_recon = pipe.last_recon.clone();
+    let snap_last_recon10_final = pipe.last_recon10_final.clone();
+    let snap_last_unfilt = pipe.last_recon_unfiltered.clone();
+    let snap_last_pre_cdef = pipe.last_recon_pre_cdef.clone();
+    let snap_display_order = pipe.last_recon_display_order;
+    let snap_recon_frames = pipe.recon_frames.clone();
+    let snap_cdef_signaled = pipe.last_cdef_signaled;
+    let snap_cdef_stats = pipe.last_cdef_stats;
+    let snap_lr_unit = pipe.last_lr_unit_size;
+    let snap_lr_stats = pipe.last_lr_stats;
+    let snap_frame_count = pipe.frame_count;
+    let snap_rc_frames = pipe.rc_state.total_frames;
+    let snap_rc_bits = pipe.rc_state.total_bits;
+    let snap_dpb_count = pipe.dpb.occupied_slots();
+    let snap_dpb: Vec<_> = (0..8)
+        .map(|s| {
+            pipe.dpb.get(s).map(|rf| {
+                (
+                    rf.display_order,
+                    rf.order_hint,
+                    rf.y_plane.clone(),
+                    rf.u_plane.clone(),
+                    rf.v_plane.clone(),
+                )
+            })
+        })
+        .collect();
+
+    // Cancel frame 1 at downstream filter search (total_f1 - 6) and publication boundary (total_f1 - 1).
+    for n in [total_f1 - 6, total_f1 - 1] {
+        let stop = ArcStopAfter(Arc::new(AtomicUsize::new(0)), n);
+        let probe = stop.clone();
+        pipe.stop = almost_enough::StopToken::new(stop);
+        let err = pipe
+            .try_encode_frame_420(&y1, &u1, &v1, w)
+            .expect_err("reused low-delay CQP frame 1 must cancel cleanly");
+        assert!(matches!(err.error(), EncodeError::Cancelled(_)));
+        assert_eq!(probe.0.load(Ordering::Relaxed), n + 1);
+        assert_eq!(pipe.frame_count, snap_frame_count);
+        assert_eq!(pipe.rc_state.total_frames, snap_rc_frames);
+        assert_eq!(pipe.rc_state.total_bits, snap_rc_bits);
+        assert_eq!(pipe.last_recon, snap_last_recon);
+        assert_eq!(pipe.last_recon10_final, snap_last_recon10_final);
+        assert_eq!(pipe.last_recon_unfiltered, snap_last_unfilt);
+        assert_eq!(pipe.last_recon_pre_cdef, snap_last_pre_cdef);
+        assert_eq!(pipe.last_recon_display_order, snap_display_order);
+        assert_eq!(pipe.recon_frames, snap_recon_frames);
+        assert_eq!(pipe.last_cdef_signaled, snap_cdef_signaled);
+        assert_eq!(pipe.last_cdef_stats, snap_cdef_stats);
+        assert_eq!(pipe.last_lr_unit_size, snap_lr_unit);
+        assert_eq!(pipe.last_lr_stats, snap_lr_stats);
+        assert_eq!(pipe.dpb.occupied_slots(), snap_dpb_count);
+        let cur_dpb: Vec<_> = (0..8)
+            .map(|s| {
+                pipe.dpb.get(s).map(|rf| {
+                    (
+                        rf.display_order,
+                        rf.order_hint,
+                        rf.y_plane.clone(),
+                        rf.u_plane.clone(),
+                        rf.v_plane.clone(),
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(cur_dpb, snap_dpb);
+    }
+
+    // Disarm stop token and retry frame 1 + encode frame 2: must match uninterrupted control bit-for-bit.
+    pipe.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let retry_obu1 = pipe.try_encode_frame_420(&y1, &u1, &v1, w).unwrap();
+    let retry_obu2 = pipe.try_encode_frame_420(&y2, &u2, &v2, w).unwrap();
+    assert_eq!(retry_obu1, ctrl_obu1);
+    assert_eq!(retry_obu2, ctrl_obu2);
+    assert_eq!(pipe.last_recon, ctrl.last_recon);
+    assert_eq!(pipe.recon_frames, ctrl.recon_frames);
+}

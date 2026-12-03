@@ -12,8 +12,62 @@ pub fn cfl_luma_subsampling_420_hbd(
 ) {
     incant!(
         cfl_luma_subsampling_420_hbd_impl(luma, luma_stride, output_q3, width, height),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+pub(super) fn cfl_luma_subsampling_420_hbd_impl_v3(
+    _token: X64V3Token,
+    luma: &[u16],
+    luma_stride: usize,
+    output_q3: &mut [i16],
+    width: usize,
+    height: usize,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let pair_width = width.next_multiple_of(2);
+    let mask_ffff = _mm256_set1_epi32(0xffff);
+    let mask_ffff_128 = _mm_set1_epi32(0xffff);
+    for j in (0..height).step_by(2) {
+        let out_row = (j / 2) * crate::intra_pred::CFL_BUF_LINE;
+        let r0 = &luma[j * luma_stride..j * luma_stride + pair_width];
+        let r1 = &luma[(j + 1) * luma_stride..(j + 1) * luma_stride + pair_width];
+        let mut i = 0usize;
+        while i + 16 <= pair_width {
+            let a0: &[u16; 16] = r0[i..i + 16].try_into().unwrap();
+            let a1: &[u16; 16] = r1[i..i + 16].try_into().unwrap();
+            let s = _mm256_add_epi16(_mm256_loadu_si256(a0), _mm256_loadu_si256(a1));
+            let p = _mm256_add_epi32(s, _mm256_srli_epi32::<16>(s));
+            let d = _mm256_and_si256(_mm256_slli_epi32::<1>(p), mask_ffff);
+            let out8 =
+                _mm_packus_epi32(_mm256_castsi256_si128(d), _mm256_extracti128_si256::<1>(d));
+            let out: &mut [i16; 8] = (&mut output_q3[out_row + i / 2..out_row + i / 2 + 8])
+                .try_into()
+                .unwrap();
+            _mm_storeu_si128(out, out8);
+            i += 16;
+        }
+        while i + 8 <= pair_width {
+            let a0: &[u16; 8] = r0[i..i + 8].try_into().unwrap();
+            let a1: &[u16; 8] = r1[i..i + 8].try_into().unwrap();
+            let s = _mm_add_epi16(_mm_loadu_si128(a0), _mm_loadu_si128(a1));
+            let p = _mm_add_epi32(s, _mm_srli_epi32::<16>(s));
+            let d = _mm_and_si128(_mm_slli_epi32::<1>(p), mask_ffff_128);
+            let mut tmp = [0i16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(d, d));
+            output_q3[out_row + i / 2..out_row + i / 2 + 4].copy_from_slice(&tmp[..4]);
+            i += 8;
+        }
+        while i < pair_width {
+            let sum = r0[i] as i32 + r0[i + 1] as i32 + r1[i] as i32 + r1[i + 1] as i32;
+            output_q3[out_row + i / 2] = (sum * 2) as i16;
+            i += 2;
+        }
+    }
 }
 
 pub(super) fn cfl_luma_subsampling_420_hbd_impl_scalar(
@@ -46,6 +100,23 @@ pub(super) fn cfl_luma_subsampling_420_hbd_core(
     }
 }
 
+/// C `svt_cfl_luma_subsampling_444_hbd_c` (intra_prediction.c:429-436): no
+/// decimation at 4:4:4 — each luma pel widens to Q3 at chroma resolution.
+pub fn cfl_luma_subsampling_444_hbd(
+    luma: &[u16],
+    luma_stride: usize,
+    output_q3: &mut [i16],
+    width: usize,
+    height: usize,
+) {
+    for j in 0..height {
+        let out_row = j * crate::intra_pred::CFL_BUF_LINE;
+        for i in 0..width {
+            output_q3[out_row + i] = (luma[j * luma_stride + i] as i16) << 3;
+        }
+    }
+}
+
 /// aarch64 arm of [`cfl_luma_subsampling_420_hbd`]: `vpaddlq_u16` gives the
 /// horizontal pair sums of each row in u32 lanes, the row add completes the
 /// 2x2 sum, `<<1` is the `*2`, and `vmovn_u32` truncates mod 2^16 exactly
@@ -62,12 +133,16 @@ pub(super) fn cfl_luma_subsampling_420_hbd_impl_neon(
     width: usize,
     height: usize,
 ) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let pair_width = width.next_multiple_of(2);
     for j in (0..height).step_by(2) {
         let out_row = (j / 2) * crate::intra_pred::CFL_BUF_LINE;
-        let r0 = &luma[j * luma_stride..j * luma_stride + width];
-        let r1 = &luma[(j + 1) * luma_stride..(j + 1) * luma_stride + width];
+        let r0 = &luma[j * luma_stride..j * luma_stride + pair_width];
+        let r1 = &luma[(j + 1) * luma_stride..(j + 1) * luma_stride + pair_width];
         let mut i = 0;
-        while i + 16 <= width {
+        while i + 16 <= pair_width {
             let a: &[u16; 8] = r0[i..i + 8].try_into().unwrap();
             let b: &[u16; 8] = r0[i + 8..i + 16].try_into().unwrap();
             let c: &[u16; 8] = r1[i..i + 8].try_into().unwrap();
@@ -92,7 +167,7 @@ pub(super) fn cfl_luma_subsampling_420_hbd_impl_neon(
             );
             i += 16;
         }
-        while i < width {
+        while i < pair_width {
             let sum = r0[i] as i32 + r0[i + 1] as i32 + r1[i] as i32 + r1[i + 1] as i32;
             output_q3[out_row + i / 2] = (sum * 2) as i16;
             i += 2;
@@ -138,8 +213,149 @@ pub fn cfl_predict_hbd(
             width,
             height
         ),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cfl_predict_hbd_impl_v3(
+    _token: X64V3Token,
+    pred_buf_q3: &[i16],
+    pred: &[u16],
+    pred_stride: usize,
+    dst: &mut [u16],
+    dst_stride: usize,
+    alpha_q3: i32,
+    bd: u8,
+    width: usize,
+    height: usize,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    if alpha_q3.unsigned_abs() > 63 {
+        cfl_predict_hbd_core(
+            pred_buf_q3,
+            pred,
+            pred_stride,
+            dst,
+            dst_stride,
+            alpha_q3,
+            bd,
+            width,
+            height,
+        );
+        return;
+    }
+    let q12_scalar = (alpha_q3.unsigned_abs() as i16) << 9;
+    let aneg_scalar = if alpha_q3 < 0 { -1i16 } else { 0i16 };
+    let max_scalar = match bd {
+        10 => 1023,
+        12 => 4095,
+        _ => 255,
+    };
+    let q12_256 = _mm256_set1_epi16(q12_scalar);
+    let aneg_256 = _mm256_set1_epi16(aneg_scalar);
+    let max_256 = _mm256_set1_epi32(max_scalar);
+    let zero_256 = _mm256_setzero_si256();
+    let q12_128 = _mm256_castsi256_si128(q12_256);
+    let aneg_128 = _mm256_castsi256_si128(aneg_256);
+    let max_128 = _mm256_castsi256_si128(max_256);
+    let zero_128 = _mm_setzero_si128();
+
+    for j in 0..height {
+        let acr = &pred_buf_q3
+            [j * crate::intra_pred::CFL_BUF_LINE..j * crate::intra_pred::CFL_BUF_LINE + width];
+        let pr = &pred[j * pred_stride..j * pred_stride + width];
+        let or = &mut dst[j * dst_stride..j * dst_stride + width];
+        let mut i = 0usize;
+        while i + 16 <= width {
+            let acb: &[i16; 16] = acr[i..i + 16].try_into().unwrap();
+            let pb_lo: &[u16; 8] = pr[i..i + 8].try_into().unwrap();
+            let pb_hi: &[u16; 8] = pr[i + 8..i + 16].try_into().unwrap();
+            let ac = _mm256_loadu_si256(acb);
+            let m = _mm256_xor_si256(_mm256_srai_epi16::<15>(ac), aneg_256);
+            // abs() handles ac == i16::MIN where _mm256_abs_epi16 stays -32768 -> mulhrs gives -q12.
+            let mag = _mm256_abs_epi16(_mm256_mulhrs_epi16(_mm256_abs_epi16(ac), q12_256));
+            let signed = _mm256_sub_epi16(_mm256_xor_si256(mag, m), m);
+            let s_lo = _mm256_cvtepi16_epi32(_mm256_castsi256_si128(signed));
+            let s_hi = _mm256_cvtepi16_epi32(_mm256_extracti128_si256::<1>(signed));
+            let p_lo = _mm256_cvtepu16_epi32(_mm_loadu_si128(pb_lo));
+            let p_hi = _mm256_cvtepu16_epi32(_mm_loadu_si128(pb_hi));
+            let v_lo = _mm256_min_epi32(
+                _mm256_max_epi32(_mm256_add_epi32(s_lo, p_lo), zero_256),
+                max_256,
+            );
+            let v_hi = _mm256_min_epi32(
+                _mm256_max_epi32(_mm256_add_epi32(s_hi, p_hi), zero_256),
+                max_256,
+            );
+            let out_lo: &mut [u16; 8] = (&mut or[i..i + 8]).try_into().unwrap();
+            _mm_storeu_si128(
+                out_lo,
+                _mm_packus_epi32(
+                    _mm256_castsi256_si128(v_lo),
+                    _mm256_extracti128_si256::<1>(v_lo),
+                ),
+            );
+            let out_hi: &mut [u16; 8] = (&mut or[i + 8..i + 16]).try_into().unwrap();
+            _mm_storeu_si128(
+                out_hi,
+                _mm_packus_epi32(
+                    _mm256_castsi256_si128(v_hi),
+                    _mm256_extracti128_si256::<1>(v_hi),
+                ),
+            );
+            i += 16;
+        }
+        while i + 8 <= width {
+            let acb: &[i16; 8] = acr[i..i + 8].try_into().unwrap();
+            let pb: &[u16; 8] = pr[i..i + 8].try_into().unwrap();
+            let ac = _mm_loadu_si128(acb);
+            let m = _mm_xor_si128(_mm_srai_epi16::<15>(ac), aneg_128);
+            let mag = _mm_abs_epi16(_mm_mulhrs_epi16(_mm_abs_epi16(ac), q12_128));
+            let signed = _mm_sub_epi16(_mm_xor_si128(mag, m), m);
+            let s32 = _mm256_cvtepi16_epi32(signed);
+            let p32 = _mm256_cvtepu16_epi32(_mm_loadu_si128(pb));
+            let v32 = _mm256_min_epi32(
+                _mm256_max_epi32(_mm256_add_epi32(s32, p32), zero_256),
+                max_256,
+            );
+            let out: &mut [u16; 8] = (&mut or[i..i + 8]).try_into().unwrap();
+            _mm_storeu_si128(
+                out,
+                _mm_packus_epi32(
+                    _mm256_castsi256_si128(v32),
+                    _mm256_extracti128_si256::<1>(v32),
+                ),
+            );
+            i += 8;
+        }
+        if i + 4 <= width {
+            let mut ac4 = [0i16; 8];
+            let mut p4 = [0u16; 8];
+            ac4[..4].copy_from_slice(&acr[i..i + 4]);
+            p4[..4].copy_from_slice(&pr[i..i + 4]);
+            let ac = _mm_loadu_si128(&ac4);
+            let m = _mm_xor_si128(_mm_srai_epi16::<15>(ac), aneg_128);
+            let mag = _mm_abs_epi16(_mm_mulhrs_epi16(_mm_abs_epi16(ac), q12_128));
+            let signed = _mm_sub_epi16(_mm_xor_si128(mag, m), m);
+            let s32 = _mm_cvtepi16_epi32(signed);
+            let p32 = _mm_cvtepu16_epi32(_mm_loadu_si128(&p4));
+            let v32 = _mm_min_epi32(_mm_max_epi32(_mm_add_epi32(s32, p32), zero_128), max_128);
+            let mut tmp = [0u16; 8];
+            _mm_storeu_si128(&mut tmp, _mm_packus_epi32(v32, v32));
+            or[i..i + 4].copy_from_slice(&tmp[..4]);
+            i += 4;
+        }
+        while i < width {
+            let scaled = get_scaled_luma_q0_hbd(alpha_q3, acr[i]);
+            or[i] = clip_pixel_highbd(scaled + pr[i] as i32, bd);
+            i += 1;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -212,7 +428,24 @@ pub(super) fn cfl_predict_hbd_impl_neon(
     width: usize,
     height: usize,
 ) {
-    let q12 = vshlq_n_s16::<9>(vabsq_s16(vdupq_n_s16(alpha_q3 as i16)));
+    if width == 0 || height == 0 {
+        return;
+    }
+    if alpha_q3.unsigned_abs() > 63 {
+        cfl_predict_hbd_core(
+            pred_buf_q3,
+            pred,
+            pred_stride,
+            dst,
+            dst_stride,
+            alpha_q3,
+            bd,
+            width,
+            height,
+        );
+        return;
+    }
+    let q12 = vshlq_n_s16::<9>(vdupq_n_s16(alpha_q3.unsigned_abs() as i16));
     let aneg = vdupq_n_s16(if alpha_q3 < 0 { -1 } else { 0 });
     let maxv = vdupq_n_s32(match bd {
         10 => 1023,
@@ -231,7 +464,7 @@ pub(super) fn cfl_predict_hbd_impl_neon(
             let pb: &[u16; 8] = pr[i..i + 8].try_into().unwrap();
             let ac = vld1q_s16(acb);
             let m = veorq_s16(vshrq_n_s16::<15>(ac), aneg);
-            let mag = vqrdmulhq_s16(vabsq_s16(ac), q12);
+            let mag = vabsq_s16(vqrdmulhq_s16(vabsq_s16(ac), q12));
             let signed = vsubq_s16(veorq_s16(mag, m), m);
             let slo = vmovl_s16(vget_low_s16(signed));
             let shi = vmovl_s16(vget_high_s16(signed));

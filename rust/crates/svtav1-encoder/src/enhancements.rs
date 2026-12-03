@@ -100,7 +100,9 @@ impl ZenEnhancements {
             return Err("aom-screen-tools-v1 is measured for all-intra 4:2:0 only");
         }
         if self.deep_search && (!allintra || !chroma_420 || bit_depth != 8) {
-            return Err("deep-search-v1 is measured for all-intra 4:2:0 8-bit only");
+            return Err(
+                "deep-search-v1 is a Zen extension measured for 8-bit all-intra 4:2:0 [C: absent]",
+            );
         }
         Ok(())
     }

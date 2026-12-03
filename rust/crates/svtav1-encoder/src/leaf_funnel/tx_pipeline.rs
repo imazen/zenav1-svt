@@ -11,84 +11,6 @@ use crate::vecpool::PoolVec;
 // TX pipeline for one transform unit
 // ---------------------------------------------------------------------------
 
-/// How the caller consumes [`TxUnitOut::bits`] — C's coefficient-rate tier for
-/// this call site.
-///
-/// C's rate tiers are an `if / else if / else` and the real estimator is NEVER
-/// called when a closed form applies (`product_coding_loop.c:4914-4934`, and
-/// identically `:5540-5564`, `:5883-5890`). This enum carries that structure to
-/// the one place that can act on it. It is NOT a "this value is dead" hint: on
-/// [`RateMode::Lvl0Closed`] `bits` is still exactly the number the consumer
-/// uses, it is just produced by the closed form directly instead of by
-/// [`cost_coeffs_txb`] and then overwritten.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum RateMode {
-    /// The real per-coefficient entropy cost (C `svt_aom_txb_estimate_coeff_bits`).
-    Exact,
-    /// C `coeff_rate_est_lvl == 0` on the `perform_tx_partitioning` path:
-    /// `th = (txw*txh) >> 6; eob < th ? 6000 + eob*1000 : 3000 + eob*100`
-    /// (`product_coding_loop.c:5540-5564`). The port used to compute the exact
-    /// rate inside `tx_unit` and then discard it in the depth loop; computing
-    /// the closed form here instead is the SAME ARITHMETIC, so no deadness
-    /// argument is involved.
-    Lvl0Closed,
-    /// C `perform_dct_dct_tx_light_pd1`'s luma coefficient-rate tier
-    /// (product_coding_loop.c:5539-5564), parameterized by the LIGHT signal's
-    /// `coeff_rate_est_lvl` (NOT `frame.cfg.coeff_rate_est_lvl`):
-    ///   `th = (txbwidth*txbheight) >> 6` (the 32-capped TX dims);
-    ///   `eob < th && (lvl >= 2 || lvl == 0)` -> `6000 + eob*1000`;
-    ///   `eob >= th && lvl == 0`              -> `6000 + eob*400`;
-    ///   otherwise (lvl 1, or lvl >= 2 with `eob >= th`) -> the exact
-    ///   `cost_coeffs_txb`. The `eob == 0` early exit (dists 0, bits 6000) is
-    ///   the caller's, not this tier's.
-    LightPd1(u8),
-}
-
-/// C's two tx-shortcut behaviours inside the TX unit
-/// (`tx_shortcut_ctrls`, enc_mode_config.c:6722).
-///
-/// `#[derive(Default)]` gives the all-false struct — C's level-0
-/// (`tx_shortcut_level = 0`, always on a still).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TxGate {
-    /// `tx_search_skip_flag` (product_coding_loop.c:5413/6990): the MDS3
-    /// `bypass_tx_th` shortcut — C skips residual + forward transform +
-    /// quantize and writes `eob = 0` (recon = pred copy, dist = spatial
-    /// SSE of the prediction).
-    pub skip_tx: bool,
-    /// `pf_shape == N4_SHAPE` — keep only the top-left
-    /// `(w>>2) x (h>>2)` transform quadrant; everything else is zeroed
-    /// (transforms.c `av1_fwd_txfm2d_N4` kernels + `handle64x*_N2_N4`).
-    /// Applied AFTER the forward transform, BEFORE quantize. Not applied
-    /// to the lossless WHT path (C's `svt_av1_estimate_transform` selects
-    /// `fwht4x4` unconditionally on a lossless 4x4).
-    pub n4: bool,
-    /// C `is_encode_pass` (full_loop.c's `svt_aom_quantize_inv_quantize`
-    /// param): set ONLY from the post-decision encode pass
-    /// ([`super::enc_pass`]) — it arms the encode-only quantization arms
-    /// (Ghost Robot's luma noise normalization; the chroma light-RDOQ
-    /// caller sites). Mode-decision callsites all leave it false, which
-    /// is what keeps evaluation coefficients unnormalized — the phase
-    /// C's winner selection actually saw.
-    pub enc_pass: bool,
-    /// C `svt_aom_quantize_inv_quantize`'s encode-pass chroma light-RDOQ
-    /// (full_loop.c:2153-2168) exists only in the Ratchet fork — mainline
-    /// svt-av1 has no `light_rdoq` at all. FALSE on mainline and on every
-    /// mode-decision call.
-    pub hdr_fork: bool,
-    /// C `static_config.noise_norm_strength` — fork-only (mainline svt-av1
-    /// has no noise normalization at all), 0 outside the fork. Arms the
-    /// encode-pass luma noise normalization in the bd10 tx unit.
-    pub noise_norm_strength: u8,
-    /// C `svt_use_qmpsnr`'s `tx_search` input. Only `tx_type_search` sets it;
-    /// full-loop MD and the encode pass rely on `scs->allintra` instead.
-    pub tx_search: bool,
-    /// Video `tx_type_search` restriction (`only_dct_dct`): when spatial mode
-    /// decision is active (`!allintra`), `DCT_DCT`-only searches retain spatial
-    /// costs instead of switching to QM-PSNR weights.
-    pub qmpsnr_only_dct: bool,
-}
-
 pub(super) struct TxUnitOut {
     pub(super) eob: u16,
     /// Packed (32-capped) quantized levels.
@@ -112,6 +34,11 @@ pub(super) struct TxUnitOut {
     pub(super) bits: i32,
     /// `(dc_sign << 6) | min(cul_level, 63)` neighbor byte.
     pub(super) cul: u8,
+    /// Per-TXB neighbor bytes for a multi-TXB 4:4:4 chroma block (C's
+    /// `txb_itr` raster order); index 0 mirrors `cul` on single-TXB units
+    /// and the tail is zero. The commit stamps each TXB's byte over its own
+    /// span rather than splatting one byte across the whole block.
+    pub(super) txb_culs: [u8; 4],
 }
 
 impl TxUnitOut {
@@ -129,6 +56,7 @@ impl TxUnitOut {
             dist_pred: 0,
             bits: 0,
             cul: 0,
+            txb_culs: [0; 4],
         }
     }
 }
@@ -231,17 +159,20 @@ pub(super) struct TxUnitMeta {
 /// a thread-local round trip per call for a buffer nobody touches. Taking here
 /// means only the buffers a call actually uses reach the free list.
 #[inline]
-fn grown_out<T: crate::vecpool::Pooled>(buf: &mut PoolVec<T>, n: usize) -> &mut [T] {
+fn grown_out<T: crate::vecpool::Pooled>(
+    buf: &mut PoolVec<T>,
+    n: usize,
+) -> crate::EncodeResult<&mut [T]> {
     if buf.capacity() < n {
         // Assigning DROPS the undersized buffer, which parks it in its own
         // size class rather than freeing it. Growing it in place would
         // `realloc` on every call whose transform unit is bigger than the last.
-        *buf = PoolVec::recycled_dirty(n);
+        *buf = PoolVec::try_recycled_dirty(n)?;
     }
     if buf.len() < n {
         buf.resize(n, T::default());
     }
-    &mut buf[..n]
+    Ok(&mut buf[..n])
 }
 
 /// Reusable per-thread scratch for [`tx_unit`]'s five purely-internal buffers.
@@ -293,13 +224,11 @@ impl TxScratch {
     /// Resize `buf` to `n` and zero it — the exact replacement for a
     /// `vec![0; n]` that the reused-buffer version must reproduce byte for byte.
     #[inline]
-    pub(super) fn zeroed(buf: &mut Vec<i32>, n: usize) -> &mut [i32] {
-        if buf.len() < n {
-            buf.resize(n, 0);
-        }
+    pub(super) fn zeroed(buf: &mut Vec<i32>, n: usize) -> crate::EncodeResult<&mut [i32]> {
+        crate::vecpool::try_grow_vec(buf, n)?;
         let s = &mut buf[..n];
         s.fill(0);
-        s
+        Ok(s)
     }
 
     /// Resize `buf` to at least `n` and hand back the first `n` — WITHOUT
@@ -319,11 +248,9 @@ impl TxScratch {
     /// is consumed by the quantizer with nothing having written it, so that
     /// fill stays load-bearing.
     #[inline]
-    pub(super) fn grown(buf: &mut Vec<i32>, n: usize) -> &mut [i32] {
-        if buf.len() < n {
-            buf.resize(n, 0);
-        }
-        &mut buf[..n]
+    pub(super) fn grown(buf: &mut Vec<i32>, n: usize) -> crate::EncodeResult<&mut [i32]> {
+        crate::vecpool::try_grow_vec(buf, n)?;
+        Ok(&mut buf[..n])
     }
 }
 
@@ -600,6 +527,60 @@ pub(super) fn tx_unit(
     )
 }
 
+/// Fallible [`tx_unit_gated`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn try_tx_unit_gated(
+    src: &[u8],
+    src_stride: usize,
+    src_off: usize,
+    pred: &[u8],
+    pred_stride: usize,
+    pred_off: usize,
+    w: usize,
+    h: usize,
+    tx_type: usize,
+    plane_type: usize,
+    txb_skip_ctx: usize,
+    dc_sign_ctx: usize,
+    intra_dir: usize,
+    qt: &QuantTable,
+    frame: &FunnelFrame,
+    rates: &MdRates,
+    rdoq: RdoqCtrls,
+    spatial_dist: bool,
+    crop: (usize, usize),
+    need_recon: bool,
+    rate_mode: RateMode,
+    gate: TxGate,
+) -> crate::EncodeResult<TxUnitOut> {
+    Ok(tx_unit_screened(
+        src,
+        src_stride,
+        src_off,
+        pred,
+        pred_stride,
+        pred_off,
+        w,
+        h,
+        tx_type,
+        plane_type,
+        txb_skip_ctx,
+        dc_sign_ctx,
+        intra_dir,
+        qt,
+        frame,
+        rates,
+        rdoq,
+        spatial_dist,
+        crop,
+        need_recon,
+        rate_mode,
+        None,
+        gate,
+    )?
+    .expect("no screen was passed, so the unit is always committed"))
+}
+
 /// [`tx_unit`] with a caller-supplied [`TxGate`] — the chroma N4
 /// (`full_loop.c:2240-2252`) and `tx_search_skip_flag` paths need a
 /// non-default gate; every other caller goes through [`tx_unit`].
@@ -628,7 +609,7 @@ pub(super) fn tx_unit_gated(
     rate_mode: RateMode,
     gate: TxGate,
 ) -> TxUnitOut {
-    tx_unit_screened(
+    try_tx_unit_gated(
         src,
         src_stride,
         src_off,
@@ -650,10 +631,9 @@ pub(super) fn tx_unit_gated(
         crop,
         need_recon,
         rate_mode,
-        None,
         gate,
     )
-    .expect("no screen was passed, so the unit is always committed")
+    .expect("tx_unit allocation")
 }
 
 /// [`tx_unit`] with C's SATD early exit wired into its middle.
@@ -708,7 +688,7 @@ pub(super) fn tx_unit_screened(
     rate_mode: RateMode,
     screen: Option<&mut SatdScreen>,
     gate: TxGate,
-) -> Option<TxUnitOut> {
+) -> crate::EncodeResult<Option<TxUnitOut>> {
     // EMPTY, deliberately: `grown_out` then fills each buffer with the same
     // `vec![0; n]`, of the same size, at the same point in `tx_unit_inner` as
     // before this change — so an owned-output call site's allocation count,
@@ -718,7 +698,7 @@ pub(super) fn tx_unit_screened(
     // allocations from `calloc` to `malloc`, and pre-sizing here instead moved
     // the aarch64 inter peak RSS at 2048 by +4.4 %.
     let mut bufs = TxOutBufs::default();
-    let m = tx_unit_screened_into(
+    let Some(m) = tx_unit_screened_into(
         src,
         src_stride,
         src_off,
@@ -747,7 +727,10 @@ pub(super) fn tx_unit_screened(
         None,
         gate,
         &mut bufs,
-    )?;
+    )?
+    else {
+        return Ok(None);
+    };
     // `bufs` started empty, so each buffer was allocated exactly once, at its
     // final size: the `truncate`s are no-ops on this path and only exist so a
     // future caller that hands in a warm `TxOutBufs` still gets the exact
@@ -757,7 +740,7 @@ pub(super) fn tx_unit_screened(
     qcoeff.truncate(m.q_len);
     let mut recon = bufs.recon;
     recon.truncate(m.recon_len);
-    Some(TxUnitOut {
+    Ok(Some(TxUnitOut {
         eob: m.eob,
         qcoeff,
         recon,
@@ -765,7 +748,8 @@ pub(super) fn tx_unit_screened(
         dist_pred: m.dist_pred,
         bits: m.bits,
         cul: m.cul,
-    })
+        txb_culs: [m.cul, 0, 0, 0],
+    }))
 }
 
 /// [`tx_unit_screened`] writing its two outputs into CALLER-OWNED buffers —
@@ -798,7 +782,7 @@ pub(super) fn tx_unit_screened_into(
     pre_residual: Option<&[i16]>,
     gate: TxGate,
     out: &mut TxOutBufs,
-) -> Option<TxUnitMeta> {
+) -> crate::EncodeResult<Option<TxUnitMeta>> {
     // Borrow the per-thread scratch (see [`TxScratch`]). `try_borrow_mut`
     // rather than `borrow_mut`: tx_unit calls only DSP / quant / rate kernels
     // and never re-enters itself, but a future re-entrant caller should get a
@@ -893,23 +877,6 @@ pub(super) fn use_qmpsnr(
     tx_search: bool,
 ) -> bool {
     (allintra || tx_search) && qmpsnr && qm_level < 15 && !coded_lossless
-}
-
-/// C `svt_get_qmpsnr_matrix` (full_loop.c:697-704): returns `None` for
-/// non-2D transforms (`tx_type >= 9`, IDTX/1D), which stay in unweighted
-/// coefficient distortion when `qmpsnr_dist` is true rather than falling back
-/// to spatial SSE.
-fn qmpsnr_matrix_for(
-    qmpsnr_dist: bool,
-    qm_level: u8,
-    plane_type: usize,
-    tx_type: usize,
-    c_tx: usize,
-) -> Option<alloc::vec::Vec<u8>> {
-    if !qmpsnr_dist || tx_type >= 9 {
-        return None;
-    }
-    crate::qm::qmpsnr_weights(usize::from(qm_level), plane_type == 1, c_tx)
 }
 
 #[inline]
@@ -1190,7 +1157,11 @@ pub(super) fn tx_unit_inner(
     pre_residual: Option<&[i16]>,
     gate: TxGate,
     out: &mut TxOutBufs,
-) -> Option<TxUnitMeta> {
+) -> crate::EncodeResult<Option<TxUnitMeta>> {
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    if gate.fail_alloc {
+        let _ = crate::vecpool::try_zeroed_vec::<u8>(usize::MAX)?;
+    }
     let (crop_w, crop_h) = crop;
     debug_assert!(crop_w <= w && crop_h <= h, "crop must clip, never extend");
     let n = w * h;
@@ -1246,9 +1217,7 @@ pub(super) fn tx_unit_inner(
         match pre_residual {
             Some(r) => &r[..n],
             None => {
-                if residual.len() < n {
-                    residual.resize(n, 0);
-                }
+                crate::vecpool::try_grow_vec(residual, n)?;
                 let r = &mut residual[..n];
                 // Every element is written by the kernel, so no zero-fill is needed
                 // and the reused buffer cannot leak a previous TU's values.
@@ -1272,9 +1241,9 @@ pub(super) fn tx_unit_inner(
     // [`TxScratch::grown`]'s doc for the measured share); the transform's own
     // stores make it dead on the common path.
     let coeffs = if skip_tx {
-        TxScratch::zeroed(coeffs, n)
+        TxScratch::zeroed(coeffs, n)?
     } else {
-        TxScratch::grown(coeffs, n)
+        TxScratch::grown(coeffs, n)?
     };
     // Coded-lossless (issue #5): C `svt_av1_estimate_transform`
     // (transforms.c:3950-3963) takes the 4x4 Walsh-Hadamard instead of the
@@ -1348,7 +1317,7 @@ pub(super) fn tx_unit_inner(
     if let Some(screen) = screen
         && !screen.admit(&coeffs[..n])
     {
-        return None;
+        return Ok(None);
     }
 
     // 64-dim fold (svt_handle_transform64x64) + energy of discarded coeffs.
@@ -1370,7 +1339,7 @@ pub(super) fn tx_unit_inner(
         // copies every one of the pw*ph elements, so the zero-fill was dead.
         // Byte-identical contents (same pw-wide rows in order).
         packed_buf.clear();
-        packed_buf.reserve(pw * ph);
+        crate::vecpool::try_reserve_vec(packed_buf, pw * ph)?;
         for r in 0..ph {
             packed_buf.extend_from_slice(&coeffs[r * w..r * w + pw]);
         }
@@ -1402,7 +1371,7 @@ pub(super) fn tx_unit_inner(
     // below gives for the dequantized twin covers this buffer: every one of the
     // four quantizer paths defines all `pw * ph` positions before anything
     // reads them.
-    let qcoeff: &mut [i32] = grown_out(&mut out.qcoeff, pw * ph);
+    let qcoeff: &mut [i32] = grown_out(&mut out.qcoeff, pw * ph)?;
     // GROWN, NOT ZEROED. Only `pw * ph` of this is ever indexed, and all four
     // quantizer paths write EVERY one of those positions before anything reads
     // them, so the re-zero this used to do was dead:
@@ -1418,7 +1387,7 @@ pub(super) fn tx_unit_inner(
     // CONTROL: poisoning this buffer with 0x5A5A5A5A instead of zeroing it,
     // unconditionally in a release build, leaves regression_spotcheck 102/102
     // and identity_full_8bit 1100/1100 — nothing reads an unwritten position.
-    let dqcoeff: &mut [i32] = TxScratch::grown(dqcoeff_buf, pw * ph);
+    let dqcoeff: &mut [i32] = TxScratch::grown(dqcoeff_buf, pw * ph)?;
     // C `perform_rdoq` (full_loop.c:1765-1771): `!is_lossless_segment &&
     // (mds_do_rdoq || is_encode_pass) && rdoq_ctrls.enabled`, then the
     // `!is_encode_pass` gates `dct_dct_only` / `skip_uv` — on the encode
@@ -1490,11 +1459,20 @@ pub(super) fn tx_unit_inner(
     // eob to 0).
     if perform_rdoq && eob != 0 {
         let tx_class = cc::TX_TYPE_TO_CLASS[tx_type];
+        let light_rdoq = crate::quant::light_rdoq_low_dc_chroma(
+            frame.allintra && frame.reference == crate::reference::SvtReference::Ratchet,
+            gate.enc_pass,
+            tx_type == svtav1_types::transform::TxType::Idtx as usize,
+            plane_type,
+            qcoeff[0],
+            eob,
+            (pw * ph) as u32,
+        );
         let o_rdmult = crate::quant::rdoq_rdmult_full(
             frame.lambda as u32,
             plane_type,
             frame.sharpness,
-            false,
+            light_rdoq,
             frame.sharp_tx_active && plane_type == 0,
             frame.rdoq_allintra_rd_mult,
             // C `pred_mode >= NEARESTMV` — real inter only, so
@@ -1617,7 +1595,7 @@ pub(super) fn tx_unit_inner(
     // gets an index panic, never a plausible black block), and `recon_len == 0`
     // carries that out to the caller.
     let recon: &mut [u8] = if do_recon {
-        grown_out(&mut out.recon, n)
+        grown_out(&mut out.recon, n)?
     } else {
         &mut []
     };
@@ -1642,7 +1620,7 @@ pub(super) fn tx_unit_inner(
         let dq_src: &[i32] = if pw == w && ph == h {
             &dqcoeff[..n]
         } else {
-            let dq_full = TxScratch::grown(dq_full, n);
+            let dq_full = TxScratch::grown(dq_full, n)?;
             for r in 0..ph {
                 dq_full[r * w..r * w + pw].copy_from_slice(&dqcoeff[r * pw..(r + 1) * pw]);
             }
@@ -1670,7 +1648,7 @@ pub(super) fn tx_unit_inner(
             // GROWN, NOT ZEROED — `inv_txfm2d_dispatch` writes all `w*h`
             // positions before `recon_add_clamp` reads them. The `memset`
             // the `zeroed` paid was dead on every non-skip call.
-            let inv = TxScratch::grown(inv, n);
+            let inv = TxScratch::grown(inv, n)?;
             let ok = svtav1_dsp::txfm_dispatch::inv_txfm2d_dispatch(
                 dq_src,
                 inv,
@@ -1692,7 +1670,19 @@ pub(super) fn tx_unit_inner(
     let qmpsnr_search =
         qmpsnr_enabled && (!spatial_mode_decision || (w < 64 && h < 64 && !gate.qmpsnr_only_dct));
     let qmpsnr_dist = qmpsnr_search && (!spatial_mode_decision || eob > 0);
-    let qmpsnr_w = qmpsnr_matrix_for(qmpsnr_dist, qt.qm_level, plane_type, tx_type, c_tx);
+    let mut qmpsnr_buf;
+    let qmpsnr_w = if qmpsnr_dist && tx_type < 9 {
+        qmpsnr_buf = [0u8; 1024];
+        crate::qm::qmpsnr_weights_into(
+            usize::from(qt.qm_level),
+            plane_type == 1,
+            c_tx,
+            &mut qmpsnr_buf,
+        )
+        .map(|len| &qmpsnr_buf[..len])
+    } else {
+        None
+    };
 
     let (dist, dist_pred) = if spatial_dist && !qmpsnr_dist {
         spatial_dist_pair_u8(
@@ -1721,7 +1711,7 @@ pub(super) fn tx_unit_inner(
             pw,
             ph,
             eob,
-            qmpsnr_w.as_deref(),
+            qmpsnr_w,
             three_quad_energy,
             log_scale,
             tx_bias_tuple(intra_dir, w, h, frame.ac_bias_eff, frame.tx_bias),
@@ -1932,7 +1922,7 @@ pub(super) fn tx_unit_inner(
         compute_cul_level(qcoeff)
     };
 
-    Some(TxUnitMeta {
+    Ok(Some(TxUnitMeta {
         eob,
         q_len: pw * ph,
         recon_len: recon.len(),
@@ -1940,7 +1930,7 @@ pub(super) fn tx_unit_inner(
         dist_pred,
         bits,
         cul,
-    })
+    }))
 }
 
 #[cfg(feature = "std")]
@@ -2002,12 +1992,7 @@ pub(super) fn energy_region(coeffs: &[i32], stride: usize, w: usize, h: usize) -
 // (pipeline.rs), gated on bit_depth == 10.
 // ===========================================================================
 
-/// u16 mirror of [`predict_unit`] for the bd10 MD path. Uses the C-verified
-/// hbd predictor kernels (`svtav1_dsp::hbd`) and [`crate::partition::
-/// extract_neighbors_hbd`]. Directional / filter-intra modes are not yet
-/// ported here (the first bd10 cell — gradient 64x64 preset13 — resolves to
-/// DC-only leaves); they panic LOUDLY rather than predict wrong pixels, so a
-/// future non-DC bd10 cell is an obvious follow-up, never a silent corruption.
+/// u16 mirror of [`predict_unit`] for a whole prediction unit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn predict_unit_hbd(
     recon: &[u16],
@@ -2025,7 +2010,7 @@ pub(crate) fn predict_unit_hbd(
     dst: &mut [u16],
     bd: u8,
 ) {
-    predict_unit_hbd_partition(
+    predict_txb_hbd(
         recon,
         stride,
         abs_x,
@@ -2036,18 +2021,19 @@ pub(crate) fn predict_unit_hbd(
         delta,
         fi_mode,
         geom,
+        (0, 0),
         edge_filter,
         filt_type,
         dst,
         bd,
-        geom.partition,
     );
 }
 
-/// Native post-pass prediction carries the coded parent partition: VERT_A/B
-/// change top-right and bottom-left availability for their square children.
+/// Predict a transform at an absolute plane origin. Keep the coded block's
+/// geometry for the availability tables and pass the TXB's local offset in
+/// plane MI units, as in Ratchet's `svt_av1_intra_prediction_uv_txb`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn predict_unit_hbd_partition(
+pub(super) fn predict_txb_hbd(
     recon: &[u16],
     stride: usize,
     abs_x: usize,
@@ -2058,11 +2044,11 @@ pub(crate) fn predict_unit_hbd_partition(
     delta: i8,
     fi_mode: u8,
     geom: &UnitGeom,
+    (col_off, row_off): (usize, usize),
     edge_filter: bool,
     filt_type: i32,
     dst: &mut [u16],
     bd: u8,
-    partition: svtav1_types::partition::PartitionType,
 ) {
     use svtav1_dsp::hbd as hp;
     // Directional: modes D45..D203 (3..=8) OR V/H with a nonzero angle delta.
@@ -2080,8 +2066,8 @@ pub(crate) fn predict_unit_hbd_partition(
             mi_col: geom.mi_col,
             bw_px: geom.bw_px,
             bh_px: geom.bh_px,
-            row_off: 0,
-            col_off: 0,
+            row_off,
+            col_off,
             ss: geom.ss,
             frame_w: geom.frame_w,
             frame_h: geom.frame_h,
@@ -2095,7 +2081,7 @@ pub(crate) fn predict_unit_hbd_partition(
             p_angle,
             edge_filter,
             filt_type,
-            partition,
+            geom.partition,
             dst,
             bd,
         );
@@ -2178,6 +2164,10 @@ pub(crate) struct TxUnitOutHbd {
     pub pre_trellis_eob: u16,
     pub light_rdoq: bool,
     pub rdoq_rdmult: i64,
+    /// Per-TXB neighbor bytes for a multi-TXB 4:4:4 chroma block in raster
+    /// order; index 0 mirrors `cul` on single-TXB units — see
+    /// [`TxUnitOut::txb_culs`].
+    pub txb_culs: [u8; 4],
 }
 
 /// Opt-in RD outputs for [`tx_unit_hbd`].
@@ -2326,13 +2316,14 @@ pub(crate) fn tx_unit_hbd(
         None,
         TxGate::default(),
     )
+    .expect("high-bit-depth transform allocation")
     .expect("no screen was passed, so the unit is always committed")
 }
 
 /// [`tx_unit_hbd`] with a caller-supplied [`TxGate`] — the bd10 twin of
 /// [`tx_unit_gated`], used by the chroma N4 path.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn tx_unit_hbd_gated(
+pub(crate) fn try_tx_unit_hbd_gated(
     coded_lossless: bool,
     src: &[u16],
     src_stride: usize,
@@ -2364,8 +2355,8 @@ pub(crate) fn tx_unit_hbd_gated(
     qm_level: u8,
     rd: Option<&TxRdArgs>,
     gate: TxGate,
-) -> TxUnitOutHbd {
-    tx_unit_hbd_screened(
+) -> crate::EncodeResult<TxUnitOutHbd> {
+    Ok(tx_unit_hbd_screened(
         coded_lossless,
         src,
         src_stride,
@@ -2393,8 +2384,8 @@ pub(crate) fn tx_unit_hbd_gated(
         rd,
         None,
         gate,
-    )
-    .expect("no screen was passed, so the unit is always committed")
+    )?
+    .expect("no screen was passed, so the unit is always committed"))
 }
 
 /// [`tx_unit_hbd`] with C's SATD early exit wired into its middle — the bd10
@@ -2440,7 +2431,11 @@ pub(super) fn tx_unit_hbd_screened(
     rd: Option<&TxRdArgs>,
     screen: Option<&mut SatdScreen>,
     gate: TxGate,
-) -> Option<TxUnitOutHbd> {
+) -> crate::EncodeResult<Option<TxUnitOutHbd>> {
+    #[cfg(all(test, feature = "fallible-alloc"))]
+    if gate.fail_alloc {
+        let _ = crate::vecpool::try_zeroed_vec::<u8>(usize::MAX)?;
+    }
     let n = w * h;
     let c_tx = cc::tx_size_from_dims(w, h);
     let rs_tx_type = TX_TYPE_FROM_C[tx_type];
@@ -2457,7 +2452,7 @@ pub(super) fn tx_unit_hbd_screened(
     // overwrite: every element is written below, so the zero-fill was dead. This
     // pushes exactly h*w = n values in row-major order — byte-identical contents,
     // no `calloc`/`memset`.
-    let mut residual = Vec::with_capacity(n);
+    let mut residual = svtav1_types::try_with_capacity![n]?;
     if !skip_tx {
         for r in 0..h {
             let srow = src_off + r * src_stride;
@@ -2467,7 +2462,7 @@ pub(super) fn tx_unit_hbd_screened(
             }
         }
     }
-    let mut coeffs = vec![0i32; n];
+    let mut coeffs = svtav1_types::try_vec![0i32; n]?;
     let lossless_wht = coded_lossless && w == 4 && h == 4;
     if skip_tx {
         // `tx_search_skip_flag` — C skips the transform; `coeffs` is
@@ -2515,7 +2510,7 @@ pub(super) fn tx_unit_hbd_screened(
     if let Some(screen) = screen
         && !screen.admit(&coeffs[..n])
     {
-        return None;
+        return Ok(None);
     }
 
     // 64-dim fold (svt_handle_transform64x64): keep the 32-capped low-freq
@@ -2541,13 +2536,15 @@ pub(super) fn tx_unit_hbd_screened(
         // Uninit capacity + extend rather than `vec![0; pw*ph]` + full copy: the
         // loop copies every one of the pw*ph elements, so the zero-fill was dead.
         // Byte-identical contents (same pw-wide rows in order), no `calloc`/`memset`.
-        let mut v = Vec::with_capacity(pw * ph);
+        let mut v = svtav1_types::try_with_capacity![pw * ph]?;
         for r in 0..ph {
             v.extend_from_slice(&coeffs[r * w..r * w + pw]);
         }
         v
     } else {
-        coeffs.clone()
+        let mut v = svtav1_types::try_with_capacity!(coeffs.len())?;
+        v.extend_from_slice(&coeffs);
+        v
     };
 
     let scan = crate::entropy::scan_tables::scan(
@@ -2555,8 +2552,8 @@ pub(super) fn tx_unit_hbd_screened(
         crate::entropy::scan_tables::TX_TYPE_TO_SCAN_INDEX[tx_type] as usize,
     );
     let log_scale = TX_SCALE_TAB[c_tx];
-    let mut qcoeff = vec![0i32; pw * ph];
-    let mut dqcoeff = vec![0i32; pw * ph];
+    let mut qcoeff = svtav1_types::try_vec![0i32; pw * ph]?;
+    let mut dqcoeff = svtav1_types::try_vec![0i32; pw * ph]?;
     // [SVT_HDR_MODE] QM at bd10. C selects the matrix by qm_level regardless of
     // bit depth (svt_av1_qm_init, md_config_process.c:246-280 — a pure function
     // of base_qindex) and then routes bd>8 through the *_qm HIGHBD kernels via
@@ -2614,9 +2611,15 @@ pub(super) fn tx_unit_hbd_screened(
                 e,
                 n_coeffs,
             );
+            let (txb_costs, eob_costs) = gate.hbd_rdoq_rates.unwrap_or_else(|| {
+                (
+                    rates.coeff.txb(cc::txsize_entropy_ctx(c_tx), plane_type),
+                    &rates.coeff.eob[cc::TXSIZE_LOG2_MINUS4[c_tx]][plane_type],
+                )
+            });
             let o = crate::quant::OptimizeCtx {
-                txb_costs: rates.coeff.txb(cc::txsize_entropy_ctx(c_tx), plane_type),
-                eob_costs: &rates.coeff.eob[cc::TXSIZE_LOG2_MINUS4[c_tx]][plane_type],
+                txb_costs,
+                eob_costs,
                 rdmult: crate::quant::rdoq_rdmult_full(
                     lambda as u32,
                     plane_type,
@@ -2701,9 +2704,9 @@ pub(super) fn tx_unit_hbd_screened(
     }
 
     // 10-bit reconstruction (pred + inverse residual, clipped to [0, 2^bd-1]).
-    let mut recon = vec![0u16; n];
+    let mut recon = svtav1_types::try_vec![0u16; n]?;
     if eob > 0 {
-        let mut dq_full = vec![0i32; n];
+        let mut dq_full = svtav1_types::try_vec![0i32; n]?;
         for r in 0..ph {
             dq_full[r * w..r * w + pw].copy_from_slice(&dqcoeff[r * pw..(r + 1) * pw]);
         }
@@ -2718,7 +2721,7 @@ pub(super) fn tx_unit_hbd_screened(
                 bd,
             );
         } else {
-            let mut inv = vec![0i32; n];
+            let mut inv = svtav1_types::try_vec![0i32; n]?;
             let ok = svtav1_dsp::txfm_dispatch::inv_txfm2d_dispatch_bd(
                 &dq_full,
                 &mut inv,
@@ -2768,7 +2771,19 @@ pub(super) fn tx_unit_hbd_screened(
             let qmpsnr_search = qmpsnr_enabled
                 && (!spatial_mode_decision || (w < 64 && h < 64 && !gate.qmpsnr_only_dct));
             let qmpsnr_dist = qmpsnr_search && (!spatial_mode_decision || eob > 0);
-            let qmpsnr_w = qmpsnr_matrix_for(qmpsnr_dist, qm_level, plane_type, tx_type, c_tx);
+            let mut qmpsnr_buf;
+            let qmpsnr_w = if qmpsnr_dist && tx_type < 9 {
+                qmpsnr_buf = [0u8; 1024];
+                crate::qm::qmpsnr_weights_into(
+                    usize::from(qm_level),
+                    plane_type == 1,
+                    c_tx,
+                    &mut qmpsnr_buf,
+                )
+                .map(|len| &qmpsnr_buf[..len])
+            } else {
+                None
+            };
             let (dist, dist_pred) = if a.spatial_dist && !qmpsnr_dist {
                 spatial_dist_pair_hbd(
                     src,
@@ -2793,7 +2808,7 @@ pub(super) fn tx_unit_hbd_screened(
                     pw,
                     ph,
                     eob,
-                    qmpsnr_w.as_deref(),
+                    qmpsnr_w,
                     three_quad_energy,
                     log_scale,
                     tx_bias_tuple(a.intra_dir, w, h, a.ac_bias_eff, a.tx_bias),
@@ -2875,7 +2890,7 @@ pub(super) fn tx_unit_hbd_screened(
     };
 
     let cul = compute_cul_level(&qcoeff);
-    Some(TxUnitOutHbd {
+    Ok(Some(TxUnitOutHbd {
         eob,
         qcoeff,
         recon,
@@ -2886,7 +2901,8 @@ pub(super) fn tx_unit_hbd_screened(
         pre_trellis_eob: rdoq_diag.0,
         light_rdoq: rdoq_diag.1,
         rdoq_rdmult: rdoq_diag.2,
-    })
+        txb_culs: [cul, 0, 0, 0],
+    }))
 }
 
 use crate::quant::TX_SCALE_TAB;

@@ -276,3 +276,72 @@ fn set_mv_search_range_narrows_only() {
     assert_eq!(tight.col_min, -5);
     assert_eq!(tight.col_max, 5);
 }
+
+#[test]
+fn variance_of_diff_all_tiers_match_scalar() {
+    use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
+
+    fn scalar_ref(a: &[u8], a_stride: usize, b: &[u8], b_stride: usize, w: usize, h: usize) -> u32 {
+        let mut sum: i64 = 0;
+        let mut sse: u64 = 0;
+        for row in 0..h {
+            let ra = &a[row * a_stride..row * a_stride + w];
+            let rb = &b[row * b_stride..row * b_stride + w];
+            for (&pa, &pb) in ra.iter().zip(rb.iter()) {
+                let d = i32::from(pa) - i32::from(pb);
+                sum += i64::from(d);
+                sse += (d * d) as u64;
+            }
+        }
+        (sse as u32).wrapping_sub((sum * sum / (w * h) as i64) as u32)
+    }
+
+    let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| {
+        for (w, h) in [
+            (4, 4),
+            (4, 8),
+            (8, 4),
+            (8, 8),
+            (8, 16),
+            (16, 8),
+            (16, 16),
+            (32, 16),
+            (32, 32),
+            (64, 64),
+            (128, 128),
+            (13, 7),
+            (23, 11),
+        ] {
+            for stride_pad in [0usize, 7] {
+                let a_stride = w + stride_pad;
+                let b_stride = w + stride_pad + 3;
+                let mut a = alloc::vec![0u8; a_stride * h];
+                let mut b = alloc::vec![0u8; b_stride * h];
+                for r in 0..h {
+                    for c in 0..w {
+                        a[r * a_stride + c] = ((r * 41 + c * 97 + 13) & 0xff) as u8;
+                        b[r * b_stride + c] = ((r * 73 + c * 29 + 211) & 0xff) as u8;
+                    }
+                }
+                assert_eq!(
+                    variance_of_diff(&a, a_stride, &b, b_stride, w, h),
+                    scalar_ref(&a, a_stride, &b, b_stride, w, h),
+                    "prng {w}x{h} pad={stride_pad}"
+                );
+                let a_zero = alloc::vec![0u8; a_stride * h];
+                let b_max = alloc::vec![255u8; b_stride * h];
+                assert_eq!(
+                    variance_of_diff(&a_zero, a_stride, &b_max, b_stride, w, h),
+                    scalar_ref(&a_zero, a_stride, &b_max, b_stride, w, h),
+                    "extreme0-255 {w}x{h} pad={stride_pad}"
+                );
+                assert_eq!(
+                    variance_of_diff(&b_max, b_stride, &a_zero, a_stride, w, h),
+                    scalar_ref(&b_max, b_stride, &a_zero, a_stride, w, h),
+                    "extreme255-0 {w}x{h} pad={stride_pad}"
+                );
+            }
+        }
+    });
+    assert!(report.warnings.is_empty());
+}

@@ -186,11 +186,26 @@ pub(super) fn eval_inter_chroma(
     cr_dsc: usize,
     best_txb_eob: &smallvec::SmallVec<[u16; 16]>,
     best_txb_type: &smallvec::SmallVec<[u8; 16]>,
-    chroma_gate: TxGate,
+    #[cfg_attr(not(all(test, feature = "fallible-alloc")), allow(unused_mut))]
+    mut chroma_gate: TxGate,
     cand: &Cand,
     ibc_uv_tt: &mut Option<usize>,
-) -> (TxUnitOut, TxUnitOut) {
+) -> crate::EncodeResult<(TxUnitOut, TxUnitOut)> {
     let (u_out, v_out) = if has_uv && let Some(ic) = cand.inter.as_deref() {
+        #[cfg(all(test, feature = "fallible-alloc"))]
+        if let Some(fault) = frame.test_fail_multi_uv_alloc.as_ref()
+            && fault
+                .mode
+                .compare_exchange(
+                    5,
+                    0,
+                    core::sync::atomic::Ordering::AcqRel,
+                    core::sync::atomic::Ordering::Acquire,
+                )
+                .is_ok()
+        {
+            chroma_gate.fail_alloc = true;
+        }
         // INTER chroma (docs/INTER-ENCODE-PLAN.md §1s item 6): the
         // motion-compensated prediction, produced with the LUMA one in a
         // single `av1_inter_prediction_light_pd1` call at injection — C's
@@ -208,7 +223,7 @@ pub(super) fn eval_inter_chroma(
             cw,
             chh,
         );
-        let u_out = tx_unit_gated(
+        let u_out = try_tx_unit_gated(
             fx.u_src,
             fx.c_stride,
             ccy * fx.c_stride + ccx,
@@ -231,8 +246,8 @@ pub(super) fn eval_inter_chroma(
             true,
             RateMode::Exact,
             chroma_gate,
-        );
-        let v_out = tx_unit_gated(
+        )?;
+        let v_out = try_tx_unit_gated(
             fx.v_src,
             fx.c_stride,
             ccy * fx.c_stride + ccx,
@@ -255,7 +270,7 @@ pub(super) fn eval_inter_chroma(
             true,
             RateMode::Exact,
             chroma_gate,
-        );
+        )?;
         *ibc_uv_tt = Some(tt);
         (u_out, v_out)
     } else if has_uv && let Some((dv, _)) = cand.ibc {
@@ -350,9 +365,9 @@ pub(super) fn eval_inter_chroma(
         *ibc_uv_tt = Some(tt);
         (u_out, v_out)
     } else if has_uv {
-        chroma::eval_uv(cx, fx, cand.uv, cand.uv_delta, chroma_gate)
+        chroma::eval_uv(cx, fx, cand.uv, cand.uv_delta, chroma_gate)?
     } else {
         (TxUnitOut::absent(), TxUnitOut::absent())
     };
-    (u_out, v_out)
+    Ok((u_out, v_out))
 }

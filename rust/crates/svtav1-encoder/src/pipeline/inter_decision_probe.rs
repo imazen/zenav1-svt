@@ -677,13 +677,19 @@ fn last_is_not_dpb_slot_zero_from_poc_two() {
     .with_bit_depth(8)
     .with_chroma_420(true);
 
-    let p0 = pipeline
+    let (p0, mut pending0) = pipeline
         .run_picture_decision(0, true)
         .expect("the key frame's picture decision");
-    let p1 = pipeline
+    if let Some(state) = &mut pending0 {
+        state.swap(&mut pipeline);
+    }
+    let (p1, mut pending1) = pipeline
         .run_picture_decision(1, false)
         .expect("poc 1's picture decision");
-    let p2 = pipeline
+    if let Some(state) = &mut pending1 {
+        state.swap(&mut pipeline);
+    }
+    let (p2, _) = pipeline
         .run_picture_decision(2, false)
         .expect("poc 2's picture decision");
 

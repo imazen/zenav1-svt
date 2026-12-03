@@ -478,8 +478,10 @@ int32_t ref_rc_calc_qindex_rate_control(RefRcQpickState* st) {
 #ifdef ZEN_ORACLE_MAINLINE_API
     /* Mainline never renamed the field; the table-index knob is live there. */
     scs->static_config.qp_scale_compress_strength = (uint8_t)st->qp_scale_compress_strength;
-#elif !SVT_HDR_MODE
-    scs->static_config.qp_scale_compress_strength_unused = (uint8_t)st->qp_scale_compress_strength;
+#else
+    /* Ratchet (svt-av1-hdr) widened qp_scale_compress_strength to double
+     * (rc_vbr_cbr.c uses 1.000 + qp_scale_compress_strength * 0.125). */
+    scs->static_config.qp_scale_compress_strength = (double)st->qp_scale_compress_strength;
 #endif
     scs->twopass.extend_minq       = st->extend_minq;
     scs->twopass.extend_maxq       = st->extend_maxq;

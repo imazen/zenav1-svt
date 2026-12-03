@@ -967,8 +967,12 @@ impl CoeffFc {
     /// C `svt_av1_default_coef_probs` + the intra_ext_tx slice of
     /// `svt_aom_init_mode_probs`, for the bucket of `base_qindex`.
     pub fn default_for_qindex(base_qindex: u8) -> alloc::boxed::Box<Self> {
+        alloc::boxed::Box::new(Self::for_qindex(base_qindex))
+    }
+
+    pub(crate) fn for_qindex(base_qindex: u8) -> Self {
         let q = d::coef_q_ctx(base_qindex);
-        let mut fc = alloc::boxed::Box::new(Self {
+        let mut fc = Self {
             txb_skip_cdf: [[0; 3]; 65],
             eob_extra_cdf: [[0; 3]; 90],
             dc_sign_cdf: [[0; 3]; 6],
@@ -986,7 +990,7 @@ impl CoeffFc {
             inter_ext_tx_cdf: [[0; 17]; 16],
             md_side_ibc_txt_update: false,
             md_side_lossless_txt_update: false,
-        });
+        };
         fc.txb_skip_cdf
             .copy_from_slice(d::TXB_SKIP_CDF[q].as_flattened());
         fc.eob_extra_cdf
@@ -1041,6 +1045,63 @@ impl CoeffFc {
     #[inline]
     fn inter_ext_tx(&mut self, eset: usize, sq_tx: usize) -> &mut [AomCdfProb; 17] {
         &mut self.inter_ext_tx_cdf[eset * 4 + sq_tx]
+    }
+
+    /// Replace Y coefficient probabilities with the EncDec result while
+    /// retaining the mode-decision chain's UV and transform-type state.
+    pub(crate) fn copy_luma_coefficients_from(&mut self, enc: &Self) {
+        for tx in 0..5 {
+            let skip = tx * 13;
+            self.txb_skip_cdf[skip..skip + 7].copy_from_slice(&enc.txb_skip_cdf[skip..skip + 7]);
+            let y = tx * 2;
+            self.eob_extra_cdf[y * 9..y * 9 + 9]
+                .copy_from_slice(&enc.eob_extra_cdf[y * 9..y * 9 + 9]);
+            self.coeff_base_eob_cdf[y * 4..y * 4 + 4]
+                .copy_from_slice(&enc.coeff_base_eob_cdf[y * 4..y * 4 + 4]);
+            self.coeff_base_cdf[y * 42..y * 42 + 42]
+                .copy_from_slice(&enc.coeff_base_cdf[y * 42..y * 42 + 42]);
+            if tx < 4 {
+                self.coeff_br_cdf[y * 21..y * 21 + 21]
+                    .copy_from_slice(&enc.coeff_br_cdf[y * 21..y * 21 + 21]);
+            }
+        }
+        self.dc_sign_cdf[..3].copy_from_slice(&enc.dc_sign_cdf[..3]);
+        self.eob_flag_cdf16[..2].copy_from_slice(&enc.eob_flag_cdf16[..2]);
+        self.eob_flag_cdf32[..2].copy_from_slice(&enc.eob_flag_cdf32[..2]);
+        self.eob_flag_cdf64[..2].copy_from_slice(&enc.eob_flag_cdf64[..2]);
+        self.eob_flag_cdf128[..2].copy_from_slice(&enc.eob_flag_cdf128[..2]);
+        self.eob_flag_cdf256[..2].copy_from_slice(&enc.eob_flag_cdf256[..2]);
+        self.eob_flag_cdf512[..2].copy_from_slice(&enc.eob_flag_cdf512[..2]);
+        self.eob_flag_cdf1024[..2].copy_from_slice(&enc.eob_flag_cdf1024[..2]);
+    }
+
+    /// Install the EncDec chroma coefficient probabilities for the next SB.
+    pub(crate) fn copy_chroma_coefficients_from(&mut self, enc: &Self) {
+        for txs in 0..5 {
+            let row = txs * 13 + 7..(txs + 1) * 13;
+            self.txb_skip_cdf[row.clone()].copy_from_slice(&enc.txb_skip_cdf[row]);
+        }
+        for txs in 0..5 {
+            let plane = txs * 2 + 1;
+            let extra = plane * 9..(plane + 1) * 9;
+            let eob = plane * 4..(plane + 1) * 4;
+            let base = plane * 42..(plane + 1) * 42;
+            self.eob_extra_cdf[extra.clone()].copy_from_slice(&enc.eob_extra_cdf[extra]);
+            self.coeff_base_eob_cdf[eob.clone()].copy_from_slice(&enc.coeff_base_eob_cdf[eob]);
+            self.coeff_base_cdf[base.clone()].copy_from_slice(&enc.coeff_base_cdf[base]);
+            if txs < 4 {
+                let br = plane * 21..(plane + 1) * 21;
+                self.coeff_br_cdf[br.clone()].copy_from_slice(&enc.coeff_br_cdf[br]);
+            }
+        }
+        self.dc_sign_cdf[3..6].copy_from_slice(&enc.dc_sign_cdf[3..6]);
+        self.eob_flag_cdf16[2..4].copy_from_slice(&enc.eob_flag_cdf16[2..4]);
+        self.eob_flag_cdf32[2..4].copy_from_slice(&enc.eob_flag_cdf32[2..4]);
+        self.eob_flag_cdf64[2..4].copy_from_slice(&enc.eob_flag_cdf64[2..4]);
+        self.eob_flag_cdf128[2..4].copy_from_slice(&enc.eob_flag_cdf128[2..4]);
+        self.eob_flag_cdf256[2..4].copy_from_slice(&enc.eob_flag_cdf256[2..4]);
+        self.eob_flag_cdf512[2..4].copy_from_slice(&enc.eob_flag_cdf512[2..4]);
+        self.eob_flag_cdf1024[2..4].copy_from_slice(&enc.eob_flag_cdf1024[2..4]);
     }
 
     /// In-place weighted per-entry average of `self` (left, ×`wt_left`) with a

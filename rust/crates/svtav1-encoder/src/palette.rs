@@ -310,8 +310,107 @@ pub fn calc_indices_dim1(
     assert!(k >= 1);
     incant!(
         calc_indices_dim1(data, centroids, indices, n, k),
-        [neon, scalar]
+        [v3, neon, scalar]
     )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[arcane]
+fn calc_indices_dim1_v3(
+    _token: X64V3Token,
+    data: &[i32],
+    centroids: &[i32],
+    indices: &mut [u8],
+    n: usize,
+    k: usize,
+) -> i64 {
+    let c0 = _mm256_set1_epi32(centroids[0]);
+    let mut acc = _mm256_setzero_si256();
+    let perm = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+    let mut i = 0usize;
+    while i + 32 <= n {
+        let mut xs = [_mm256_setzero_si256(); 4];
+        let mut mins = [_mm256_setzero_si256(); 4];
+        let mut idx = [_mm256_setzero_si256(); 4];
+        for g in 0..4 {
+            let chunk: &[i32; 8] = data[i + 8 * g..i + 8 * g + 8].try_into().unwrap();
+            xs[g] = _mm256_loadu_si256(chunk);
+            let d = _mm256_sub_epi32(xs[g], c0);
+            mins[g] = _mm256_mullo_epi32(d, d);
+        }
+        for j in 1..k {
+            let cj = _mm256_set1_epi32(centroids[j]);
+            let jv = _mm256_set1_epi32(i32::from(j as u8));
+            for g in 0..4 {
+                let d = _mm256_sub_epi32(xs[g], cj);
+                let dist = _mm256_mullo_epi32(d, d);
+                let m = _mm256_cmpgt_epi32(mins[g], dist);
+                mins[g] = _mm256_blendv_epi8(mins[g], dist, m);
+                idx[g] = _mm256_blendv_epi8(idx[g], jv, m);
+            }
+        }
+        for g in 0..4 {
+            let lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(mins[g]));
+            let hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(mins[g]));
+            acc = _mm256_add_epi64(acc, _mm256_add_epi64(lo, hi));
+        }
+        let p01 = _mm256_packus_epi32(idx[0], idx[1]);
+        let p23 = _mm256_packus_epi32(idx[2], idx[3]);
+        let packed = _mm256_permutevar8x32_epi32(_mm256_packus_epi16(p01, p23), perm);
+        let out: &mut [u8; 32] = (&mut indices[i..i + 32]).try_into().unwrap();
+        _mm256_storeu_si256(out, packed);
+        i += 32;
+    }
+    while i + 8 <= n {
+        let chunk: &[i32; 8] = data[i..i + 8].try_into().unwrap();
+        let x = _mm256_loadu_si256(chunk);
+        let d = _mm256_sub_epi32(x, c0);
+        let mut min = _mm256_mullo_epi32(d, d);
+        let mut idx = _mm256_setzero_si256();
+        for j in 1..k {
+            let cj = _mm256_set1_epi32(centroids[j]);
+            let jv = _mm256_set1_epi32(i32::from(j as u8));
+            let d = _mm256_sub_epi32(x, cj);
+            let dist = _mm256_mullo_epi32(d, d);
+            let m = _mm256_cmpgt_epi32(min, dist);
+            min = _mm256_blendv_epi8(min, dist, m);
+            idx = _mm256_blendv_epi8(idx, jv, m);
+        }
+        let m_lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(min));
+        let m_hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(min));
+        acc = _mm256_add_epi64(acc, _mm256_add_epi64(m_lo, m_hi));
+        let p16 = _mm_packus_epi32(
+            _mm256_castsi256_si128(idx),
+            _mm256_extracti128_si256::<1>(idx),
+        );
+        let p8 = _mm_packus_epi16(p16, p16);
+        let bytes = (_mm_cvtsi128_si64(p8) as u64).to_le_bytes();
+        indices[i..i + 8].copy_from_slice(&bytes);
+        i += 8;
+    }
+    let mut lanes = [0i64; 4];
+    _mm256_storeu_si256(&mut lanes, acc);
+    let mut total: i64 = lanes.iter().sum();
+    while i < n {
+        let x = data[i];
+        let mut min_dist = {
+            let d = x - centroids[0];
+            d * d
+        };
+        let mut id = 0u8;
+        for j in 1..k {
+            let d = x - centroids[j];
+            let this_dist = d * d;
+            if this_dist < min_dist {
+                min_dist = this_dist;
+                id = j as u8;
+            }
+        }
+        indices[i] = id;
+        total += i64::from(min_dist);
+        i += 1;
+    }
+    total
 }
 
 fn calc_indices_dim1_scalar(
@@ -838,6 +937,43 @@ mod tests {
         let expect_state2 = (12345u64 * 1103515245 + 12345) as u32;
         assert_eq!(state2, expect_state2);
         assert_eq!(v2, (expect_state2 / 65536) % 32768);
+    }
+
+    #[test]
+    fn calc_indices_dim1_all_tiers_match_scalar() {
+        use archmage::testing::{CompileTimePolicy, for_each_token_permutation};
+
+        let st = ScalarToken::summon().unwrap();
+        let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| {
+            for &n in &[
+                0usize, 1, 7, 8, 9, 15, 16, 31, 32, 33, 64, 65, 100, 256, 1024,
+            ] {
+                for &k in &[1usize, 2, 3, 5, 8, 16] {
+                    // 10-bit + negative range, plus exact midpoints for tie-breaking.
+                    let centroids: Vec<i32> = (0..k).map(|j| -120 + (j as i32) * 80).collect();
+                    let data: Vec<i32> = (0..n)
+                        .map(|i| {
+                            if i % 7 == 0 && k >= 2 {
+                                // Exact midpoint between centroids[0] and centroids[1] (-80),
+                                // plus negative/10-bit extremes.
+                                -80
+                            } else if i % 11 == 0 {
+                                ((i * 73) % 1024) as i32
+                            } else {
+                                -150 + ((i * 37) % 1170) as i32
+                            }
+                        })
+                        .collect();
+                    let mut idx_got = vec![0xAAu8; n];
+                    let mut idx_want = vec![0xAAu8; n];
+                    let got = calc_indices_dim1(&data, &centroids, &mut idx_got, n, k);
+                    let want = calc_indices_dim1_scalar(st, &data, &centroids, &mut idx_want, n, k);
+                    assert_eq!(got, want, "total n={n} k={k}");
+                    assert_eq!(idx_got, idx_want, "indices n={n} k={k}");
+                }
+            }
+        });
+        assert!(report.warnings.is_empty());
     }
 }
 

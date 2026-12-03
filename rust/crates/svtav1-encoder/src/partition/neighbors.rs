@@ -201,7 +201,13 @@ pub(crate) fn extract_neighbors_hbd(
     tile_left: usize,
     plane_w: usize,
     plane_h: usize,
-) -> (alloc::vec::Vec<u16>, alloc::vec::Vec<u16>, u16, bool, bool) {
+) -> (
+    smallvec::SmallVec<[u16; 128]>,
+    smallvec::SmallVec<[u16; 128]>,
+    u16,
+    bool,
+    bool,
+) {
     let base: u16 = 128u16 << (bd - 8);
     // Same rule as the u8 twin (`extract_neighbors_tiled`): a block on a
     // TILE's own top row / left column has no above / left neighbour even
@@ -239,13 +245,13 @@ pub(crate) fn extract_neighbors_hbd(
     // Monotone-prefix copies, same shape as the u8 twin: every availability
     // bound stays false once false, so the real run is one bulk copy (above)
     // or one strided gather (left) plus a tail fill.
-    let above: alloc::vec::Vec<u16> = if has_above {
+    let above: smallvec::SmallVec<[u16; 128]> = if has_above {
         let row = abs_y - 1;
         let b = row * stride + abs_x;
         let n_real = n_top_px
             .min(stride.saturating_sub(abs_x))
             .min(recon.len().saturating_sub(b));
-        let mut v = alloc::vec::Vec::with_capacity(width);
+        let mut v = smallvec::SmallVec::with_capacity(width);
         v.extend_from_slice(&recon[b..b + n_real]);
         let last = if n_real > 0 {
             recon[b + n_real - 1]
@@ -255,10 +261,10 @@ pub(crate) fn extract_neighbors_hbd(
         v.resize(width, last);
         v
     } else {
-        alloc::vec![left_ref0.unwrap_or(base - 1); width]
+        smallvec::smallvec![left_ref0.unwrap_or(base - 1); width]
     };
 
-    let left: alloc::vec::Vec<u16> = if has_left {
+    let left: smallvec::SmallVec<[u16; 128]> = if has_left {
         let col = abs_x - 1;
         let b = abs_y * stride + col;
         let n_real = n_left_px.min(if b < recon.len() {
@@ -266,7 +272,7 @@ pub(crate) fn extract_neighbors_hbd(
         } else {
             0
         });
-        let mut v = alloc::vec::Vec::with_capacity(height);
+        let mut v = smallvec::SmallVec::with_capacity(height);
         v.extend((0..n_real).map(|i| recon[b + i * stride]));
         let last = if n_real > 0 {
             v[n_real - 1]
@@ -276,7 +282,7 @@ pub(crate) fn extract_neighbors_hbd(
         v.resize(height, last);
         v
     } else {
-        alloc::vec![above_ref0.unwrap_or(base + 1); height]
+        smallvec::smallvec![above_ref0.unwrap_or(base + 1); height]
     };
 
     let top_left = if has_above && has_left {

@@ -83,6 +83,161 @@ use crate::rate_control::RcMode;
 use alloc::vec;
 
 #[test]
+fn ratchet_444_hbd_predicts_the_second_directional_chroma_txb_at_frame_edge() {
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const SIDE: usize = 64;
+    let native_sample = |sample: usize, row: usize, col: usize| {
+        ((sample << 2) | ((3 * row + 5 * col + sample) & 3)) as u16
+    };
+    let y: Vec<u16> = (0..SIDE * SIDE)
+        .map(|i| {
+            let (row, col) = (i / SIDE, i % SIDE);
+            let gradient = (row * 255 / SIDE) ^ ((col * 3) & 0x3f);
+            native_sample(gradient, row, col)
+        })
+        .collect();
+    let uv: Vec<u16> = (0..SIDE * SIDE)
+        .map(|i| native_sample(128, i / SIDE, i % SIDE))
+        .collect();
+    let mut pipeline = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        0,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 55,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_bit_depth(10)
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_format(Some(ChromaFormat::Yuv444))
+    .with_recon_output(true);
+    // The 32x64 candidate at (32,0) reaches the lower chroma TXB at
+    // (32,32). Using the parent's zero row offset there reads below y=63.
+    let obu = pipeline
+        .try_encode_frame_444_hbd(&y, &uv, &uv, SIDE)
+        .unwrap();
+    assert!(!obu.is_empty());
+    let (ry, ru, rv) = pipeline.last_recon10_final.unwrap();
+    assert_eq!(
+        (ry.len(), ru.len(), rv.len()),
+        (y.len(), uv.len(), uv.len())
+    );
+}
+
+#[test]
+fn ratchet_444_lbd_and_tiled_hbd_predict_multi_txb_directional_edges() {
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    let grad_u8 = |w: usize, h: usize, plane: usize| -> Vec<u8> {
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                match plane {
+                    0 => ((y * 255 / h.max(1)) ^ ((x * 3) & 0x3f)) as u8,
+                    1 => 128u8.wrapping_add(((x + y) & 0x1f) as u8),
+                    _ => 128u8.wrapping_sub(((x ^ y) & 0x1f) as u8),
+                }
+            })
+            .collect()
+    };
+
+    for (w, h, tile_cols_log2, workers) in [(64usize, 64usize, 0u8, 1usize), (128, 64, 1, 2)] {
+        let y = grad_u8(w, h, 0);
+        let u = grad_u8(w, h, 1);
+        let v = grad_u8(w, h, 2);
+        let mut p = EncodePipeline::new(
+            w as u32,
+            h as u32,
+            0,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 55,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(8)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_sb_size(Some(64))
+        .with_tile_rows_log2(0)
+        .with_tile_cols_log2(tile_cols_log2)
+        .with_thread_count(workers)
+        .with_recon_output(true);
+        p.hdr.tune = 1;
+        p.hdr.sharpness = 7;
+        p.hdr.screen_content_mode = Some(0);
+        let obu = p
+            .try_encode_frame_444(&y, &u, &v, w)
+            .unwrap_or_else(|e| panic!("8-bit 4:4:4 {w}x{h} encode failed: {e}"));
+        assert!(!obu.is_empty());
+        let (ry, ru, rv) = p.last_recon.unwrap();
+        let expected_len = p.width as usize * p.height as usize;
+        assert_eq!(
+            (ry.len(), ru.len(), rv.len()),
+            (expected_len, expected_len, expected_len)
+        );
+    }
+
+    let grad_u16 = |w: usize, h: usize, plane: usize| -> Vec<u16> {
+        (0..w * h)
+            .map(|idx| {
+                let x = idx % w;
+                let y = idx / w;
+                let wave = ((x * (3 + plane) + y * (2 + plane)) >> (4 + plane)) & 31;
+                (320 + (x >> 5) % 64 + (y >> 5) % 64 + wave + ((x ^ y) & 3) + plane * 43) as u16
+            })
+            .collect()
+    };
+
+    for (w, h) in [(128usize, 128usize), (132, 132)] {
+        let y = grad_u16(w, h, 0);
+        let u = grad_u16(w, h, 1);
+        let v = grad_u16(w, h, 2);
+        let mut p = EncodePipeline::new(
+            w as u32,
+            h as u32,
+            2,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 55,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_sb_size(Some(64))
+        .with_tile_rows_log2(1)
+        .with_tile_cols_log2(1)
+        .with_thread_count(2)
+        .with_recon_output(true);
+        p.hdr.tune = 1;
+        p.hdr.screen_content_mode = Some(0);
+        let obu = p
+            .try_encode_frame_444_hbd(&y, &u, &v, w)
+            .unwrap_or_else(|e| panic!("10-bit 4:4:4 {w}x{h} encode failed: {e}"));
+        assert!(!obu.is_empty());
+        let (ry, ru, rv) = p.last_recon10_final.unwrap();
+        let expected_len = p.width as usize * p.height as usize;
+        assert_eq!(
+            (ry.len(), ru.len(), rv.len()),
+            (expected_len, expected_len, expected_len)
+        );
+    }
+}
+
+#[test]
 fn research_presets_below_mr_are_still_only_in_phase_one() {
     let mk = |intra_period| {
         EncodePipeline::new(64, 64, 8, RcConfig::default(), 0, intra_period).with_chroma_420(true)
@@ -1429,5 +1584,930 @@ fn mainline_pd0_qm_isolation_keeps_identity_level_with_enable_qm() {
     assert!(
         eval_id.cost != eval_qm.cost,
         "PD0 QM levels must differ between identity 15 and active level 6"
+    );
+}
+
+#[test]
+fn ratchet_444_md_uv_stats_skip_even_mi_leaf_but_pack_codes_it() {
+    use crate::entropy::coeff_c::CoeffFc;
+    use crate::entropy::context::FrameContext;
+    use crate::entropy::writer::AomWriter;
+    use crate::partition::BlockDecision;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const W: usize = 16;
+    const H: usize = 8;
+    let block = BlockDecision {
+        width: W as u16,
+        height: 4,
+        qcoeffs: vec![0; W * 4],
+        chroma_dec: Some((
+            vec![0; W * 4],
+            vec![0; W * 4],
+            0,
+            0,
+            vec![128; W * 4],
+            vec![128; W * 4],
+        )),
+        ..BlockDecision::default()
+    };
+    let src = [128; W * H];
+    let mut expected = FrameContext::new_default().uv_mode_cdf[1][0];
+    crate::entropy::cdf::update_cdf(&mut expected, 0, 14);
+
+    for (md_stats, block_y, updates) in [(true, 0, false), (true, 4, true), (false, 0, true)] {
+        let mut ectx = EntropyCtx::new(W / 4, H / 4, false, false, false, 8, ChromaFormat::Yuv444);
+        ectx.md_side_chroma_ref_420 = md_stats;
+        let mut writer = AomWriter::new(256);
+        writer.cdf_only = md_stats;
+        let mut fc = FrameContext::new_default();
+        let default = fc.uv_mode_cdf[1][0];
+        let mut cfc = CoeffFc::default_for_qindex(90);
+        let mut geom = crate::deblock::DeblockGeom::new(W, H, W, H);
+        let (mut u_recon, mut v_recon) = ([0; W * H], [0; W * H]);
+        let mut chroma = Some(super::ChromaPass {
+            u_src: &src,
+            v_src: &src,
+            u_recon: &mut u_recon,
+            v_recon: &mut v_recon,
+            stride: W,
+            qindex_u: 90,
+            qindex_v: 90,
+            qm_u: 15,
+            qm_v: 15,
+            c_quant: None,
+            ref_uv: None,
+            sb_size: 64,
+            frame_w: W,
+            frame_h: H,
+        });
+        super::block_syntax::encode_block_syntax(
+            &block,
+            &mut writer,
+            &mut fc,
+            &mut cfc,
+            90,
+            &mut ectx,
+            true,
+            0,
+            block_y,
+            &mut chroma,
+            &mut geom,
+            false,
+        );
+        assert_eq!(
+            fc.uv_mode_cdf[1][0],
+            if updates { expected } else { default }
+        );
+        let offset = block_y * W;
+        assert_eq!(&u_recon[offset..offset + 4 * W], &[128; 4 * W]);
+        assert_eq!(&v_recon[offset..offset + 4 * W], &[128; 4 * W]);
+    }
+}
+
+#[test]
+fn yuv444_10bit_refuses_outside_proven_ratchet_still_route() {
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const SIDE: usize = 64;
+    let y10 = vec![512u16; SIDE * SIDE];
+    let uv10 = vec![512u16; SIDE * SIDE];
+    let y8 = vec![128u8; SIDE * SIDE];
+    let uv8 = vec![128u8; SIDE * SIDE];
+    let expect_unsupported = |res: EncodeResult<Vec<u8>>, label: &str| {
+        let err = res.expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::UnsupportedConfig(_)),
+            "{label}: expected UnsupportedConfig, got {err:?}"
+        );
+    };
+
+    let mk = |reference: SvtReference, bd: u8, preset: u8, intra_period: u32| {
+        EncodePipeline::new(
+            SIDE as u32,
+            SIDE as u32,
+            preset,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 35,
+                ..RcConfig::default()
+            },
+            0,
+            intra_period,
+        )
+        .with_bit_depth(bd)
+        .with_reference(reference)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+    };
+
+    // Mainline 10-bit 4:4:4 still stays refused.
+    expect_unsupported(
+        mk(SvtReference::Mainline431, 10, 6, 1).try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "mainline bd10 444 still",
+    );
+    // Ratchet 10-bit 4:4:4 video stays refused.
+    expect_unsupported(
+        mk(SvtReference::Ratchet, 10, 6, 64).try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "ratchet bd10 444 video",
+    );
+    // Ratchet 10-bit 4:4:4 still with hbd_mds=0 stays refused.
+    let mut hm0 = mk(SvtReference::Ratchet, 10, 6, 1);
+    hm0.hdr.hbd_mds = 0;
+    expect_unsupported(
+        hm0.try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "ratchet bd10 444 hbd_mds=0",
+    );
+    // Ratchet 10-bit 4:4:4 lossy preset >= 9 stays refused even with hbd_mds=2.
+    for hm in [-1i8, 2] {
+        let mut p9 = mk(SvtReference::Ratchet, 10, 9u8, 1);
+        p9.hdr.hbd_mds = hm;
+        expect_unsupported(
+            p9.try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+            "ratchet bd10 444 lossy preset 9",
+        );
+    }
+    // 10-bit 4:4:4 via u8 fallback entry stays refused.
+    expect_unsupported(
+        mk(SvtReference::Ratchet, 10, 6, 1).try_encode_frame_444(&y8, &uv8, &uv8, SIDE),
+        "ratchet bd10 444 u8 fallback entry",
+    );
+    // sb128 and superres on 10-bit 4:4:4 stay refused.
+    expect_unsupported(
+        mk(SvtReference::Ratchet, 10, 6, 1)
+            .with_sb_size(Some(128))
+            .try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "ratchet bd10 444 sb128",
+    );
+    expect_unsupported(
+        mk(SvtReference::Ratchet, 10, 6, 1)
+            .with_superres(16)
+            .try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "ratchet bd10 444 superres",
+    );
+
+    // Preserved legacy 8-bit Mainline still + 2-frame inter route.
+    let mut ml_still = mk(SvtReference::Mainline431, 8, 6, 1);
+    assert!(
+        !ml_still
+            .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+            .expect("mainline bd8 444 still")
+            .is_empty()
+    );
+    let mut ml_inter = mk(SvtReference::Mainline431, 8, 6, 64);
+    assert!(
+        !ml_inter
+            .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+            .expect("mainline bd8 444 key")
+            .is_empty()
+    );
+    assert!(
+        !ml_inter
+            .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+            .expect("mainline bd8 444 inter")
+            .is_empty()
+    );
+}
+
+#[test]
+fn strided_plane_validation_rejects_short_and_overflow_and_accepts_padded() {
+    use super::entry::{checked_strided_plane_len, validate_packed_plane, validate_strided_plane};
+
+    assert_eq!(checked_strided_plane_len(0, 64, 64), None);
+    assert_eq!(checked_strided_plane_len(64, 0, 64), None);
+    assert_eq!(checked_strided_plane_len(64, 64, 0), None);
+    assert_eq!(checked_strided_plane_len(64, 64, 63), None);
+    assert_eq!(checked_strided_plane_len(64, 64, usize::MAX), None);
+    assert_eq!(
+        checked_strided_plane_len(64, 68, (usize::MAX / 67) + 1),
+        None
+    );
+
+    assert_eq!(checked_strided_plane_len(68, 1, 68), Some(68));
+    assert_eq!(checked_strided_plane_len(68, 1, 96), Some(68));
+    let req = checked_strided_plane_len(68, 68, 105).expect("valid padded stride");
+    assert_eq!(req, 67 * 105 + 68);
+    assert!(!validate_strided_plane(req - 1, 68, 68, 105));
+    assert!(validate_strided_plane(req, 68, 68, 105));
+    assert!(!validate_strided_plane(68 * 68, 68, 68, 67));
+    assert!(!validate_strided_plane(68 * 68, 68, 68, usize::MAX));
+
+    assert!(!validate_packed_plane(100, 0, 10));
+    assert!(!validate_packed_plane(usize::MAX, usize::MAX, 2));
+    assert!(!validate_packed_plane(68 * 68 - 1, 68, 68));
+    assert!(validate_packed_plane(68 * 68, 68, 68));
+}
+
+#[test]
+fn yuv444_hbd_entry_stride_validation_and_valid_padded_stride_output() {
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const W: usize = 68;
+    const H: usize = 68;
+    const PAD_STRIDE: usize = 96;
+
+    let mut y_packed = vec![0u16; W * H];
+    let mut u_packed = vec![0u16; W * H];
+    let mut v_packed = vec![0u16; W * H];
+    for r in 0..H {
+        for c in 0..W {
+            y_packed[r * W + c] = (128 + ((r * 7 + c * 11) % 700)) as u16;
+            u_packed[r * W + c] = (320 + ((r * 5 + c * 3) % 400)) as u16;
+            v_packed[r * W + c] = (680usize.saturating_sub((r * 3 + c * 5) % 400)) as u16;
+        }
+    }
+
+    let mk = || {
+        EncodePipeline::new(
+            W as u32,
+            H as u32,
+            6,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 35,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_recon_output(true)
+    };
+
+    // Short, zero, overflow, wraparound, and 1-short padded stride all return InvalidDimensions.
+    let mut reject = mk();
+    let short_padded = vec![512u16; (H - 1) * PAD_STRIDE + W - 1];
+    for (stride, y_ref, label) in [
+        (W - 1, y_packed.as_slice(), "short stride"),
+        (0usize, y_packed.as_slice(), "zero stride"),
+        (usize::MAX, y_packed.as_slice(), "usize::MAX stride"),
+        (
+            (usize::MAX / (H - 1)) + 1,
+            y_packed.as_slice(),
+            "wrapping overflow stride",
+        ),
+        (PAD_STRIDE, short_padded.as_slice(), "1-short padded buffer"),
+    ] {
+        let err = reject
+            .try_encode_frame_444_hbd(y_ref, &u_packed, &v_packed, stride)
+            .expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::InvalidDimensions { .. }),
+            "{label}: expected InvalidDimensions, got {err:?}"
+        );
+        assert_eq!(reject.frame_count, 0, "{label}: frame_count must stay 0");
+        assert!(reject.last_recon.is_none());
+        assert!(reject.last_recon10_final.is_none());
+        assert!(reject.last_recon10_y.is_none());
+        assert!(reject.last_recon10_uv.is_none());
+    }
+
+    // Valid packed baseline.
+    let mut p_packed = mk();
+    let obu_packed = p_packed
+        .try_encode_frame_444_hbd(&y_packed, &u_packed, &v_packed, W)
+        .expect("packed 68x68 444 hbd encode");
+    assert!(!obu_packed.is_empty());
+
+    // Valid padded stride + trailing out-of-range sentinel (u16::MAX) in unused slack.
+    let mut y_padded = vec![u16::MAX; H * PAD_STRIDE + 17];
+    for r in 0..H {
+        y_padded[r * PAD_STRIDE..r * PAD_STRIDE + W].copy_from_slice(&y_packed[r * W..(r + 1) * W]);
+    }
+    let mut u_with_slack = u_packed.clone();
+    u_with_slack.extend_from_slice(&[u16::MAX; 19]);
+    let mut v_with_slack = v_packed.clone();
+    v_with_slack.extend_from_slice(&[u16::MAX; 23]);
+
+    let mut p_padded = mk();
+    let obu_padded = p_padded
+        .try_encode_frame_444_hbd(&y_padded, &u_with_slack, &v_with_slack, PAD_STRIDE)
+        .expect("padded stride encode with slack sentinels must succeed");
+    assert_eq!(
+        obu_padded, obu_packed,
+        "padded-stride 4:4:4 hbd OBU must match packed bit-for-bit"
+    );
+    assert_eq!(
+        p_padded.last_recon10_final, p_packed.last_recon10_final,
+        "padded-stride 10-bit final recon must match packed bit-for-bit"
+    );
+
+    // An out-of-range sample inside the consumed region is still rejected.
+    let mut y_bad = y_padded.clone();
+    y_bad[(H - 1) * PAD_STRIDE + (W - 1)] = 1024;
+    let err = reject
+        .try_encode_frame_444_hbd(&y_bad, &u_packed, &v_packed, PAD_STRIDE)
+        .expect_err("consumed active sample >= 1024 must be rejected");
+    assert!(
+        matches!(err.error(), EncodeError::UnsupportedConfig(_)),
+        "expected UnsupportedConfig, got {err:?}"
+    );
+    assert_eq!(reject.frame_count, 0);
+}
+
+#[cfg(feature = "fallible-alloc")]
+#[test]
+fn yuv444_hbd_multi_txb_alloc_failure_propagates_cleanly_across_tile_workers() {
+    use crate::leaf_funnel::TestAllocFault;
+    use crate::reference::SvtReference;
+    use core::sync::atomic::Ordering;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const SIDE: usize = 128;
+    let y10 = vec![512u16; SIDE * SIDE];
+    let uv10 = vec![512u16; SIDE * SIDE];
+    let trigger = alloc::sync::Arc::new(TestAllocFault::default());
+
+    let mut pipe = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_bit_depth(10)
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_format(Some(ChromaFormat::Yuv444))
+    .with_thread_count(2)
+    .with_recon_output(true);
+    pipe.tile_rows_log2 = 1;
+    pipe.tile_cols_log2 = 1;
+    pipe.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+
+    for (mode, label) in [
+        (1u8, "eval_uv_multi_hbd recon allocation"),
+        (2u8, "eval_uv_multi_hbd HBD transform allocation"),
+    ] {
+        trigger.mode.store(mode, Ordering::Release);
+        let err = pipe
+            .try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE)
+            .expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::AllocFailed { .. }),
+            "{label}: expected AllocFailed, got {err:?}"
+        );
+        assert_eq!(
+            trigger.mode.load(Ordering::Acquire),
+            0,
+            "{label}: multi-TXB fault hook must have executed"
+        );
+        assert_eq!(pipe.frame_count, 0);
+        assert!(pipe.last_recon.is_none());
+        assert!(pipe.last_recon10_final.is_none());
+        assert!(pipe.last_recon10_y.is_none());
+        assert!(pipe.last_recon10_uv.is_none());
+    }
+
+    let ok_obu = pipe
+        .try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE)
+        .expect("subsequent healthy encode must recover cleanly");
+    assert!(!ok_obu.is_empty());
+    assert_eq!(pipe.frame_count, 1);
+    assert!(pipe.last_recon10_final.is_some());
+}
+
+#[cfg(feature = "fallible-alloc")]
+#[test]
+fn yuv444_bd8_multi_txb_alloc_failure_propagates_cleanly_across_tile_workers() {
+    use crate::leaf_funnel::TestAllocFault;
+    use crate::reference::SvtReference;
+    use core::sync::atomic::Ordering;
+    use svtav1_types::chroma::ChromaFormat;
+
+    const SIDE: usize = 128;
+    let y8 = vec![128u8; SIDE * SIDE];
+    let uv8 = vec![128u8; SIDE * SIDE];
+    let trigger = alloc::sync::Arc::new(TestAllocFault::default());
+
+    let mut pipe = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_bit_depth(8)
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_format(Some(ChromaFormat::Yuv444))
+    .with_thread_count(2)
+    .with_recon_output(true);
+    pipe.tile_rows_log2 = 1;
+    pipe.tile_cols_log2 = 1;
+    pipe.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+
+    for (mode, label) in [
+        (1u8, "eval_uv_multi recon allocation"),
+        (2u8, "eval_uv_multi u8 transform allocation"),
+    ] {
+        trigger.mode.store(mode, Ordering::Release);
+        let err = pipe
+            .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+            .expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::AllocFailed { .. }),
+            "{label}: expected AllocFailed, got {err:?}"
+        );
+        assert_eq!(
+            trigger.mode.load(Ordering::Acquire),
+            0,
+            "{label}: multi-TXB fault hook must have executed"
+        );
+        assert_eq!(pipe.frame_count, 0);
+        assert!(pipe.last_recon.is_none());
+        assert!(pipe.last_recon10_final.is_none());
+        assert!(pipe.last_recon10_y.is_none());
+        assert!(pipe.last_recon10_uv.is_none());
+    }
+
+    let ok_obu = pipe
+        .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+        .expect("subsequent healthy 8-bit 4:4:4 encode must recover cleanly");
+    assert!(!ok_obu.is_empty());
+    assert_eq!(pipe.frame_count, 1);
+    assert!(pipe.last_recon.is_some());
+}
+
+#[test]
+fn try_encode_frame_420_ra_rejects_invalid_stride_before_mutating_state() {
+    const W: usize = 64;
+    const H: usize = 64;
+    let y = vec![128u8; W * H];
+    let uv = vec![128u8; (W / 2) * (H / 2)];
+    let short_uv = vec![128u8; (W / 2) * (H / 2) - 1];
+
+    let mut pipe = EncodePipeline::new(
+        W as u32,
+        H as u32,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_chroma_420(true);
+    pipe.pred_structure = crate::port_picstruct::PredStructure::RandomAccess;
+    pipe.gop.intra_period = 16;
+
+    for (stride, u_plane, label) in [
+        (W - 1, uv.as_slice(), "short RA luma stride"),
+        (usize::MAX, uv.as_slice(), "overflowing RA luma stride"),
+        (W, short_uv.as_slice(), "short RA chroma plane"),
+    ] {
+        let err = pipe
+            .try_encode_frame_420(&y, u_plane, &uv, stride)
+            .expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::InvalidDimensions { .. }),
+            "{label}: expected InvalidDimensions, got {err:?}"
+        );
+        assert_eq!(
+            pipe.ra_display_next, 0,
+            "{label}: ra_display_next must remain 0"
+        );
+        assert!(
+            pipe.ra_input.is_empty(),
+            "{label}: ra_input must remain empty"
+        );
+    }
+}
+
+#[cfg(all(feature = "std", feature = "fallible-alloc"))]
+#[test]
+fn yuv444_cold_worker_pool_return_cleanup_on_later_alloc_failure_recovers() {
+    use crate::leaf_funnel::TestAllocFault;
+    use crate::reference::SvtReference;
+    use core::sync::atomic::Ordering;
+    use svtav1_types::chroma::ChromaFormat;
+
+    std::thread::spawn(|| {
+        const SIDE: usize = 128;
+        let y8 = vec![128u8; SIDE * SIDE];
+        let uv8 = vec![128u8; SIDE * SIDE];
+        let trigger = alloc::sync::Arc::new(TestAllocFault::default());
+
+        let mut pipe = EncodePipeline::new(
+            SIDE as u32,
+            SIDE as u32,
+            6,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 35,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(8)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_thread_count(2)
+        .with_recon_output(true);
+        pipe.tile_rows_log2 = 1;
+        pipe.tile_cols_log2 = 1;
+        pipe.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+
+        for (mode, min_discards, max_discards, label) in [
+            (
+                6u8,
+                1usize,
+                1usize,
+                "cold worker u_recon cleanup on v_recon allocation failure",
+            ),
+            (
+                7u8,
+                4usize,
+                16usize,
+                "cold worker all-4-buffer cleanup on transform allocation failure",
+            ),
+        ] {
+            trigger.worker_discards.store(0, Ordering::Release);
+            trigger.mode.store(mode, Ordering::Release);
+            let err = pipe
+                .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+                .expect_err(label);
+            assert!(
+                matches!(err.error(), EncodeError::AllocFailed { .. }),
+                "{label}: expected AllocFailed, got {err:?}"
+            );
+            assert_eq!(
+                trigger.mode.load(Ordering::Acquire),
+                0,
+                "{label}: fault hook must execute on worker"
+            );
+            let worker_discards = trigger.worker_discards.load(Ordering::Acquire);
+            assert!(
+                (min_discards..=max_discards).contains(&worker_discards),
+                "{label}: expected {min_discards}..={max_discards} discards on failing worker, got {worker_discards}"
+            );
+            assert_eq!(pipe.frame_count, 0);
+            assert!(pipe.last_recon.is_none());
+            assert!(pipe.last_recon10_final.is_none());
+            assert!(pipe.last_recon10_y.is_none());
+            assert!(pipe.last_recon10_uv.is_none());
+        }
+
+        let ok_obu = pipe
+            .try_encode_frame_444(&y8, &uv8, &uv8, SIDE)
+            .expect("healthy 8-bit 4:4:4 encode must recover after cleanup discards");
+        assert!(!ok_obu.is_empty());
+        assert_eq!(pipe.frame_count, 1);
+        assert!(pipe.last_recon.is_some());
+    })
+    .join()
+    .expect("cold-worker test thread join");
+}
+
+#[cfg(feature = "fallible-alloc")]
+#[test]
+fn converted_encdec_and_inter_uv_alloc_failures_propagate_and_recover() {
+    use crate::leaf_funnel::TestAllocFault;
+    use crate::reference::SvtReference;
+    use core::sync::atomic::Ordering;
+    use svtav1_types::chroma::ChromaFormat;
+
+    let trigger = alloc::sync::Arc::new(TestAllocFault::default());
+
+    // 1. EncDec multi-TXB 8-bit 4:4:4 chroma transform (mode 4; preset <= 3 so EncDec runs,
+    // uniform 64x64 keeps a single 64x64 leaf with uv_tx_count == 4).
+    const SIDE: usize = 64;
+    let y_flat = vec![128u8; SIDE * SIDE];
+    let uv_flat = vec![128u8; SIDE * SIDE];
+    let mut pipe444 = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        2,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 30,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_bit_depth(8)
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_format(Some(ChromaFormat::Yuv444))
+    .with_recon_output(true);
+    pipe444.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+    trigger.mode.store(4, Ordering::Release);
+    let err = pipe444
+        .try_encode_frame_444(&y_flat, &uv_flat, &uv_flat, SIDE)
+        .expect_err("EncDec multi-TXB chroma transform failure must propagate");
+    assert!(matches!(err.error(), EncodeError::AllocFailed { .. }));
+    assert_eq!(trigger.mode.load(Ordering::Acquire), 0);
+    assert_eq!(pipe444.frame_count, 0);
+    assert!(pipe444.last_recon.is_none());
+    let ok444 = pipe444
+        .try_encode_frame_444(&y_flat, &uv_flat, &uv_flat, SIDE)
+        .expect("healthy 4:4:4 encode after EncDec multi-TXB failure");
+    assert!(!ok444.is_empty());
+    assert_eq!(pipe444.frame_count, 1);
+
+    // 2. EncDec single-TXB chroma (mode 8) & EncDec luma leaf (mode 9) on 4:2:0 still (preset 2).
+    let y8: Vec<u8> = (0..SIDE * SIDE)
+        .map(|i| (((i / SIDE) * 9 + (i % SIDE) * 13) ^ ((i % SIDE) * 3)) as u8)
+        .collect();
+    let uv420: Vec<u8> = (0..(SIDE / 2) * (SIDE / 2))
+        .map(|i| (64 + (((i / (SIDE / 2)) * 7 + (i % (SIDE / 2)) * 11) & 0x7f)) as u8)
+        .collect();
+    let mut pipe420 = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        2,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 25,
+            ..RcConfig::default()
+        },
+        0,
+        1,
+    )
+    .with_reference(SvtReference::Ratchet)
+    .with_chroma_420(true)
+    .with_recon_output(true);
+    pipe420.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+    for (mode, label) in [
+        (8u8, "EncDec single-TXB chroma leaf"),
+        (9u8, "EncDec luma leaf"),
+    ] {
+        trigger.mode.store(mode, Ordering::Release);
+        let err = pipe420
+            .try_encode_frame_420(&y8, &uv420, &uv420, SIDE)
+            .expect_err(label);
+        assert!(
+            matches!(err.error(), EncodeError::AllocFailed { .. }),
+            "{label}: got {err:?}"
+        );
+        assert_eq!(
+            trigger.mode.load(Ordering::Acquire),
+            0,
+            "{label}: fault hook must execute"
+        );
+        assert_eq!(pipe420.frame_count, 0);
+        assert!(pipe420.last_recon.is_none());
+    }
+    let ok420 = pipe420
+        .try_encode_frame_420(&y8, &uv420, &uv420, SIDE)
+        .expect("healthy 4:2:0 encode after EncDec failures");
+    assert!(!ok420.is_empty());
+    assert_eq!(pipe420.frame_count, 1);
+
+    // 3. Motion-compensated inter UV arm (mode 5) on 2-frame low-delay CQP + bit-exact retry.
+    let mk_frame = |shift: usize| -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let y = (0..SIDE * SIDE)
+            .map(|i| {
+                let (x, y) = (i % SIDE, i / SIDE);
+                let sx = x.saturating_sub(shift);
+                (((y * 255 / SIDE) ^ ((sx * 3) & 0x3f)) + ((sx ^ y) & 7)) as u8
+            })
+            .collect();
+        let u = (0..(SIDE / 2) * (SIDE / 2))
+            .map(|i| {
+                let (x, y) = (i % (SIDE / 2), i / (SIDE / 2));
+                let sx = x.saturating_sub(shift / 2);
+                128u8.wrapping_add(((sx + y) & 0x1f) as u8)
+            })
+            .collect();
+        let v = (0..(SIDE / 2) * (SIDE / 2))
+            .map(|i| {
+                let (x, y) = (i % (SIDE / 2), i / (SIDE / 2));
+                let sx = x.saturating_sub(shift / 2);
+                128u8.wrapping_sub(((sx ^ y) & 0x1f) as u8)
+            })
+            .collect();
+        (y, u, v)
+    };
+    let (y0, u0, v0) = mk_frame(0);
+    let (y1, u1, v1) = mk_frame(4);
+
+    let mut ctrl = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        16,
+    )
+    .with_chroma_420(true)
+    .with_recon_output(true);
+    let ctrl0 = ctrl.try_encode_frame_420(&y0, &u0, &v0, SIDE).unwrap();
+    let ctrl1 = ctrl.try_encode_frame_420(&y1, &u1, &v1, SIDE).unwrap();
+
+    let mut inter_pipe = EncodePipeline::new(
+        SIDE as u32,
+        SIDE as u32,
+        6,
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 35,
+            ..RcConfig::default()
+        },
+        0,
+        16,
+    )
+    .with_chroma_420(true)
+    .with_recon_output(true);
+    inter_pipe.test_fail_multi_uv_alloc = Some(alloc::sync::Arc::clone(&trigger));
+    let o0 = inter_pipe
+        .try_encode_frame_420(&y0, &u0, &v0, SIDE)
+        .unwrap();
+    assert_eq!(o0, ctrl0);
+    let snap_recon = inter_pipe.last_recon.clone();
+
+    trigger.mode.store(5, Ordering::Release);
+    let err = inter_pipe
+        .try_encode_frame_420(&y1, &u1, &v1, SIDE)
+        .expect_err("eval_inter_chroma alloc failure must propagate");
+    assert!(matches!(err.error(), EncodeError::AllocFailed { .. }));
+    assert_eq!(
+        trigger.mode.load(Ordering::Acquire),
+        0,
+        "eval_inter_chroma fault hook must have executed"
+    );
+    assert_eq!(inter_pipe.frame_count, 1);
+    assert_eq!(inter_pipe.last_recon, snap_recon);
+
+    let o1 = inter_pipe
+        .try_encode_frame_420(&y1, &u1, &v1, SIDE)
+        .expect("healthy retry after inter UV alloc failure");
+    assert_eq!(o1, ctrl1);
+    assert_eq!(inter_pipe.last_recon, ctrl.last_recon);
+}
+
+#[test]
+fn yuv444_large_low_preset_still_clamps_derived_sb_to_64_without_vb() {
+    use crate::reference::SvtReference;
+    use svtav1_types::chroma::ChromaFormat;
+
+    fn parse_still_sh_use_128(obu_stream: &[u8]) -> (u8, bool, bool, u32, u32, bool) {
+        let mut pos = 0usize;
+        while pos < obu_stream.len() {
+            let hdr = obu_stream[pos];
+            pos += 1;
+            let obu_type = (hdr >> 3) & 0x0F;
+            let has_ext = ((hdr >> 2) & 1) != 0;
+            let has_size = ((hdr >> 1) & 1) != 0;
+            if has_ext {
+                pos += 1;
+            }
+            let sz = if has_size {
+                let mut v = 0usize;
+                let mut shift = 0u32;
+                loop {
+                    let b = obu_stream[pos];
+                    pos += 1;
+                    v |= usize::from(b & 0x7F) << shift;
+                    if (b & 0x80) == 0 {
+                        break v;
+                    }
+                    shift += 7;
+                }
+            } else {
+                obu_stream.len() - pos
+            };
+            let payload = &obu_stream[pos..pos + sz];
+            pos += sz;
+            if obu_type == 1 {
+                let mut bit_pos = 0usize;
+                let mut read_bits = |n: usize| -> u32 {
+                    let mut val = 0u32;
+                    for _ in 0..n {
+                        let byte = payload[bit_pos / 8];
+                        let bit = (byte >> (7 - (bit_pos % 8))) & 1;
+                        val = (val << 1) | u32::from(bit);
+                        bit_pos += 1;
+                    }
+                    val
+                };
+                let seq_profile = read_bits(3) as u8;
+                let still_picture = read_bits(1) != 0;
+                let reduced_still = read_bits(1) != 0;
+                assert!(reduced_still, "expected reduced_still_picture_header == 1");
+                let _seq_level_idx = read_bits(5);
+                let n_w = read_bits(4) as usize + 1;
+                let n_h = read_bits(4) as usize + 1;
+                let max_w = read_bits(n_w) + 1;
+                let max_h = read_bits(n_h) + 1;
+                let use_128 = read_bits(1) != 0;
+                return (
+                    seq_profile,
+                    still_picture,
+                    reduced_still,
+                    max_w,
+                    max_h,
+                    use_128,
+                );
+            }
+        }
+        panic!("OBU_SEQUENCE_HEADER missing");
+    }
+
+    const W: usize = 512;
+    const H: usize = 384;
+    let mut y8 = vec![0u8; W * H];
+    let mut u8_plane = vec![0u8; W * H];
+    let mut v8_plane = vec![0u8; W * H];
+    let mut y10 = vec![0u16; W * H];
+    let mut u10 = vec![0u16; W * H];
+    let mut v10 = vec![0u16; W * H];
+    for r in 0..H {
+        for c in 0..W {
+            let idx = r * W + c;
+            let luma = (((c + r) * 255) / (W + H - 2)) as u8;
+            y8[idx] = luma;
+            u8_plane[idx] = ((c * 191 + r * 37) % 256) as u8;
+            v8_plane[idx] = ((r * 173 + c * 53) % 256) as u8;
+            let luma10 = (((c + r) * 1023) / (W + H - 2)) as u16;
+            y10[idx] = luma10;
+            u10[idx] = ((c * 751 + r * 149) % 1024) as u16;
+            v10[idx] = ((r * 691 + c * 211) % 1024) as u16;
+        }
+    }
+
+    let mk_with_override_then_clear = |bd: u8| {
+        let mut p = EncodePipeline::new(
+            W as u32,
+            H as u32,
+            1,
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 55,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_reference(SvtReference::Ratchet)
+        .with_sb_size(Some(128))
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_bit_depth(bd);
+        p.hdr.enable_variance_boost = false;
+        p
+    };
+
+    // Active SB128 override stays explicit and is refused on both depths, while
+    // `derived_sb_size` stays clamped to 64 under the override.
+    let mut p8_ov = mk_with_override_then_clear(8);
+    assert_eq!(p8_ov.derived_sb_size, 64);
+    assert_eq!(p8_ov.sb_size, 128);
+    let err8 = p8_ov
+        .try_encode_frame_444(&y8, &u8_plane, &v8_plane, W)
+        .unwrap_err();
+    assert!(matches!(err8.error(), EncodeError::UnsupportedConfig(_)));
+
+    let mut p10_ov = mk_with_override_then_clear(10);
+    assert_eq!(p10_ov.derived_sb_size, 64);
+    assert_eq!(p10_ov.sb_size, 128);
+    let err10 = p10_ov
+        .try_encode_frame_444_hbd(&y10, &u10, &v10, W)
+        .unwrap_err();
+    assert!(matches!(err10.error(), EncodeError::UnsupportedConfig(_)));
+
+    // Clearing the SB override must immediately restore the 4:4:4 derived SB64
+    // BEFORE entry-point admission checks run, admitting both 8-bit and 10-bit.
+    let mut p8 = mk_with_override_then_clear(8).with_sb_size(None);
+    assert_eq!(p8.derived_sb_size, 64);
+    assert_eq!(p8.sb_size, 64);
+    let obu8 = p8
+        .try_encode_frame_444(&y8, &u8_plane, &v8_plane, W)
+        .expect("clearing sb128 override on 512x384 p1 Ratchet 8-bit 4:4:4 must use SB64");
+    assert!(!obu8.is_empty());
+    assert_eq!(p8.sb_size, 64);
+    assert_eq!(
+        parse_still_sh_use_128(&obu8),
+        (1, true, true, 512, 384, false)
+    );
+
+    let mut p10 = mk_with_override_then_clear(10).with_sb_size(None);
+    assert_eq!(p10.derived_sb_size, 64);
+    assert_eq!(p10.sb_size, 64);
+    let obu10 = p10
+        .try_encode_frame_444_hbd(&y10, &u10, &v10, W)
+        .expect("clearing sb128 override on 512x384 p1 Ratchet 10-bit 4:4:4 must use SB64");
+    assert!(!obu10.is_empty());
+    assert_eq!(p10.sb_size, 64);
+    assert_eq!(
+        parse_still_sh_use_128(&obu10),
+        (1, true, true, 512, 384, false)
     );
 }

@@ -55,7 +55,7 @@ pub(super) fn eval_intra_chroma(
     fcr_final: &mut u64,
     cfl_idx_final: &mut u8,
     cfl_signs_final: &mut u8,
-) {
+) -> crate::EncodeResult<()> {
     // IntraBC candidates: no chroma detector, no CfL, no uv rewrite —
     // C excludes inter-classified candidates from every chroma search
     // (search_best_mds3_uv_mode :7335, the CfL arm :6932-equivalent).
@@ -366,6 +366,7 @@ pub(super) fn eval_intra_chroma(
                 abs_y,
                 w,
                 h,
+                frame.chroma_ss,
                 &mut pred_buf_q3,
             );
             svtav1_dsp::intra_pred::cfl_subtract_average(&mut pred_buf_q3, cw, chh);
@@ -422,6 +423,7 @@ pub(super) fn eval_intra_chroma(
                         abs_y,
                         w,
                         h,
+                        frame.chroma_ss,
                         &mut ac10,
                     );
                     svtav1_dsp::intra_pred::cfl_subtract_average(&mut ac10, cw, chh);
@@ -917,7 +919,7 @@ pub(super) fn eval_intra_chroma(
             // uv-follows-luma freq decision above.
             let (arb_uv, arb_uvd) = ind_uv.as_ref().unwrap()[cand.mode as usize];
             if (cand.uv, cand.uv_delta) != (arb_uv, arb_uvd) {
-                let (u2, v2) = chroma::eval_uv(cx, fx, arb_uv, arb_uvd, chroma_gate);
+                let (u2, v2) = chroma::eval_uv(cx, fx, arb_uv, arb_uvd, chroma_gate)?;
                 *u_out = u2;
                 *v_out = v2;
                 // bd10: the 10-bit chroma decision terms follow the re-key
@@ -926,7 +928,14 @@ pub(super) fn eval_intra_chroma(
                 // (FILTER candidate, no :7063 pre-rewrite); the mds3 configs
                 // pre-rewrote so this branch is a no-op there.
                 if let Some(b) = bd10_rd.as_ref() {
-                    *uv_out10 = Some(chroma::eval_uv_hbd(cx, fx, b, arb_uv, arb_uvd, chroma_gate));
+                    *uv_out10 = Some(chroma::eval_uv_hbd(
+                        cx,
+                        fx,
+                        b,
+                        arb_uv,
+                        arb_uvd,
+                        chroma_gate,
+                    )?);
                 }
                 *uv_mode_final = arb_uv;
                 *uv_delta_final = arb_uvd;
@@ -953,6 +962,7 @@ pub(super) fn eval_intra_chroma(
                 abs_y,
                 w,
                 h,
+                frame.chroma_ss,
                 &mut pred_buf_q3,
             );
             svtav1_dsp::intra_pred::cfl_subtract_average(&mut pred_buf_q3, cw, chh);
@@ -1270,6 +1280,7 @@ pub(super) fn eval_intra_chroma(
                         abs_y,
                         w,
                         h,
+                        frame.chroma_ss,
                         &mut ac10,
                     );
                     svtav1_dsp::intra_pred::cfl_subtract_average(&mut ac10, cw, chh);
@@ -1579,4 +1590,5 @@ pub(super) fn eval_intra_chroma(
             }
         }
     }
+    Ok(())
 }

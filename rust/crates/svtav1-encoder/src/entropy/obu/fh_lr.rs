@@ -274,25 +274,19 @@ pub(super) fn frame_header_bits_lr(
             }
         }
     }
-    // NumPlanes=1 (mono_chrome): no DeltaQUDc, DeltaQUAc
-    // [SVT_HDR_MODE] quantizer matrices (spec 5.9.12; C entropy_coding.c:
-    // 2451): qm_y + qm_u always, qm_v only when the SH signaled
-    // separate_uv_delta_q=1 (the fork chroma-q path — chroma_q Some).
+    // Quantizer matrices carry Y and U levels even for monochrome (spec 5.9.12).
     match qm {
         None => wb.write_bit(false), // using_qmatrix = 0
         Some([qm_y, qm_u, qm_v]) => {
             wb.write_bit(true); // using_qmatrix = 1
             wb.write_bits(u32::from(qm_y), 4);
             wb.write_bits(u32::from(qm_u), 4);
-            // qm_v is written ONLY when the SH signalled
-            // separate_uv_delta_q = 1 — the same bit that gates
-            // diff_uv_delta, so it follows the SEPARATE variant, not merely
-            // "chroma deltas exist". Keying it on `is_some()` would emit a
-            // stray 4-bit field on the mainline Shared path.
-            if matches!(chroma_q, Some(ChromaQSignal::Separate(_))) {
+            // Monochrome color_config implies separate_uv_delta_q = 0.
+            // Color signals qm_v only with separate U/V deltas.
+            if !monochrome && matches!(chroma_q, Some(ChromaQSignal::Separate(_))) {
                 wb.write_bits(u32::from(qm_v), 4);
             } else {
-                debug_assert_eq!(qm_u, qm_v, "qm_v needs separate_uv_delta_q");
+                debug_assert!(monochrome || qm_u == qm_v, "qm_v needs separate_uv_delta_q");
             }
         }
     }

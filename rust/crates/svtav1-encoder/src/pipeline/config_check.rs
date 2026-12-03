@@ -316,15 +316,24 @@ impl EncodePipeline {
             return None;
         }
         if self.bit_depth != 8 {
+            if self.gop.intra_period == 1
+                || self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
+            {
+                return Some(
+                    "tune 5 (VMAF) outside random access is a Zen 8-bit-luma extension \
+                     (C refuses all-intra and low-delay tune 5, enc_settings.c:656) \
+                     [C: rejects]",
+                );
+            }
             return Some(
-                "tune 5 (VMAF) on 10-bit inputs is not implemented (unsharp \
+                "tune 5 (VMAF) on 10-bit random-access inputs is not implemented (unsharp \
                  preprocessing targets 8-bit luma only) [C: accepts]",
             );
         }
         if !has_chroma {
             return Some(
-                "tune 5 (VMAF) on monochrome inputs is not implemented (unsharp \
-                 preprocessing targets 8-bit color inputs only) [C: refuses mono]",
+                "tune 5 (VMAF) requires 8-bit color input (C has no monochrome mode) \
+                 [C: rejects]",
             );
         }
         if self.rc_config.mode == crate::rate_control::RcMode::Cbr {
@@ -390,8 +399,8 @@ impl EncodePipeline {
                 // rule in `svtav1/src/avif.rs` was already filed as CONTRACT,
                 // so the same constraint sat in both halves of the ledger.
                 return Some(
-                    "bit depth must be 8 or 10 — C v4.2.0 rejects every other depth at encoder \
-                     init (svt_av1_verify_settings, Globals/enc_settings.c:460), so no oracle \
+                    "bit depth must be 8 or 10 — C v4.3.1 rejects every other depth at encoder \
+                     init (svt_av1_verify_settings, Globals/enc_settings.c:513), so no oracle \
                      exists at any other depth: this is C's envelope, not this port's backlog \
                      [C: rejects]",
                 );
@@ -410,9 +419,8 @@ impl EncodePipeline {
         // ever makes it reachable that test fails and demands a message
         // naming the real gap instead of this catch-all.
         Some(
-            "this 10-bit configuration has no bd10 stage to produce the coded levels; the encode \
-             would be 8-bit-quantized under a 10-bit sequence header (defensive catch-all — \
-             unreachable in the shipped envelope, see the unreachability test) [C: accepts]",
+            "defensive catch-all: this 10-bit configuration lacks a native level producer \
+             (unreachable in the shipped envelope; see the unreachability test)",
         )
     }
 

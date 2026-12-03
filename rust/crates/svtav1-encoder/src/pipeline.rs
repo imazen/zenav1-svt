@@ -129,24 +129,8 @@ impl EncodePipeline {
         // An explicit `with_sb_size(128)` override still wins (that config
         // is a port extension C cannot express; the emission path below now
         // codes it decodably, just not byte-identically to anything C makes).
-        {
-            let sb_inputs = crate::sb128_geom::SbSizeInputs {
-                qp: self.rc_config.qp,
-                allintra: self.gop.intra_period == 1,
-                variance_boost: self.hdr.enable_variance_boost,
-                ..Default::default()
-            };
-            let derived = crate::sb128_geom::derive_super_block_size(
-                self.width as usize,
-                self.height as usize,
-                self.speed_config.preset as i8,
-                &sb_inputs,
-            );
-            let (sb_size, fell_back) =
-                Self::resolve_sb_size(derived, self.sb_size_override, self.speed_config.preset);
-            self.sb_size = sb_size;
-            self.sb128_fallback = fell_back;
-        }
+        // Re-derive SB size with true VB + format + tune overrides before tiling checks.
+        self.refresh_derived_sb_size();
         if let Some(why) = self.sb_size_config_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
@@ -366,6 +350,7 @@ impl EncodePipeline {
         // either.
         let frame_metadata = decided.as_mut().map(|d| core::mem::take(&mut d.metadata));
         let decided_is_some = decided.is_some();
+        let mut pending_picture_state = None;
         let (pic_decision, mut tpl_in) = if self.gop.intra_period != 1 {
             match decided {
                 // Random access: the window decision already ran RPS + DPB
@@ -373,10 +358,11 @@ impl EncodePipeline {
                 // advance the toggles twice. `tpl` is the TPL stage's
                 // per-picture bundle (`None` whenever `scs->tpl` was off).
                 Some(d) => (Some(d.pic), d.tpl),
-                None => (
-                    Some(self.run_picture_decision(display_order, is_key)?),
-                    None,
-                ),
+                None => {
+                    let (pic, pending) = self.run_picture_decision(display_order, is_key)?;
+                    pending_picture_state = pending;
+                    (Some(pic), None)
+                }
             }
         } else {
             (None, decided.and_then(|d| d.tpl))
@@ -552,32 +538,45 @@ impl EncodePipeline {
         // Aligned-extent chroma dims — the internal planes' stride/height.
         let (acw, ach) = (fmt.chroma_width(w), fmt.chroma_height(h));
         // Non-4:2:0 formats ship only where the generalized path is proven.
-        // 4:4:4 is decoder-verified on the still arm at sb64 AND on the
-        // non-funnel inter arm (motion-compensated chroma prediction +
-        // residual, no `uv_mode` — the funnel stays 4:2:0-only, so inter
-        // decisions come from `RefFrameCtx`'s luma-ME + explicit chroma
-        // MC). sb128's interleaved multi-cell chroma walk, 10-bit 444
-        // planes, IntraBC-on-444 and chroma superres remain unported — a
-        // 444 stream outside the envelope takes the honest refusal.
+        // 4:4:4 is decoder-verified on the Ratchet still arm (8-bit and
+        // native 10-bit via `try_encode_frame_444_hbd` at `hbd_mds != 0` and
+        // `preset <= 8` or coded-lossless) at `sb_size 64` without superres,
+        // plus `541f07ed`'s legacy 8-bit Mainline still and non-funnel inter
+        // routes. sb128's interleaved multi-cell chroma walk, unported 10-bit
+        // 4:4:4 routes, IntraBC-on-444 and chroma superres take the honest
+        // refusal.
+        let proven_444_still = fmt == svtav1_types::chroma::ChromaFormat::Yuv444
+            && self.reference == crate::reference::SvtReference::Ratchet
+            && self.gop.intra_period == 1
+            && self.sb_size == 64
+            && self.superres_denom.is_none();
         if fmt == svtav1_types::chroma::ChromaFormat::Yuv444
-            && (self.sb_size != 64 || self.bit_depth != 8 || self.superres_denom.is_some())
+            && (self.sb_size != 64
+                || self.superres_denom.is_some()
+                || (self.bit_depth != 8
+                    && !(proven_444_still
+                        && self.bit_depth == 10
+                        && hbd_source.is_some()
+                        && self.hdr.hbd_mds != 0)))
         {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "ChromaFormat::Yuv444 is decoder-verified only for 8-bit \
-                 frames at sb_size 64 without superres: the sb128 multi-cell \
-                 chroma walk, 10-bit 444 planes, IntraBC chroma prediction \
-                 and chroma superres are not yet ported (C itself refuses \
-                 444 at verify_settings, enc_settings.c:470 — no byte oracle)",
+                "ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames and \
+                 native 10-bit Ratchet stills (hbd_mds != 0, preset <= 8 or coded-lossless) \
+                 at sb_size 64 without superres: unported 10-bit 444 routes and chroma \
+                 superres remain refused (IntraBC is disabled by derivation on 4:4:4; \
+                 Ratchet C forces sb_size 64 for 4:4:4 at enc_handle.c:4220-4222) \
+                 [C: Mainline rejects; Ratchet accepts 4:4:4 at sb_size 64]",
             )));
         }
-        // 4:4:4 staged bring-up: the chroma loop-filter KERNELS are still
-        // 4:2:0-shaped, so at 444 every chroma filter arm is skipped and the
-        // header signals chroma off (lf levels 0 / CDEF uv strengths 0 /
-        // LR planes RESTORE_NONE) — decoder-consistent by construction.
-        // `filter_chroma` is the apply-side "chroma arm runs" flag; at
-        // 4:2:0 it is exactly `chroma.is_some()`.
-        let filter_chroma = chroma.is_some() && fmt == svtav1_types::chroma::ChromaFormat::Yuv420;
+        // `filter_chroma` is the apply-side "chroma arm runs" flag. At 4:2:0 it
+        // is `chroma.is_some()`. At 4:4:4 only the proven Ratchet still funnel
+        // arm enables the ported 4:4:4 chroma loop filters; Mainline 8-bit
+        // stills and 8-bit 4:4:4 inter preserve their legacy chroma-filters-off
+        // route.
+        let filter_chroma = chroma.is_some()
+            && (fmt == svtav1_types::chroma::ChromaFormat::Yuv420 || proven_444_still);
         let encode_input = gather_rows(y_plane, y_stride, w, h)?;
+        crate::stop_check(&stop)?;
 
         // Task #95 chunk 2 — partial-SB variance source. `compute_b64_variance`
         // walks a full 64x64 grid per b64, so on a partial SB (aligned dims not
@@ -611,6 +610,7 @@ impl EncodePipeline {
         let sb_input: &[u8] = sb_input_owned.as_deref().unwrap_or(&encode_input);
         let in_stride = if sb_input_owned.is_some() { ext_w } else { w };
         let sb_chroma_owned = build_sb_chroma(chroma, fmt, acw, ach, ext_w, ext_h)?;
+        crate::stop_check(&stop)?;
         let hbd_sb_owned = build_hbd_sb(
             &hbd_source,
             w,
@@ -622,6 +622,7 @@ impl EncodePipeline {
             ext_h,
             &sb_input_owned,
         )?;
+        crate::stop_check(&stop)?;
 
         // Screen-content derivation (allintra): scm 3 auto-detect at
         // preset <= 7 (enc_handle.c:4514-4527), off at M8+; palette level
@@ -659,6 +660,7 @@ impl EncodePipeline {
             _ => self.speed_config.preset,
         };
         let mut sc_derivation = self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset);
+        crate::stop_check(&stop)?;
         // ZenEnhancement::AomScreenTools: libaom keeps palette and IntraBC
         // ENABLED whenever the detector says screen — the allintra ladders
         // switch them off by preset (palette at M8+, IntraBC at M5+). When
@@ -941,6 +943,7 @@ impl EncodePipeline {
             cbr_sb_plan,
             &mut base_qindex,
             &mut picture_qp,
+            &stop,
         )?;
 
         // C `svt_av1_rc_init_sb_qindex`'s TPL arm (rc_aq.c:897-901): under
@@ -1158,6 +1161,18 @@ impl EncodePipeline {
         // it is REFUSED rather than encoded wrong (the pre-chunk-2 measurement
         // of what "encoded wrong" looked like: ssim2 -200..-1100 vs source).
         let coded_lossless = base_qindex == 0;
+        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444
+            && self.bit_depth == 10
+            && !(self.speed_config.preset <= 8 || coded_lossless)
+        {
+            return Err(whereat::at!(crate::EncodeError::UnsupportedConfig(
+                "ChromaFormat::Yuv444 native 10-bit Ratchet stills are decoder-verified \
+                 only for preset <= 8 or coded-lossless (QP 0): the preset >= 9 lossy \
+                 10-bit post-pass is 4:2:0-only (Mainline C refuses non-4:2:0 at \
+                 verify_settings, enc_settings.c:542; Ratchet C accepts 4:4:4 at \
+                 enc_settings.c:548-558)",
+            )));
+        }
         if coded_lossless && let Some(why) = self.lossless_config_error(is_key) {
             return Err(whereat::at!(crate::EncodeError::UnsupportedConfig(why)));
         }
@@ -1295,13 +1310,15 @@ impl EncodePipeline {
             picture_qp,
             lw_bump,
             coded_lossless,
-        );
+            &stop,
+        )?;
+        crate::stop_check(&stop)?;
 
         // Step 4: Encode the frame superblock-by-superblock in raster order.
         // This ensures each SB can read above/left neighbors from previously
         // reconstructed SBs, matching the AV1 decode order.
         // (Spec 00: "The main encoding loop processes SBs in raster order")
-        let mut recon = svtav1_types::try_vec![128u8; n]?;
+        let mut recon = crate::vecpool::try_zeroed_vec::<u8>(n)?;
         // AV1 spec: use_128x128_superblock=0 in SH → sb_size=64.
         // The decoder always uses 64x64 SBs when this flag is 0.
         // The encoder's max_partition_depth controls how deep the
@@ -1499,6 +1516,7 @@ impl EncodePipeline {
             r0_delta_qp_md,
             delta_q_present,
         );
+        crate::stop_check(&stop)?;
         // Per-tune LF sharpness (deblocking_filter.c:1120): this is live
         // in mainline and the HDR fork. KEY VQ/FILM_GRAIN adds 2 (max 7);
         // IQ/MS_SSIM caps by qindex on every frame type.
@@ -2048,6 +2066,7 @@ impl EncodePipeline {
         };
         let (
             all_trees,
+            prefilter10,
             sb_min_sq_sizes,
             sb_max_sq_sizes,
             cw,
@@ -2066,9 +2085,6 @@ impl EncodePipeline {
             self.reference,
             self.enhancements,
             self.chroma_format,
-            &mut self.last_recon10_final,
-            &mut self.last_recon10_y,
-            &mut self.last_recon10_uv,
             &frame_shape,
             &hbd_source,
             stale_vars,
@@ -2085,6 +2101,7 @@ impl EncodePipeline {
             &sb_chroma_owned,
             hbd_sb_owned,
             tpl_adjusted_qp,
+            self.rc_config.qp,
             picture_qp,
             lw_bump,
             tpl_rdmult,
@@ -2107,8 +2124,10 @@ impl EncodePipeline {
             pd0_det_frame,
             lpd1_frame,
             ref_min_max_sq,
+            #[cfg(all(test, feature = "fallible-alloc"))]
+            &self.test_fail_multi_uv_alloc,
         )?;
-        self.filter_and_pack_frame(
+        let packet = self.filter_and_pack_frame(
             &frame_shape,
             display_order,
             hbd_source,
@@ -2142,6 +2161,7 @@ impl EncodePipeline {
             inter_ref_frame_side,
             inter_mvp_env,
             all_trees,
+            prefilter10,
             sb_min_sq_sizes,
             sb_max_sq_sizes,
             cw,
@@ -2151,7 +2171,11 @@ impl EncodePipeline {
             frame_coded_area,
             walk_end_cdfs,
             frame_metadata.as_deref(),
-        )
+        )?;
+        if let Some(mut state) = pending_picture_state {
+            state.swap(self);
+        }
+        Ok(packet)
     }
 }
 
@@ -2280,6 +2304,7 @@ mod md_setup;
 mod loop_filters;
 
 mod recon_output;
+use recon_output::{PrefilterRecon10, ReconPlanes};
 
 mod diagnostics;
 use diagnostics::*;
