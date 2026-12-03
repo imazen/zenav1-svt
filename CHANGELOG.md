@@ -23,9 +23,9 @@ Crates are not published to crates.io yet — depend by git.
 
 ### QUEUED BREAKING CHANGES
 - `SvtReference::{Mainline420, GhostRobot, Hybrid3115}` are replaced by `SvtReference::{Mainline431, Ratchet}` (default `Mainline431`; `tools/oracle` default `mainline-4.3.1`).
-- `svtav1_encoder` (internal; re-exported only under `__expert`): 23 modules are no longer public, and the homegrown `perceptual`, `multipass` and `film_grain` modules and `InterHdrError::GlobalMotionNotImplemented` are removed (no callers) (4a860c9e).
-- `svtav1_encoder` (internal; re-exported only under `__expert`): 59 more modules are no longer public — the C-translation modules only the parity tests used, now compiled into the crate (d04e83c4). `PictureControlSet` keeps only `show_frame`, `qp` and `refresh_frame_flags`, and its constructors take no arguments (f1d3f132).
-- `svtav1_dsp`: 11 modules only the dsp parity tests used are no longer public (`obmc`, `port_convolve_hbd`, `port_convolve_scale`, `port_diffwtd_d16`, `port_full_pd1_pred`, `port_make_pred`, `port_obmc_single_pred`, `port_pack`, `scale`, `txfm_simd`, `warp`) (6566e97d).
+- `svtav1_encoder` (internal; re-exported only under `__expert`): 23 modules are no longer public, and the homegrown `perceptual`, `multipass` and `film_grain` modules and `InterHdrError::GlobalMotionNotImplemented` are removed (no callers) (fee4714e).
+- `svtav1_encoder` (internal; re-exported only under `__expert`): 59 more modules are no longer public — the C-translation modules only the parity tests used, now compiled into the crate (f18a5561). `PictureControlSet` keeps only `show_frame`, `qp` and `refresh_frame_flags`, and its constructors take no arguments (df51c3d5).
+- `svtav1_dsp`: 11 modules only the dsp parity tests used are no longer public (`obmc`, `port_convolve_hbd`, `port_convolve_scale`, `port_diffwtd_d16`, `port_full_pd1_pred`, `port_make_pred`, `port_obmc_single_pred`, `port_pack`, `scale`, `txfm_simd`, `warp`) (00b90359).
 
 - The default reference is `SvtReference::Mainline420` (was `Hybrid3115`) for
   `EncodePipeline`'s constructors and `AvifEncoder::new`, and `tools/oracle`'s
@@ -52,18 +52,18 @@ Crates are not published to crates.io yet — depend by git.
   `validate_hdr_config`), so a raw `EncodePipeline::hdr` outside C's ranges is
   now an error.
 - `SvtReference` is `#[non_exhaustive]` and gains `GhostRobot`; exhaustive
-  matches outside the crate need a wildcard arm (`50c683a4`).
+  matches outside the crate need a wildcard arm (`3b9cc010`).
 - Raw tune value 5 now means VMAF, as in every C oracle, and is refused
-  (not ported); film grain moved from 5 to 6 (`50c683a4`). Callers passing a
+  (not ported); film grain moved from 5 to 6 (`3b9cc010`). Callers passing a
   raw `hdr.tune = 5` for film grain must pass `tune::TUNE_FILM_GRAIN`.
 - `ZenEnhancement::{StillImageTune, AomAdaptiveCdef, AomAdaptiveSharpness,
   AomDeltaQLf}`, `enhancements::apply_still_image_tune`, the
   `cdef::aom_adaptive_cdef_*` helpers and `deblock::SbDeltaLf` (with the
-  `dlf` parameter of `apply_deblock_frame*`) are removed (30fa9a3a).
+  `dlf` parameter of `apply_deblock_frame*`) are removed (3e330b0a).
   Measured: no RD gain, or a regression (see Removed).
 
 - `HdrForkConfig` gains `luminance_qp_bias`, `hbd_mds`, `enable_qmpsnr` and
-  `max_hierarchical_levels` (7df9a27f). Struct literals must add them or use
+  `max_hierarchical_levels` (032fc4fc). Struct literals must add them or use
   `..HdrForkConfig::mainline()`/`..Default::default()`.
 
 - `temporal_filter::{temporal_filter, TfConfig, TfResult, estimate_noise}` are
@@ -73,8 +73,8 @@ Crates are not published to crates.io yet — depend by git.
   (see Removed).
 
 <!-- Batch API breaks here; ship them in one version bump, never piecemeal. -->
-- **AV1 vocabulary unification — one definition per type (`0ac832fc`,
-  `981d4788`).** Duplicate same-name types now re-export a single
+- **AV1 vocabulary unification — one definition per type (`97fe57ea`,
+  `fdcd7a02`).** Duplicate same-name types now re-export a single
   canonical definition; most import paths still resolve unchanged, but
   some variant/field spellings moved to the canonical type's:
   `svtav1_types::frame::PredStructure` gains `AllIntra`, and
@@ -89,7 +89,7 @@ Crates are not published to crates.io yet — depend by git.
   `IntnlOverlay`, `IntnlArf`); `SearchAreaMinMax::{sa_min,sa_max}` are
   `SearchArea {width,height}` fields, not `(u16,u16)` tuples.
 
-- **AVIF error payloads (`c9977abb8`).** `EncodeError` is non-exhaustive;
+- **AVIF error payloads (`cd2a433b2`).** `EncodeError` is non-exhaustive;
   `InvalidDimensions` now carries `width`, `height`, and `reason`, and
   `InvalidQuality` carries `quality`. Update matches on the former unit
   variants and include a fallback arm for the non-exhaustive enum.
@@ -137,21 +137,21 @@ Crates are not published to crates.io yet — depend by git.
 
 ### Added
 
-- `EncodePipeline::with_reference(SvtReference)`: switches the raw-OBU pipeline to a C target in one call, loading that target's fork defaults (Ghost Robot implies its fork mode), as `AvifEncoder::with_reference` already did (ae0cb4ee).
+- `EncodePipeline::with_reference(SvtReference)`: switches the raw-OBU pipeline to a C target in one call, loading that target's fork defaults (Ghost Robot implies its fork mode), as `AvifEncoder::with_reference` already did (3554b8fb).
 
 - **Typed fork knobs on the facade**: `ForkConfig` (re-exported from
   `svtav1::avif`) names every `HdrForkConfig` knob by its C field, and
   `AvifEncoder::with_fork` applies it; unset fields keep the reference's
   defaults. `config_surface` checks that every `Hdr` field of Ghost Robot's
   configuration has a `ForkConfig` field.
-- **Ghost Robot configuration surface** (7df9a27f): the four C options the
+- **Ghost Robot configuration surface** (032fc4fc): the four C options the
   port runs only at their defaults are `HdrForkConfig` fields, and
   `validate_hdr_config` refuses any other value instead of ignoring it.
   `svtav1/tests/config_surface.rs` gives each of Ghost Robot's 139
   `EbSvtAv1EncConfiguration` fields one disposition. It parses the C
   header, so an unclassified upstream field fails CI.
 
-- **Named C oracles with one switch** (`5d949d34`, `c48488ae`).
+- **Named C oracles with one switch** (`1da66178`, `914c125c`).
   `rust/oracles/oracles.tsv` registers `mainline-4.2.0` (pristine v4.2.0),
   `ghost-robot` (svt-av1-hdr 4.2, `9dabe3ca`, new submodule
   `reference/svt-av1-hdr`) and the two legacy hybrid builds; `SVT_ORACLE=<name>`
@@ -160,17 +160,17 @@ Crates are not published to crates.io yet — depend by git.
   is refused, never ignored. Measured on `i265`: `mainline-4.2.0` is
   byte-identical to the port on `gradient 128x128 p6` q20/q45;
   `regression_spotcheck` 147/147 unchanged. See `rust/docs/ORACLES.md`.
-- **`SvtReference::GhostRobot`** (`50c683a4`): the Ghost Robot target, with its
+- **`SvtReference::GhostRobot`** (`3b9cc010`): the Ghost Robot target, with its
   own validation (fork mode required). Until the parity work in
   `rust/docs/PLAN-ORACLES-AND-CLEANUP.md` phase 3 lands it runs the hybrid's
   fork behaviour, so it names the target rather than claiming parity.
-- **Output pins** (`1267af21`): `svtav1/tests/output_pins.rs` fingerprints
+- **Output pins** (`3c8bee47`): `svtav1/tests/output_pins.rs` fingerprints
   the port's own output over 227 cells (stills, 10-bit, mono, every
   reference, tunes, fork knobs, Zen enhancements, video, tiles/threads) in
   2.6 s. Any refactor must leave them unchanged; `just pins-update` for
   deliberate changes.
 
-- **`__expert` per-plane chroma delta-q override** (`1611ca68`). New
+- **`__expert` per-plane chroma delta-q override** (`a443bf33`). New
   double-underscore feature on `zenav1-svt-encoder` and `zenav1-svt` (not a
   stable surface): `EncodePipeline::chroma_q_override` /
   `AvifEncoder::with_chroma_q_override(u, v)` replace the derived chroma
@@ -181,12 +181,12 @@ Crates are not published to crates.io yet — depend by git.
   override, and an override that flips U/V separation after the key frame,
   are refused. Default builds are byte-unchanged: `decode_conformance`
   (mono, chroma, avif) and `hdr_fork_smoke` outputs are md5-identical to
-  `8458da11` over 3081 files, with the feature off and with it on and no
+  `201fc3a3` over 3081 files, with the feature off and with it on and no
   override set. Gate: `tools/chroma_q_override_gate.sh` 73/73 — recon ==
   aomdec == dav1d across mainline, tune IQ and the fork, with anti-vacuity
   on per-plane chroma error.
 - **Inter (video) frames ship, in a measured envelope: 8-bit 4:2:0, presets
-  6..13** (`df614665`, `a33b9873`). The blanket "inter frames are not
+  6..13** (`a7838587`, `ad42966e`). The blanket "inter frames are not
   implemented for the public API" refusal, the chain refusal on a frame whose
   list-0 reference is itself inter, and the `SVTAV1_INTER_CHAIN_EXPERIMENTAL`
   variable are all gone. The new gate `tools/video_selfcheck_gate.sh` is what
@@ -195,35 +195,35 @@ Crates are not published to crates.io yet — depend by git.
   to `aomdec`'s reconstruction. Outside the envelope — preset below 6, bit
   depth above 8, monochrome — an inter frame is REFUSED, each refusal carrying
   the measurement that drew the line.
-- **Animated AVIF is inter-coded** (`df614665`). `AnimationOptions::keyframes`
+- **Animated AVIF is inter-coded** (`a7838587`). `AnimationOptions::keyframes`
   defaults to one key frame every 120 pictures and only key frames are marked
   `stss`. MEASURED on eight 256x256 frames of `fourpeople` at quality 70:
   58,823 B all-intra against 21,104 B as one closed GOP. Monochrome, lossless,
   10-bit and sub-preset-6 animations fall back to all-intra rather than
   failing.
-- **MP4 (H.264) and GIF converters** (`9f57496d`, `41d9a379`).
+- **MP4 (H.264) and GIF converters** (`87daf7ab`, `6a4ae0bf`).
   `svtav1/examples/mp4_to_avif.rs` demuxes with `re_mp4`, decodes with
   `rusty_h264` and encodes here; `gif_to_avif.rs` does the same through
   `zengif`. MEASURED: an x264 `-crf 23` MP4 of `fourpeople` 256x256 x 8 frames
   goes 8,674 B -> 17,985 B at 50.7 dB luma PSNR against its own decode; a
   128x128 8-frame GIF goes 91,948 B -> 8,964 B. Both dependencies are dev-only,
   so the product library path stays unsafe-free.
-- `set_intra_ctrls`' `skip_angular_delta*_th` (`df614665`) — MDS0 splits into
+- `set_intra_ctrls`' `skip_angular_delta*_th` (`a7838587`) — MDS0 splits into
   two iterations on an inter frame from preset 3 up, replacing the
   `debug_assert` that said the port needed it. Byte-inert on every still:
   `identity_full_8bit.sh` 1100/1100.
 
-- **Warped motion is wired** (`ddbfa257`). Every piece was already ported and
+- **Warped motion is wired** (`3f003787`). Every piece was already ported and
   tested with no producer; `inter_md_arm` passed a disabled `WmCtrls` and a
   no-op hook set, so the arm was dead. A census of C's own per-block record
-  (`209ef65d`) measured C coding **88 of 1158** inter blocks `WARPED_CAUSAL`
+  (`961a808f`) measured C coding **88 of 1158** inter blocks `WARPED_CAUSAL`
   over the video gate — refuting the handoff claim that C selected none. The
   port now selects it where C does, and its reconstruction is byte-identical to
   dav1d on 8/8 frames of every gated cell (`rust/tools/warped_motion_gate.sh`).
   The MDS1 warp MV refinement is still missing, so it is not yet byte-identical
   to C.
 
-- **10-bit VIDEO runs C's own structure** (`4a3d23e4`). C's `hbd_md` is 0 on
+- **10-bit VIDEO runs C's own structure** (`28135b90`). C's `hbd_md` is 0 on
   every non-I frame at preset 6 and above — its mode decision is 8-bit there —
   and the port's bd10 gate had no frame-type term at all. Switching it on
   needed three gaps closed in the level re-encode post-pass: no inter arm, a
@@ -231,7 +231,7 @@ Crates are not published to crates.io yet — depend by git.
   cells encode and decode, and the frame-1 sizes moved onto C's. The bd10
   still gates are unmoved.
 
-- **10-bit VIDEO encodes and decodes** (`a377e896`). It was previously
+- **10-bit VIDEO encodes and decodes** (`bfbd4d69`). It was previously
   unreachable in three stacked ways: the hbd entry point refused every non-key
   frame with no experimental lift, then `tx_unit_hbd` panicked because an inter
   candidate had no 10-bit prediction (the DPB stored 8-bit planes only), then
@@ -242,7 +242,7 @@ Crates are not published to crates.io yet — depend by git.
   Shipping behaviour is unchanged: the public entry points still refuse an
   inter frame at both depths.
 
-- PR #20 (`a9eeb58e`): express baseline NEON SAD, sum/SSE and wide SSE through released magetypes 0.9.29 pairwise widening. Preserve strides, tails, accumulation order, the frozen ARM benchmark references and row-packing research. Main's registry-only archmage dependencies remain in place; no throughput gain is claimed. See `rust/benchmarks/arm_pairwise_release_2026-09-08.md`.
+- PR #20 (`e6fb5c85`): express baseline NEON SAD, sum/SSE and wide SSE through released magetypes 0.9.29 pairwise widening. Preserve strides, tails, accumulation order, the frozen ARM benchmark references and row-packing research. Main's registry-only archmage dependencies remain in place; no throughput gain is claimed. See `rust/benchmarks/arm_pairwise_release_2026-09-08.md`.
 
 - Animated AVIF `AnimationOptions::amve` and `cclv`, including validated ambient illuminance, signed content primaries, optional luminance fields, and metadata on the color track/poster/uncropped secondary. Alpha retains its own metadata. The independent metadata gate now covers 8- and 10-bit output.
 
@@ -273,13 +273,13 @@ Crates are not published to crates.io yet — depend by git.
   regressions and cancellation latency harness; see the
   [ten-commit audit](rust/docs/quality-program-audit-2026-09-07.md).
 - Invalid superres/SB builders and untileable frames now return encode errors;
-  8/10-bit post-filter searches and applications poll cancellation (`2f96626d4`).
+  8/10-bit post-filter searches and applications poll cancellation (`39f02613d`).
   The current 10-bit re-encode pass is isolated without changing its five
-  function bodies (`4e1302966`).
+  function bodies (`46847e7e2`).
 
-- Native 10-bit animated AVIF with color and alpha; monochrome high-bit-depth reconstruction now passes through the post-filters (`ff0deb37`).
+- Native 10-bit animated AVIF with color and alpha; monochrome high-bit-depth reconstruction now passes through the post-filters (`7737fe29`).
 
-- Animated AVIF metadata and repetition options, poster alpha, and an independent libavif metadata gate; serializer pinned to canonical `7b058bb8` (`b04f372a`).
+- Animated AVIF metadata and repetition options, poster alpha, and an independent libavif metadata gate; serializer pinned to canonical `7b058bb8` (`74a20017`).
 
 - **First per-function breakdown of the INTER frame's cost, port vs C**
   (`rust/benchmarks/callcount_inter_2026-09-05.{meta,tsv,fns.tsv,ranked.tsv,
@@ -299,7 +299,7 @@ Crates are not published to crates.io yet — depend by git.
   does not, and at p6 the port evaluates fewer MD leaves than C. Tooling:
   `callcount_cells.sh` gains `FRAMES`/`VIDEO` with per-frame identity;
   `inter_delta.py` and `inter_join.py` are new.
-- **x86_64 Zen 4 / WSL2 (`lilith`) CPU position at `7ec5b5572` — a second
+- **x86_64 Zen 4 / WSL2 (`lilith`) CPU position at `27e6b7ae8` — a second
   baseline, not comparable to the aarch64 arm10 one** (change `rvxoxoqs`):
   gradient qp40 slope ratios p8 still 1.99x / videokey 1.91x / inter 2.25x
   (p2 1.98x / 1.91x / 1.81x; p6 1.88x / 1.99x / 2.36x), photo_cid 512 still
@@ -362,14 +362,14 @@ Crates are not published to crates.io yet — depend by git.
   run (`dav1d not found`) and is a recorded coverage gap, not a pass.
   Mutation-proven: perturbing the vertical centre tap by one inside the vector
   body fails the tier sweep on its first shape. The base moved twice during the
-  gate window (`7ec5b557`, then `ab5be1ec`); the fast gates were re-run at each
-  and `identity_full_8bit`'s 1100/1100 belongs to the `7ec5b557` tree. **Memory unchanged** — 2048²
+  gate window (`27e6b7ae`, then `2f6b6d01`); the fast gates were re-run at each
+  and `identity_full_8bit`'s 1100/1100 belongs to the `27e6b7ae` tree. **Memory unchanged** — 2048²
   still 123,536 -> 123,328 KiB and 2048² inter 170,448 -> 170,448 KiB peak RSS
   on aarch64, port/C 1.03 and 0.89 both unmoved. Record:
   `benchmarks/wiener_avx512_tier_2026-09-05.{tsv,meta}`,
   `docs/perf-status.md` §1.
 
-- **`CONTEXT-HANDOFF.md` is an INDEX again, and true as of `84621b20d`.** It had
+- **`CONTEXT-HANDOFF.md` is an INDEX again, and true as of `0749dc696`.** It had
   been dated 2026-07-25 — it described the project as still-image-only, named
   none of the inter campaign, global motion, the byte gate or any performance
   number, and pointed a fresh box at a picture ~40 commits out of date. It now
@@ -512,20 +512,20 @@ Crates are not published to crates.io yet — depend by git.
   LIBC_MEM's share of the gap is highest. Control is a RELEASE-unconditional
   `0x5A5A5A5A` poison in place of the zero-fill: spot-check 102/102,
   identity_full_8bit 1100/1100. Record
-  `rust/benchmarks/dqzero_ab_2026-09-03.meta` (a32d82e8).
+  `rust/benchmarks/dqzero_ab_2026-09-03.meta` (61ff467d).
 - **A second NULL, reverted, and the rule the two of them establish.**
   Recycling `predict::hadamard_satd`'s two fixed-bound buffers — the #3
   allocator caller on the still arm at 11.9 % — is **~1 % SLOWER across the
   videokey arm** in both a thread-local variant and a stack-array-for-small-
   tiles variant. With the `d0_recon` null above, that is two measured,
   controlled, negative allocation removals in one chunk. What separates them
-  from the two that WON (`0c70f3fc` six of six cells, `700357e2` nine of
-  twelve) is not the allocations — `coeff_contexts` removed one and `700357e2`
+  from the two that WON (`7f1e40d8` six of six cells, `e1366733` nine of
+  twelve) is not the allocations — `coeff_contexts` removed one and `e1366733`
   removed NONE; both removed **zeroing**. Working rule recorded in
   `rust/docs/perf-status.md`: on this allocator a malloc/free pair is worth
   about nothing and a memset is worth real time, so rank the remaining ALLOC
   share by what it MEMSETS. Record
-  `rust/benchmarks/hadscratch_null_2026-09-03.meta` (ce34ec82).
+  `rust/benchmarks/hadscratch_null_2026-09-03.meta` (42df89af).
 - **Zone 2 directional intra runs in NEON lanes — 1.4 % at the still arm's
   worst cell and 2.5-4.2 % on the video key frame at p6.** `dr_predictor_edged`
   was 763 of 19,115 self samples at gradient 512x512 preset 2 against C's
@@ -539,14 +539,14 @@ Crates are not published to crates.io yet — depend by git.
   regression_spotcheck 102/102, inter_byte_gate 94/0, fctx_gate 96/96,
   video_key_matrix 58/60 unchanged, and the C-parity tier sweep gained ten
   RECTANGULAR sizes because the staircase depends on `bw` and `bh`
-  independently. Records `rust/benchmarks/z2neon_ab_2026-09-03.*` (d552c62c).
+  independently. Records `rust/benchmarks/z2neon_ab_2026-09-03.*` (d24a1eaf).
 - **The aarch64 inter peak-RSS axis is re-measured and no longer holds** —
   1280 inter 1.121x -> **1.278x**, 2048 inter 1.257x -> **1.329x** of C, with
-  C itself unmoved to 0.05 %. About half the 1280 rise is `700357e2`'s known
+  C itself unmoved to 0.05 %. About half the 1280 rise is `e1366733`'s known
   +4.1 MiB; the rest is unattributed and sits across four inter CORRECTNESS
   fixes that give the port reference state it did not previously hold. The
   still and videokey arms did not move (0.79x / 0.88x of C).
-  Record `rust/benchmarks/mem_inter_axis_2026-09-03b.meta` (24bd95cc).
+  Record `rust/benchmarks/mem_inter_axis_2026-09-03b.meta` (99aa6910).
 - **A NULL, reverted, with its teeth and its ceiling: removing an allocation
   nothing reads made the still arm SLOWER.** `mds3::eval_candidate`'s
   `d0_recon` is a `w * h` alloc + memcpy per candidate whose only reader is
@@ -556,7 +556,7 @@ Crates are not published to crates.io yet — depend by git.
   Also records the measured ceiling for the item (the allocator family is 5.5 %
   of the port's 512 p2 frame) and a pre-existing latent panic it surfaced —
   `gate_y` is an EMPTY slice on a coded-lossless 8x8 leaf.
-  Record `rust/benchmarks/mds3d0_null_2026-09-03.meta` (869947ea).
+  Record `rust/benchmarks/mds3d0_null_2026-09-03.meta` (73e449a2).
 - **`MeCandidate` is ONE byte, as C's is — -8.01 MB of peak heap on the inter
   arm at 4 MP.** C declares all five fields as bitfields of a single `uint8_t`
   (`me_sb_results.h:29`: `direction : 2`, `ref_idx_l* : 2`, `ref*_list : 1`),
@@ -828,7 +828,7 @@ Crates are not published to crates.io yet — depend by git.
   `sub_pixel_variance` additionally stopped allocating — it held two heap
   buffers per call — and its vertical bilinear pass is fused into the variance
   accumulation, so C's `H x W` `temp2` buffer is gone rather than smaller.
-  MEASURED, paired A/B `main@884f94e8f` vs landed, 25 interleaved
+  MEASURED, paired A/B `main@e52a86f93` vs landed, 25 interleaved
   randomised-order rounds/cell on aarch64 / M4 Pro with no
   `-C target-cpu=native`, gradient qp40, INTER arm, **every cell
   byte-identical**: p8 1.080x / 1.154x / 1.150x / 1.158x and p6 1.073x /
@@ -850,7 +850,7 @@ Crates are not published to crates.io yet — depend by git.
 
 - **The per-superblock MD lambda: the map, the corrected arm and C's own two
   numbers as a test — PORTED, NOT WIRED** (`rust/docs/INTER-ENCODE-PLAN.md`
-  §1z²³, c25a464). Byte-inert as landed: every caller still passes qdiff 0, so
+  §1z²³, 7536b58). Byte-inert as landed: every caller still passes qdiff 0, so
   the only changed code is unreachable. C's `fast_lambda_md` /
   `full_lambda_md` are PER-SUPERBLOCK through `update_lambda`'s
   `stats_based_sb_lambda_modulation` factor, keyed on `me_q_index`, which
@@ -1045,14 +1045,14 @@ Crates are not published to crates.io yet — depend by git.
   §5). It immediately named a lambda defect the byte output could not: the
   inter search was running at exactly 2x C's `full_lambda_md`.
 - **`SVT_HME_OUT` and `SVT_INJCFG_OUT` — two interposers on the exported
-  per-b64 ME entry and on `svt_aom_update_mi_map`** (a473fa38, fe51c8a7). The
+  per-b64 ME entry and on `svt_aom_update_mi_map`** (b0a8210f, f831a444). The
   first dumps C's whole HME pyramid, the ENTIRE `svt_aom_sig_deriv_me` signal
   set, both pre-HME regions, `me_distortion[]` and `p_sb_best_{sad,mv}` for
   BOTH lists; the second dumps `ref_frame_type_arr`, every inter injector's
   enable flag and `valid_pme_mv` / `best_pme_mv`. Between them they refuted
   three standing premises of the inter campaign in one measurement — see
   `rust/docs/INTER-ENCODE-PLAN.md` §1z¹³ and §1z¹⁴.
-- **`port_md::md_search::md_subpel_search`** (50e67db4) and
+- **`port_md::md_search::md_subpel_search`** (923baf47) and
   **`md_nsq_motion_search`** — two of the three MD-search drivers between the
   port and C's reference set, tier 4, byte-inert until their callers land.
   Wiring the first found a SECOND transcription of `svt_mv_err_cost`
@@ -1079,7 +1079,7 @@ Crates are not published to crates.io yet — depend by git.
   `NSQDBG PFAST` line per INTRA candidate and nothing for the inter one, so
   "the injector ran and lost" and "the injector never ran" were
   indistinguishable. That ambiguity hid the defect below for a whole chunk.
-- **The port's OWN inter ME and MVP produce C's decision** (aeca0196). Two
+- **The port's OWN inter ME and MVP produce C's decision** (acb54962). Two
   permanent gates in `pipeline.rs::inter_decision_probe` answer the question
   §1s's inventory presumes: `inter_me::motion_estimation_b64` (configured by
   the ported `svt_aom_sig_deriv_me`) recovers this cell's full-pel `(-3, 0)`
@@ -1089,7 +1089,7 @@ Crates are not published to crates.io yet — depend by git.
   `use_ref_frame_mvs = 0` gives a different mode context. So no ported inter
   algorithm is wrong on this cell; the remaining divergence is WIRING. The
   homegrown ME's quarter-pel miss was a call-site gap, not a search gap.
-- **INTER MODE INFO — the real pack walk writes C's tile** (a56ef2df, ed1b10cf). The
+- **INTER MODE INFO — the real pack walk writes C's tile** (5fd84c12, e57c56aa). The
   pre-campaign inter arm in `pipeline.rs`'s block writer wrote an MV and
   nothing else, through a `NmvContext` it rebuilt per block: no
   `write_ref_frames`, no inter mode symbol, no DRL, no interpolation filter,
@@ -1106,7 +1106,7 @@ Crates are not published to crates.io yet — depend by git.
   whose own grid lags cannot write a context no decoder can reproduce; new
   `EntropyCtx::mvp_grid` is that grid, stamped by every coded block.
 - **INTER PREDICTION — C's 8-tap convolve replaces a homegrown bilinear**
-  (81be1cab). `port_pd_pred::av1_inter_prediction_light_pd1` and the
+  (949e185d). `port_pd_pred::av1_inter_prediction_light_pd1` and the
   `port_convolve` family under it were ported and tier-1 gated and nothing in
   the encoder called them. New `crate::inter_pred_arm` is the adapter — block
   origin + size + padded reference + eighth-pel MV into `BlkGeom` /
@@ -1140,7 +1140,7 @@ Crates are not published to crates.io yet — depend by git.
   the WRITER sees it, and `SVTAV1_PACKTREE`'s `PDV` line gained the inter
   fields — `PACKTREE` prints `intra_mode`, which an inter block leaves at 0,
   so an inter leaf had been indistinguishable from a DC intra one.
-- **REFERENCE PADDING — the DPB carries C's replicated margin** (ed1b10cf).
+- **REFERENCE PADDING — the DPB carries C's replicated margin** (e57c56aa).
   `pad_ref_and_set_flags` (enc_dec_process.c:1072) pads a recon with
   `border = BLOCK_SIZE_64 + 4` before it becomes a reference, because a legal
   MV puts the predicted block partly outside the frame. The port stored bare
@@ -1151,20 +1151,20 @@ Crates are not published to crates.io yet — depend by git.
   correct MV matches EXACTLY only against a replicated margin, so C's
   `skip = 1` is unreachable against a fill.
 - **`av1_code_tx_size` picked its arm on `use_intrabc` instead of
-  `is_inter_block`** (a56ef2df). C's predicate is
+  `is_inter_block`** (5fd84c12). C's predicate is
   `use_intrabc || ref_frame[0] > INTRA_FRAME` (block_structures.h:119); while
   IntraBC was the only inter-classified block the pack could emit the two
   agreed. A genuinely inter block took the INTRA arm and coded a `tx_size`
   depth symbol C does not write — MEASURED as one extra 3-symbol write with
   every symbol before it identical in `nsyms`, `s`, `icdf` and range.
   `record_inter_dims` had the same predicate.
-- **`port_enc_mode_config::me::apply_me_signals`** (aeca0196), the bridge from the
+- **`port_enc_mode_config::me::apply_me_signals`** (acb54962), the bridge from the
   ported `svt_aom_sig_deriv_me` to the ported `inter_me` search: seven C
   structs were transcribed TWICE, once per lane, with no conversion. Five
   fields differ in width from `me_context.h` and `inter_me` is the faithful
   side in all five; measured inert on every value the derivation can produce.
 
-- **CDF CONTINUATION — the per-reference-slot frame-context store** (31bdc16e).
+- **CDF CONTINUATION — the per-reference-slot frame-context store** (e799e680).
   The byte-exact inter frame header says `primary_ref_frame = 0` with
   `error_resilient_mode = 0`, so the tile's CDFs must start from the REFERENCED
   frame's end-of-frame state; the port had no such store anywhere. New
@@ -1186,7 +1186,7 @@ Crates are not published to crates.io yet — depend by git.
   `tests/c_parity_frame_cdf.rs` drives `svt_aom_init_mode_probs`,
   `svt_av1_default_coef_probs` and `svt_av1_reset_cdf_symbol_counters`.
 - **The inter TILE is BYTE-IDENTICAL to C's, from C's measured decision**
-  (e092afd2). C's frame-1 tile on `gradient 64x64 q40 p6 frames=2` is three
+  (c75342d0). C's frame-1 tile on `gradient 64x64 q40 p6 frames=2` is three
   bytes (`94 9a b0`) and the port now produces exactly those. What that proves
   byte-exact: CDF continuation, the partition symbol, skip, is_inter,
   `write_ref_frames`, the inter mode symbol, DRL gating, MV coding, the
@@ -1251,7 +1251,7 @@ Crates are not published to crates.io yet — depend by git.
   op 3269/10219 — C `PARTITION_NONE`, port `PARTITION_SPLIT`, which
   `tree_diff.py` then resolves to a RIGHT-EDGE shape divergence (C codes
   `BLOCK_8X16` on the 8-wide partial column where the port codes `BLOCK_8X8`
-  plus a split; 5 bsize flips, 7 port-only blocks). (edd83bf7)
+  plus a split; 5 bsize flips, 7 port-only blocks). (77a314e0)
 
 - `SVT_CCOEF_OUT` now dumps EVERY coded txb when `SVT_CCOEF_XY` is unset (it
   was pinned-block-only, which cannot answer "which block diverges"), and
@@ -1260,7 +1260,7 @@ Crates are not published to crates.io yet — depend by git.
   CCOEF dump is gated on `pcs->cdf_ctrl.update_coef`, which the video arm
   clears above M8 — so at preset >= 9 an EMPTY file means the probe did not
   run, not that C coded no coefficients; the comment beside it says so.
-  (edd83bf7)
+  (77a314e0)
 
 - **THREE byte-identical VIDEO-MODE KEY frames, and the held `wip/video-md-arms`
   bundle landed with them.** `gradient 72x88 q40` at presets 4 and 5 and
@@ -1563,8 +1563,8 @@ Crates are not published to crates.io yet — depend by git.
   flow, and the `rc_vbr_cbr.c` / `rc_rtc_cbr.c` / `pass2_strategy.c` scalar
   cores. Two rows the inventory reported as ported were doc-comment substring
   hits with no implementation — `svt_av1_rc_init` and `generate_sb_qindex` —
-  and both now exist. (cb6fa82, 1dc29e4, 1920b89, 7f9cfac, 62167c8, a9db88f,
-  7434410, 0ed920f)
+  and both now exist. (a319427, 1dc29e4, 1920b89, 7f9cfac, 62167c8, a9db88f,
+  7434410, 6281387)
 
 
 - **`transforms.c`'s reduced-coefficient-shape family is ported, tier 1 —
@@ -1586,7 +1586,7 @@ Crates are not published to crates.io yet — depend by git.
   the existing envelope — nothing calls the new module yet; it is the
   transform surface TPL needs for `ppcs->r0`, which the video-mode CRF
   qindex derivation (campaign chunk C1a) is gated on.
-  (352cfa0f, 1f085b65, 348ab209, 103ab793)
+  (2feca1e4, 1f085b65, 348ab209, eb5939f9)
 - Two upstream defects recorded in `rust/docs/SUSPECTED-C-BUGS.md` #12 and
   #13, both found while gating the above: `highbd_fwd_txfm_4x16_n2/_n4` call
   the UNPRUNED 4x16 transform (alone among 18 siblings), and
@@ -1644,7 +1644,7 @@ Crates are not published to crates.io yet — depend by git.
   table are correct. The port follows the C SOURCE; the test suite compares the
   live `USE_8_TAPS` path against the C binary everywhere and the `osvf` path only
   where a control test proves this host's dispatch is faithful — that control
-  fails the day upstream fixes the table (fb5f8fa).
+  fails the day upstream fixes the table (955b384).
 
 - **Open-loop motion estimation — a wholesale port of `motion_estimation.c`
   (`inter_me/`) — inter-encode campaign chunk C4, evidence TIER 1 where a C
@@ -1676,8 +1676,8 @@ Crates are not published to crates.io yet — depend by git.
   bookkeeping — labelled tier 4 in the file). MEASURED finding recorded at the
   function: pre-HME does not round its search width up to a multiple of 8 and
   does not apply the `& ~7` round-down after the right-edge crop, so it searches
-  a different column count than the HME levels near a right edge (1194e4b,
-  8224df7, 9f41610).
+  a different column count than the HME levels near a right edge (01b37e4,
+  8224df7, 7b9ca49).
 
 - **Inter-frame MVP (motion-vector-predictor) stack (`inter_mvp.rs`) —
   inter-encode campaign chunk C2, evidence TIER 1.** The general
@@ -1885,14 +1885,14 @@ Crates are not published to crates.io yet — depend by git.
   unpinned fresh-box resolve could change codegen under the gates; the lock
   pins what CI measured (`rust/README.md` "Building"; `cargo update` is its own
   commit). Both READMEs' gate tables are re-tallied from CI run 33101031800
-  (`1ed7db46`) and split into CI-run vs corpus-gated-local blocks with each
+  (`6f4a80bd`) and split into CI-run vs corpus-gated-local blocks with each
   local number dated and its committed artifact named (or "no committed
   artifact" said outright — the 177/180 `real_image_matrix` figure was one;
   the committed real-corpus record is the 450-cell
   `identity_full_8bit_real_2026-08-03.tsv`, 403 IDENTICAL, p6/p10/p13
   90/90). `rust/README.md`'s "197/309 non-flat" was an arm64 measurement
   (309/309 on x86 CI); "Rust 1.85+" is 1.89 (the real `rust-version`); test
-  counts are 1056 as of `1ed7db46`. Unbacked MEASURED numbers are now
+  counts are 1056 as of `6f4a80bd`. Unbacked MEASURED numbers are now
   labelled as such at the citation (CLAUDE.md kernel throughput,
   perf-status.md's never-committed `perf_{before,after}_cdef.tsv`,
   HDR-ON-4.2.md 48/48, ACCEPTANCE-CRITERIA 0/36, bd10-port-map's 540-cell
@@ -2032,7 +2032,7 @@ Crates are not published to crates.io yet — depend by git.
   (aarch64/macOS); `bd10_photo_gate.sh` (not in CI) is **53/191** locally. The
   port is not the variable side — `tier_invariance.rs` holds its bytes across
   every dispatch tier, and failing photographic cells were re-encoded by a
-  build of the pre-session tree (`bfae1b69`) with byte-identical output. Flat
+  build of the pre-session tree (`332ed772`) with byte-identical output. Flat
   and low-complexity synthetic content agrees on both hosts; non-flat and
   photographic content diverges. Entry #9 now carries the table and the
   quantified case for an aarch64 CI runner.
@@ -2080,11 +2080,11 @@ Crates are not published to crates.io yet — depend by git.
 - **Native 10-bit input** (#6). `EncodePipeline::try_encode_frame_420_hbd` /
   `try_encode_frame_hbd` take real `u16` planes. The low 2 bits reach the mode
   decision, the coded levels, and the deblock / CDEF / Wiener searches — the
-  port no longer widens an 8-bit source internally (35743ebd5, f319ec298).
+  port no longer widens an 8-bit source internally (c4f437c34, 8bf8ffe17).
   Gate: `tools/bd10_hbd_src_gate.sh`, 100/100 cells byte-identical to C.
 - **Super-resolution**, opt-in via `EncodePipeline::with_superres(denom)` with
-  `denom` in 9..=16, off by default exactly as in C (5c69edcb2, f4a1b7516,
-  2f4d24cba, f319ec298, 174b0f184). Gate: `tools/superres_gate.sh`, 128/128
+  `denom` in 9..=16, off by default exactly as in C (287cd5fae, f4a1b7516,
+  2f4d24cba, f319ec298, 9f01d125f). Gate: `tools/superres_gate.sh`, 128/128
   cells checked three ways — byte-parity vs C, decodability at the upscaled
   size under the reference decoder, and anti-vacuity vs the non-superres stream.
   - `svtav1-dsp::superres` — the normative 64-phase upscale (was a 16-phase
@@ -2096,9 +2096,9 @@ Crates are not published to crates.io yet — depend by git.
 - `CONTEXT-HANDOFF.md` — build-from-scratch, gate, and open-work guide.
 
 ### Changed
-- RDOQ (`optimize_b`) is ~20% cheaper per call and now costs what C's does (30.1M vs C's 30.3M instructions at 1024x1024 p10); whole-encode instructions -2.8% at 1024 p10, -2.3% at 256 p6; output byte-identical (d487b986).
+- RDOQ (`optimize_b`) is ~20% cheaper per call and now costs what C's does (30.1M vs C's 30.3M instructions at 1024x1024 p10); whole-encode instructions -2.8% at 1024 p10, -2.3% at 256 p6; output byte-identical (69ca12ed).
 
-- **Documentation is routed, not narrated** (`ba4729e2`). The 697-line
+- **Documentation is routed, not narrated** (`c00ea149`). The 697-line
   `CONTEXT-HANDOFF.md` is a 39-line router; thirteen dated snapshots and the
   `docs/history/` archive carry a first line saying what they are;
   `INTER-ENCODE-PLAN.md` is headed chronology-not-status; and
@@ -2140,8 +2140,8 @@ Crates are not published to crates.io yet — depend by git.
   ad-hoc version produced a clean-looking page of zeros twice.
 
 - **Allocator traffic is down 84.6 %**, 6,851,798 calls to 1,055,233 against C's
-  466,395 on the canonical alloc cell (`b9916d2f`, `f4bc651b`, `178323b8`,
-  `cb62752f`). Excluding the `intrabc_hash` site that is at parity with C
+  466,395 on the canonical alloc cell (`7cce2cab`, `2b0c1be4`, `89cb5bd3`,
+  `8ba7e7d2`). Excluding the `intrabc_hash` site that is at parity with C
   (207,457 on both sides) the gap is 3.3x, from 26x. `crate::vecpool::PoolVec`
   is a `Vec` that takes from and returns to a per-thread, size-classed free
   list on `Drop` — the port's equivalent of C's pooled `ctx->quant_coeff_ptr[]`
@@ -2151,7 +2151,7 @@ Crates are not published to crates.io yet — depend by git.
   to C. See `rust/benchmarks/alloc_vecpool_2026-09-10.meta` and
   `rust/tools/heaptrack_alloc_cell.sh`.
 
-- Reconcile handoff documentation and GitHub issue scope against implementation `0cbd1279`; preserve original reports and campaign evidence in the dated history archive, and distinguish remaining parity, calibration and deployment work.
+- Reconcile handoff documentation and GitHub issue scope against implementation `505c97b6`; preserve original reports and campaign evidence in the dated history archive, and distinguish remaining parity, calibration and deployment work.
 
 - **`variance::sse` is C's `madd_epi16` kernel on x86 — 5.02x C's instructions
   -> 1.84x at preset 6 and 2.81x -> 1.30x at preset 2, whole frame -1.92 % at
@@ -2376,18 +2376,18 @@ Crates are not published to crates.io yet — depend by git.
 - **Duplicate-transcription fold, five clusters, byte-inert (2026-09-04).**
   The two unwired-code reports flagged C functions the port had transcribed
   two to four times; each cluster now has ONE body and the copies are
-  forwards or gone: `svt_mv_err_cost` (`2b1a74ed`, four spellings to
+  forwards or gone: `svt_mv_err_cost` (`699a2d8a`, four spellings to
   `md_subpel::mv_err_cost`), the 64-dim inverse-transform `mod_input`
-  remap (`e0275930`; the 30 per-size `dct_dct` wrappers stay as tier-1-named
+  remap (`a9d5e3e7`; the 30 per-size `dct_dct` wrappers stay as tier-1-named
   forwards), `have_newmv_in_inter_mode` / `is_motion_variation_allowed_bsize`
-  / `is_global_mv_block` (`24b7027e`, three copies apiece — the same C
-  function in every case), the four dead `sad_NxN` forwards (`a2d8ac46`,
+  / `is_global_mv_block` (`9ecaf5e6`, three copies apiece — the same C
+  function in every case), the four dead `sad_NxN` forwards (`e3eb3f59`,
   zenbenched: the same code either side) and the per-pixel variance about
-  128 (`448290c9`, three loop bodies to `port_src_ops::variance_about_128`
+  128 (`d0973cd4`, three loop bodies to `port_src_ops::variance_about_128`
   plus `tune`'s second `get_perceptual_perpixel_variance` body). **No fold
   moved a byte**: after every commit, on both ISAs, `identity_full_8bit`
   1100/1100, `regression_spotcheck` 102/102, `inter_byte_gate` 96/0/1,
-  `video_key_matrix` unmoved (58/60, then 59/60 once upstream `600c5177`
+  `video_key_matrix` unmoved (58/60, then 59/60 once upstream `699dc74d`
   closed `screenrep p0`; `gradient p0` is the one open cell throughout),
   `fctx_gate` 96/96, `inter_decode_gate` 5/5, decode census 96/96,
   `SCAN_GATE=1` completion scan 64/0/0, six still cells at
@@ -2402,8 +2402,8 @@ Crates are not published to crates.io yet — depend by git.
   of C, 1280 1.263x -> 1.042x; x86 1.185x -> 1.022x; x86 peak heap
   123.13 -> 101.78 M (2026-09-04).** Per-commit attribution over seventeen
   binaries on both ISAs (`tools/mem_bisect.sh`, new) found the 2026-09-03b
-  regression is two steps: `4e29d8fa7` (+8.83 M live at 2048) and
-  `8fa2d0353` (+1.58 M, the saved motion field C also stores); the level
+  regression is two steps: `98689ee01` (+8.83 M live at 2048) and
+  `3add86194` (+1.58 M, the saved motion field C also stores); the level
   scratch is a null on main's history. The big step was `ref_frame_data` /
   `ref_padded_luma` deep-cloning the LAST slot's `y_plane` and `padded`
   every inter frame, and `DecodedPictureBuffer::refresh` cloning a
@@ -2546,10 +2546,10 @@ Crates are not published to crates.io yet — depend by git.
     clone of each superblock tree into its raster slot. Only the tree survives;
     `PartitionResult::decisions` is now populated by the legacy
     `partition_search` path alone and `num_blocks` comes from the new
-    `PartitionTree::count_leaves` (29847e5d3, A/B 1.07-1.11x at p10).
+    `PartitionTree::count_leaves` (1044beb64, A/B 1.07-1.11x at p10).
   - `LeafEval::to_choice` deep-cloned seven of the winning candidate's buffers
     only because it ran *before* `commit_leaf`; both callers now commit first
-    and `into_choice` moves (6ad044d00, A/B 1.02-1.03x at p10).
+    and `into_choice` moves (2dba6d549, A/B 1.02-1.03x at p10).
   - `funnel_block_decision`'s depth-0 qcoeff "unpack" was a byte-for-byte copy
     on every block without a 64-dim transform side, and
     `DecodedPictureBuffer::refresh` deep-cloned the whole picture once per set
@@ -2587,7 +2587,7 @@ Crates are not published to crates.io yet — depend by git.
 
 - The test runner is `cargo nextest run` (CI and `just test`); each test gets
   its own process, which prevents archmage's process-wide dispatch-tier state
-  from leaking between tests (d807fa0fe).
+  from leaking between tests (1ae2e9b4f).
 - Out-of-envelope configurations are REFUSED with
   `EncodeError::UnsupportedConfig` rather than silently encoding truncated or
   mis-scaled content (`hbd_source_consumed`, `superres_config_error`).
@@ -2608,21 +2608,21 @@ Crates are not published to crates.io yet — depend by git.
 
 ### Removed
 
-- **`AomIntraEdgeFilter` and `AomRestorationUnitSearch`** (8b721dee), on the
+- **`AomIntraEdgeFilter` and `AomRestorationUnitSearch`** (c7b1ffc8), on the
   keep-or-drop sweep (`benchmarks/aom_keep_or_drop_2026-09-25.meta`, 7,092
   cells). The intra-edge filter was a small net ssim2 BD loss on photos (median
   +0.12% / +0.51% at tune 1 / 3); the restoration-unit search was RD-neutral
   (median 0.000) at 2-9% more encode time. `AomScreenTools` stays: -23% ssim2
-  BD on screen content at preset 8, -29% at 10/12 (ef2f014a).
+  BD on screen content at preset 8, -29% at 10/12 (ada94bea).
   `identity_run` now refuses the two
   removed `SVTAV1_ZEN_*` variables instead of ignoring them.
 
-- **Legacy homegrown temporal filter** (9409e9f6): `temporal_filter::{temporal_filter,
+- **Legacy homegrown temporal filter** (8e41b015): `temporal_filter::{temporal_filter,
   TfConfig, TfResult, estimate_noise}`. None was a port of C or called by the
   encoder; the ported filter is `port_temporal_filtering`. The module keeps
   `estimate_noise_fp16`, the exact C port.
 
-- **Four libaom-derived Zen enhancements** (30fa9a3a), each on its own
+- **Four libaom-derived Zen enhancements** (3e330b0a), each on its own
   measurement: `StillImageTune` (v1 was exactly tune IQ), `AomAdaptiveSharpness`
   (a no-op under IQ in 252/252 cells), `AomAdaptiveCdef` (+0.4 to +0.9 %
   ssim2 BD against SVT's own CDEF pick) and `AomDeltaQLf` (RD-neutral).
@@ -2634,20 +2634,20 @@ Crates are not published to crates.io yet — depend by git.
   non-normative 16-phase stub, replaced by the real kernel. No in-tree callers.
 
 ### Fixed
-- Mode decision on inter frames at presets 0-1 now injects C's bipred 3x3 NEW_NEWMV candidates (the +-2 per-list MV ring, `bipred3x3_injection`); the control was ported but never reached the injector, so the port never chose compound winners C chose. Census 284 -> 285 of 540 cells identical, 10 cells diverge later; changes the bytes of such frames (da18c6b8). The OBMC gate floors moved 118/58/12/40 -> 100/50/10/22 with it, because blocks that C also codes compound left OBMC (owner-approved, 03bab35a).
-- Ghost Robot (`HdrFork`): at non-bypass presets, noise normalization runs on the encode pass, for the MD winner only, as C does; still parity 65 -> 67 of 288 (cc845262). The encode pass's transform-block overlay now starts from the pre-pass reconstruction, as C's `ep_luma_recon_na` does, rather than from zeros (bf5e175a; no grid cell changes).
-- Ghost Robot (`HdrFork`): noise normalization is applied only where C runs it, the encode pass, which exists only without `bypass_encdec` (allintra <= M3). Normalizing at every mode-decision quantization shifted one luma level per transform block and flipped mode decisions; Ghost Robot still parity 41 -> 65 of 288 grid cells (eee60fd8). Changes the bytes of fork encodes at bypass presets.
-- Video key frames now take the video arm's settings where C does: the independent-chroma search level at preset 1 (801d103f), and at preset -1 the qp-based threshold scaling C turns off for NIC counts, NIC pruning and the transform-type search (b0e7cbe5). At preset 7 the PD1 split walk takes the video arm's `depth_early_exit` and `parent_cost_bias` (aae52a01), and frames coded with `TX_MODE_LARGEST` (the video arm at M10+, and non-base frames at M8/M9) no longer price a tx-size symbol C never codes (77d4d3ce; this changes the bytes of such frames). Every key frame of the real-video census now matches C (census 244 -> 284 of 540 cells identical through 8 frames).
+- Mode decision on inter frames at presets 0-1 now injects C's bipred 3x3 NEW_NEWMV candidates (the +-2 per-list MV ring, `bipred3x3_injection`); the control was ported but never reached the injector, so the port never chose compound winners C chose. Census 284 -> 285 of 540 cells identical, 10 cells diverge later; changes the bytes of such frames (58584d48). The OBMC gate floors moved 118/58/12/40 -> 100/50/10/22 with it, because blocks that C also codes compound left OBMC (owner-approved, 2a4c3a84).
+- Ghost Robot (`HdrFork`): at non-bypass presets, noise normalization runs on the encode pass, for the MD winner only, as C does; still parity 65 -> 67 of 288 (a11081fa). The encode pass's transform-block overlay now starts from the pre-pass reconstruction, as C's `ep_luma_recon_na` does, rather than from zeros (6e32cf10; no grid cell changes).
+- Ghost Robot (`HdrFork`): noise normalization is applied only where C runs it, the encode pass, which exists only without `bypass_encdec` (allintra <= M3). Normalizing at every mode-decision quantization shifted one luma level per transform block and flipped mode decisions; Ghost Robot still parity 41 -> 65 of 288 grid cells (f9dd7942). Changes the bytes of fork encodes at bypass presets.
+- Video key frames now take the video arm's settings where C does: the independent-chroma search level at preset 1 (0e1a34e1), and at preset -1 the qp-based threshold scaling C turns off for NIC counts, NIC pruning and the transform-type search (9210d0af). At preset 7 the PD1 split walk takes the video arm's `depth_early_exit` and `parent_cost_bias` (d067cf83), and frames coded with `TX_MODE_LARGEST` (the video arm at M10+, and non-base frames at M8/M9) no longer price a tx-size symbol C never codes (d5c47274; this changes the bytes of such frames). Every key frame of the real-video census now matches C (census 244 -> 284 of 540 cells identical through 8 frames).
 
-- Random access with TPL (`aq_mode` 2) panicked at frame sizes whose TPL block is 16 wide (e.g. 130x98 at presets 9 and 12): a subsampled-row copy staged 16 samples through a 32-sample array (8fd42f7e).
-- Preset -1 video panicked in debug-assertion builds: a `debug_assert!` claimed the MDS0-2 interpolation-filter levels unreachable; they are reached at preset -1, where the search is not yet modelled (8fd42f7e).
+- Random access with TPL (`aq_mode` 2) panicked at frame sizes whose TPL block is 16 wide (e.g. 130x98 at presets 9 and 12): a subsampled-row copy staged 16 samples through a 32-sample array (b3b2d1f7).
+- Preset -1 video panicked in debug-assertion builds: a `debug_assert!` claimed the MDS0-2 interpolation-filter levels unreachable; they are reached at preset -1, where the search is not yet modelled (b3b2d1f7).
 
-- Random access with `aq_mode` 2 (TPL) panicked in the directional intra predictor (index out of bounds) on moving content, e.g. 128x128 at preset 2: TPL's open-loop intra passed a block-sized neighbour edge where the directional modes read `w + h` samples (251ce523).
+- Random access with `aq_mode` 2 (TPL) panicked in the directional intra predictor (index out of bounds) on moving content, e.g. 128x128 at preset 2: TPL's open-loop intra passed a block-sized neighbour edge where the directional modes read `w + h` samples (73557eaa).
 
-- `EncodePipeline::recon_frames` queued each frame before film grain was synthesised, so the multi-frame `SVTAV1_FINAL_RECON` dump was the grain-free recon; `film_grain_gate.py`'s inter cells failed, unseen because the gate was not in CI (6369d24b).
+- `EncodePipeline::recon_frames` queued each frame before film grain was synthesised, so the multi-frame `SVTAV1_FINAL_RECON` dump was the grain-free recon; `film_grain_gate.py`'s inter cells failed, unseen because the gate was not in CI (58b51d7c).
 
 - **Monochrome inter at sizes that are not 8-aligned** decoded differently
-  from the encoder's recon (since 561267534; e.g. 65x64, 64x67, 66x66 all
+  from the encoder's recon (since a03caccef; e.g. 65x64, 64x67, 66x66 all
   diverged on the first inter frame). The DPB reference carried the coded
   pad columns where a conforming decoder edge-extends the signalled frame
   edge — C's `pad_ref_and_set_flags` opens with `pad_input_picture` on the
@@ -2661,47 +2661,47 @@ Crates are not published to crates.io yet — depend by git.
   sb128/bd10 legs); encoder recon == aomdec == dav1d on every frame, and
   monochrome animations at arbitrary sizes now inter-code. Found by the
   animation CI job, red since 2026-09-21.
-- **no_std build of `zenav1-svt-encoder`** (9d610a64): it did not compile
+- **no_std build of `zenav1-svt-encoder`** (ac3153a4): it did not compile
   (121 errors), and nothing noticed, because `test-minimal` runs at workspace
   level where dev-dependencies re-enable `std`. The encoder's `std` feature
   now forwards to `types/std` and `dsp/std`. `just nostd-check` and a CI step
   check each library crate on its own. Without `std`, the debug env reads
   return false and OBMC rebuilds its neighbour predictions on every call.
 
-- **Release panic on fork alt-SSIM video** (0ffa9ec3): with the HDR fork
+- **Release panic on fork alt-SSIM video** (80221bd6): with the HDR fork
   and `alt_ssim_tuning`, an inter frame reached an `assert!` in
   `leaf_funnel/mds3.rs` ("the tune-SSIM parallel full cost has no INTER skip
   arm") and panicked in release (reproduced on `i265`: `gradient 128x128 q40
   p5`, 4 frames). Such inter frames are now refused with an explicit error;
   pinned by two `output_pins` video cells.
 
-- **Film-grain tune numbering** (`50c683a4`): the port numbered film grain 5
+- **Film-grain tune numbering** (`3b9cc010`): the port numbered film grain 5
   while every C oracle uses 6 (5 is VMAF), so one raw `SVT_FORK_TUNE` value
   meant different tunes on the two sides of a comparison.
-- **162 integration-test files ran twice** (`ba07b218`): they were both
+- **162 integration-test files ran twice** (`a79988f1`): they were both
   aggregated modules and standalone targets. 188 test targets are now 27; the
   workspace suite went from 4029 test runs to 2780, all passing.
   `tools/test_targets_check.py` (CI shard 3) keeps every file in exactly one
   target.
 
 - **Frame-header chroma-q form under a separate-UV sequence header**
-  (`1611ca68`). With SH `separate_uv_delta_q = 1`, an all-zero chroma delta
+  (`a443bf33`). With SH `separate_uv_delta_q = 1`, an all-zero chroma delta
   set took the `None` form, which writes neither `diff_uv_delta` nor (with
   QM) `qm_v`; aomdec and dav1d both rejected the stream. The fork's derived
   deltas are never all zero, so no fork stream was affected — the
   `__expert` override (0, 0) on the fork is what reached it. The Separate
   form is now chosen whenever the SH signals separation.
 - **The temporal motion-vector field's block-geometry flag was picture-level**
-  (`df614665`). C sets `ctx->sb64_sq_no4xn_geom` PER BLOCK
+  (`a7838587`). C sets `ctx->sb64_sq_no4xn_geom` PER BLOCK
   (`product_coding_loop.c:10256`); the port derived it once per frame from the
   preset ladders, which is wrong on any picture that mixes block shapes.
 - **The global-motion search could only reach the nearest reference**
-  (`df614665`). C resolves `pa_ref_pic_ptr_array[list][ref]` for every
+  (`a7838587`). C resolves `pa_ref_pic_ptr_array[list][ref]` for every
   reference in `ref_list<N>_count_try`; the port held one previous-frame
   pyramid, so `gradient 72x72 q40 p2` encoded two frames and REFUSED the third.
   The PA pictures now sit in a DPB-shaped store.
 - **`identity_run`'s multi-frame recon dump ignored the bit depth**
-  (`df614665`) — it wrote the 8-bit canvas whatever the depth, so every
+  (`a7838587`) — it wrote the 8-bit canvas whatever the depth, so every
   multi-frame 10-bit comparison against a decoder read as a total mismatch from
   frame 0. It now refuses that substitution, as the single-frame path always
   has.
@@ -2715,15 +2715,15 @@ Crates are not published to crates.io yet — depend by git.
   33/32 zoom, preset 2: block `mi(0,0)` coded `pmv=(0,0)` where the decoder
   rebuilds `(30,30)`, and 1557 of 4096 mi units diverged from dav1d.
 
-- **A hierarchical GOP no longer refuses KEY frames** (`c6b1cd158`). The
-  `hierarchical_levels > 0` refusal added in `a64cfdd10` was unconditional, so a
+- **A hierarchical GOP no longer refuses KEY frames** (`8d2cf500c`). The
+  `hierarchical_levels > 0` refusal added in `9fb26aafc` was unconditional, so a
   caller encoding a single key frame with a non-zero `hierarchical_levels` — an
   ordinary way to construct the pipeline, and one that cannot reach the unwired
   RA reference table — was rejected. 13 tests failed on it. Narrowed to
   non-key frames, with a witness pinning both halves.
 
-- **bd10 chroma recon: restore the u8-quantizer assignment** (`acd62f9c`).
-  `3d8f5c517` made the truncated-10-bit proxy live; measured against C on
+- **bd10 chroma recon: restore the u8-quantizer assignment** (`f77e4477`).
+  `063d71835` made the truncated-10-bit proxy live; measured against C on
   CID22-512 `1484678` at bd10 q32 preset 5 the port emits 9505 B that way and
   9501 B — C's own size, byte-identical — the original way. `bd10_photo_gate`
   is back to 191/191.
@@ -3137,7 +3137,7 @@ Crates are not published to crates.io yet — depend by git.
 
 
 - **PD0's INTER arm never reached the REFINEMENT path — the grid goes
-  67 BOTH → 89** (`rust/docs/INTER-ENCODE-PLAN.md` §1z²², 89ec75a). `pipeline.rs`
+  67 BOTH → 89** (`rust/docs/INTER-ENCODE-PLAN.md` §1z²², 6e25443). `pipeline.rs`
   builds `pd0_inter` (the reference planes, the frame's update types and the
   superblock's `min_sq`) and the non-refined arm already used it; the
   `refined` arm — every preset ≤ 6 on both arms — called the ALLINTRA entry
@@ -3149,7 +3149,7 @@ Crates are not published to crates.io yet — depend by git.
   mutation-verified (reverting the argument fails exactly the 22). Refusal
   #12's envelope reads 89 of 96. The residual six are five 72x72 partial-SB
   cells plus `diag 128x128 q20 p8`, and the direction on them has FLIPPED to
-  an UNDER-split at the frame's 8-px right edge (b97e71a) — an edge-shape
+  an UNDER-split at the frame's 8-px right edge (f036a3e) — an edge-shape
   DEPTH, which the per-SB lambda's direction predicts.
   identity_full_8bit 1100/1100, spot-check 83/83, nextest 2483/2483,
   video_key_matrix 58/60, fctx 96/96, decode census 96/96, completion scan
@@ -3157,7 +3157,7 @@ Crates are not published to crates.io yet — depend by git.
 
 - **The DLF VIDEO arm — the port switched deblocking OFF on every inter frame;
   the grid goes 55 BOTH → 67** (`rust/docs/INTER-ENCODE-PLAN.md` §1z²¹,
-  a7dd951 + 445d3b1). `pipeline.rs` derived `dlf_level` through the ported
+  a7dd951 + fb35f3c). `pipeline.rs` derived `dlf_level` through the ported
   ladder for both arms and then discarded it for anything but a key frame,
   because `deblock.rs` carried both level pickers specialized to a KEY frame.
   C signals `loop_filter_level[0]` of 8/9/12/16/20/24 where the port signalled
@@ -3174,7 +3174,7 @@ Crates are not published to crates.io yet — depend by git.
   identity_full_8bit 1100/1100, nextest 2483/2483.
 
 - **`tools/ctrace-linux/run.sh` never forwarded three interposer env vars**
-  (a7dd951). `SVT_IFCOST_OUT`, `SVT_PICKPART0_OUT` and `SVT_REFSTATS_OUT`
+  (65f1408). `SVT_IFCOST_OUT`, `SVT_PICKPART0_OUT` and `SVT_REFSTATS_OUT`
   were read by `wrap_recon.c` and listed in neither of the script's forwarding
   loops, so on a macOS host they wrote inside the container and the host read
   the silence as "C never called this" — the same failure the script's own
@@ -3184,7 +3184,7 @@ Crates are not published to crates.io yet — depend by git.
   the three on its first run against a current `main`.
 
 - **The inter path PANICKED on 18 of 64 video-mode completion cells; it now
-  panics on none** (4974a859, 4ae1ffb6). Two distinct defects, both found by
+  panics on none** (d3422471, b7124779). Two distinct defects, both found by
   `tools/inter_completion_scan.sh`, both with the same shape — a comment
   asserting an invariant the code did not implement.
   (1) A **KEY frame** at 480p and up ran `set_pic_pd0_lvl_default`'s
@@ -3255,7 +3255,7 @@ Crates are not published to crates.io yet — depend by git.
   divergence beside it: `rust/benchmarks/pd0_depth_removal_join_2026-09-02.md`.
 
 - **The C oracle could not encode more than two frames — and the ceiling was
-  `capture_c_trace`, not the library** (ab253150). It sent every frame before
+  `capture_c_trace`, not the library** (2c5ecc23). It sent every frame before
   draining any packet, so the finite output-stream buffer pool ran dry on the
   third send; in a `CONFIG_SINGLE_THREAD_KERNEL` build that is fatal
   (`ST mode: empty object pool exhausted after pumping dispatcher`) and wrote
@@ -3274,7 +3274,7 @@ Crates are not published to crates.io yet — depend by git.
 
 - **The open-loop ME searched ONE list where C searches two, with four wrong
   signal fields, and mode decision read an `me_mv_array` slot C never writes**
-  (a473fa38). `inter_me_arm::run_frame_me` hard-coded all four HME flags to 1
+  (b0a8210f). `inter_me_arm::run_frame_me` hard-coded all four HME flags to 1
   (C's level 2 is `sc_class5 && enc_mode <= M2`) and passed the qp-based
   search-area scaling as OFF (C sets it for every preset above `ENC_MR`), so
   the port searched C's UNSCALED ME/HME areas at every preset and qp; and
@@ -3430,7 +3430,7 @@ Crates are not published to crates.io yet — depend by git.
   `video_key_matrix` 58/60, `fctx_gate` 96/96 all unchanged. Full record in
   `rust/docs/INTER-ENCODE-PLAN.md` §1z'''.
 
-- **The frame-CDF shim needed RTCD setup — SIGSEGV on x86-64 only** (4c2e61bb).
+- **The frame-CDF shim needed RTCD setup — SIGSEGV on x86-64 only** (849a02c7).
   `svt_aom_init_mode_probs` / `svt_av1_default_coef_probs` copy through
   `svt_memcpy`, an RTCD pointer that is NULL until
   `svt_aom_setup_common_rtcd_internal` runs and that NEON devirtualization turns
@@ -3527,7 +3527,7 @@ Crates are not published to crates.io yet — depend by git.
   No still regression: `identity_full_8bit` 1100/1100, `regression_spotcheck`
   50/50 (49 + the new cell), `cargo nextest --workspace` 2415/2415, and the six
   reference identity cells at their pinned sizes (290 / 839 / 63 / 171 / 580 /
-  693 B). See `rust/docs/INTER-ENCODE-PLAN.md` §1j. (93958230)
+  693 B). See `rust/docs/INTER-ENCODE-PLAN.md` §1j. (f7064414)
 
 
 - **The PD0 -> PD1 subresolution leak does not exist — refuted at tier 1, and
@@ -3907,10 +3907,10 @@ Crates are not published to crates.io yet — depend by git.
   parallelism: archmage token disabling is process-wide, so a sibling
   permutation test could move it onto the scalar arm. It now holds
   `lock_token_testing`, and 31 further dsp tests pin their tier the same way
-  (d807fa0fe). No bitstream impact — every consumer reads only scan positions
+  (1ae2e9b4f). No bitstream impact — every consumer reads only scan positions
   below `eob`.
 - `perf_report` example declared `required-features = ["std"]`; a bare
-  `cargo test -p zenav1-svt-dsp` previously failed to build it (f319ec298).
+  `cargo test -p zenav1-svt-dsp` previously failed to build it (8bf8ffe17).
 
 ## Earlier history
 
