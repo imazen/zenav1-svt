@@ -29,7 +29,7 @@ zenpixels = { workspace = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
-zenavif-serialize = { version = "0.2.0", git = "https://github.com/imazen/zenavif", rev = "98c8a5011e1ac573770a8889a8b5a4a68587de90", optional = true }
+zenavif-serialize = { version = "0.2.0", git = "https://github.com/imazen/zenavif", rev = "b9b89fd49d7f3173cf4bc79b7172b17546adac6e", optional = true }
 
 [dev-dependencies]
 # PNG decode for the real-image identity harness (examples/identity_run/

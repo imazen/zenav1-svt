@@ -19,3 +19,6 @@ avx512 = ["zenav1-svt/avx512"]
 
 [dev-dependencies]
 png = "0.18"
+
+[lints]
+workspace = true

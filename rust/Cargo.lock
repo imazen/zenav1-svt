@@ -1206,7 +1206,7 @@ dependencies = [
 [[package]]
 name = "zenavif-serialize"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenavif?rev=98c8a5011e1ac573770a8889a8b5a4a68587de90#98c8a5011e1ac573770a8889a8b5a4a68587de90"
+source = "git+https://github.com/imazen/zenavif?rev=b9b89fd49d7f3173cf4bc79b7172b17546adac6e#b9b89fd49d7f3173cf4bc79b7172b17546adac6e"
 dependencies = [
  "arrayvec",
  "whereat",

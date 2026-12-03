@@ -1,7 +1,10 @@
 pub mod svtav1
+pub use svtav1::enough
 pub use svtav1::zenpixels
 pub mod svtav1::avif
+pub use svtav1::avif::FilmGrainConfig
 pub use svtav1::avif::ForkConfig
+pub use svtav1::avif::MetadataType
 pub use svtav1::avif::NativePreset
 pub use svtav1::avif::SvtReference
 pub use svtav1::avif::SvtTune
@@ -55,7 +58,7 @@ impl core::marker::Unpin for svtav1::avif::EncodeError
 impl core::marker::UnsafeUnpin for svtav1::avif::EncodeError
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::EncodeError
 impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::EncodeError
-pub enum svtav1::avif::EncodingPolicy
+#[non_exhaustive] pub enum svtav1::avif::EncodingPolicy
 pub svtav1::avif::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
 pub svtav1::avif::EncodingPolicy::Zen
 impl svtav1::policy::EncodingPolicy
@@ -76,6 +79,44 @@ impl core::marker::Unpin for svtav1::policy::EncodingPolicy
 impl core::marker::UnsafeUnpin for svtav1::policy::EncodingPolicy
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::EncodingPolicy
 impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::EncodingPolicy
+#[non_exhaustive] pub enum svtav1::avif::Speed
+pub svtav1::avif::Speed::Avif(u8)
+pub svtav1::avif::Speed::Effort(svtav1::policy::Effort)
+pub svtav1::avif::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+impl svtav1::policy::Speed
+pub const svtav1::policy::Speed::BALANCED: Self
+pub const svtav1::policy::Speed::DEFAULT: Self
+pub const svtav1::policy::Speed::FASTEST: Self
+pub const svtav1::policy::Speed::RESEARCH: Self
+pub const svtav1::policy::Speed::SLOWEST: Self
+pub const fn svtav1::policy::Speed::avif(u8) -> Self
+pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
+pub const fn svtav1::policy::Speed::preset(i8) -> core::option::Option<Self>
+pub const fn svtav1::policy::Speed::requested_effort(self) -> core::option::Option<svtav1::policy::Effort>
+pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+impl core::clone::Clone for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::clone(&self) -> Self
+impl core::cmp::PartialEq for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
+impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
+impl core::convert::From<u8> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(u8) -> Self
+impl core::default::Default for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::default() -> Self
+impl core::fmt::Debug for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for svtav1::policy::Speed
+impl core::marker::StructuralPartialEq for svtav1::policy::Speed
+impl core::marker::Freeze for svtav1::policy::Speed
+impl core::marker::Send for svtav1::policy::Speed
+impl core::marker::Sync for svtav1::policy::Speed
+impl core::marker::Unpin for svtav1::policy::Speed
+impl core::marker::UnsafeUnpin for svtav1::policy::Speed
+impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Speed
+impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Speed
 #[non_exhaustive] pub enum svtav1::avif::StillInputFormat
 pub svtav1::avif::StillInputFormat::Monochrome
 pub svtav1::avif::StillInputFormat::Yuv420
@@ -96,7 +137,7 @@ impl core::marker::Unpin for svtav1::avif::StillInputFormat
 impl core::marker::UnsafeUnpin for svtav1::avif::StillInputFormat
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::StillInputFormat
 impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::StillInputFormat
-pub enum svtav1::avif::StillSuitability
+#[non_exhaustive] pub enum svtav1::avif::StillSuitability
 pub svtav1::avif::StillSuitability::Uncalibrated
 impl core::clone::Clone for svtav1::policy::StillSuitability
 pub fn svtav1::policy::StillSuitability::clone(&self) -> Self
@@ -116,6 +157,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::StillSuitabilit
 impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::StillSuitability
 pub struct svtav1::avif::AvifEncoder
 impl svtav1::avif::AvifEncoder
+pub const fn svtav1::avif::AvifEncoder::bit_depth(&self) -> u8
 pub fn svtav1::avif::AvifEncoder::chroma_subsampling(&self) -> svtav1::avif::ChromaSubsampling
 pub fn svtav1::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
 pub fn svtav1::avif::AvifEncoder::encode_planar(&self, &zenpixels::buffer::PlanarView<'_>) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
@@ -126,34 +168,37 @@ pub fn svtav1::avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8]
 pub fn svtav1::avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
 pub fn svtav1::avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
+pub const fn svtav1::avif::AvifEncoder::lossless(&self) -> bool
 pub fn svtav1::avif::AvifEncoder::new() -> Self
+pub const fn svtav1::avif::AvifEncoder::quality(&self) -> f32
 pub fn svtav1::avif::AvifEncoder::quality_to_qp_static(f32) -> u8
 pub fn svtav1::avif::AvifEncoder::reference(&self) -> svtav1_encoder::reference::SvtReference
 pub fn svtav1::avif::AvifEncoder::resolve_still_policy(&self) -> core::result::Result<svtav1::policy::ResolvedStillPolicy, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::resolved_native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub const fn svtav1::avif::AvifEncoder::speed(&self) -> svtav1::policy::Speed
 pub fn svtav1::avif::AvifEncoder::tune(&self) -> svtav1_encoder::tune::SvtTune
 pub fn svtav1::avif::AvifEncoder::validate_configuration(&self) -> core::result::Result<(), svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::validate_configuration_for_input(&self, u32, u32, svtav1::avif::StillInputFormat) -> core::result::Result<(), svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::with_bit_depth(self, u8) -> Self
 pub fn svtav1::avif::AvifEncoder::with_bt2020_hlg(self) -> Self
 pub fn svtav1::avif::AvifEncoder::with_bt2020_pq(self) -> Self
+pub fn svtav1::avif::AvifEncoder::with_bt709(self) -> Self
 pub fn svtav1::avif::AvifEncoder::with_chroma_subsampling(self, svtav1::avif::ChromaSubsampling) -> Self
 pub fn svtav1::avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn svtav1::avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
 pub fn svtav1::avif::AvifEncoder::with_display_p3(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_effort(self, svtav1::policy::Effort) -> Self
 pub fn svtav1::avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
 pub fn svtav1::avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
 pub fn svtav1::avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
 pub fn svtav1::avif::AvifEncoder::with_lossless(self, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_metadata(self, svtav1_encoder::port_entropy_inter::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_native_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
+pub fn svtav1::avif::AvifEncoder::with_metadata(self, svtav1_types::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
 pub fn svtav1::avif::AvifEncoder::with_num_threads(self, core::option::Option<usize>) -> Self
 pub fn svtav1::avif::AvifEncoder::with_policy(self, svtav1::policy::EncodingPolicy) -> Self
 pub fn svtav1::avif::AvifEncoder::with_qm(self, bool) -> Self
 pub fn svtav1::avif::AvifEncoder::with_quality(self, f32) -> Self
 pub fn svtav1::avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
-pub fn svtav1::avif::AvifEncoder::with_speed(self, u8) -> Self
+pub fn svtav1::avif::AvifEncoder::with_speed(self, impl core::convert::Into<svtav1::policy::Speed>) -> Self
+pub fn svtav1::avif::AvifEncoder::with_srgb(self) -> Self
 pub fn svtav1::avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self
 pub fn svtav1::avif::AvifEncoder::with_timeout(self, core::time::Duration) -> Self
 pub fn svtav1::avif::AvifEncoder::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
@@ -180,6 +225,8 @@ impl core::clone::Clone for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::clone(&self) -> Self
 impl core::cmp::PartialEq for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
 impl core::fmt::Debug for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for svtav1::policy::Effort
@@ -207,12 +254,13 @@ impl core::marker::Unpin for svtav1::avif::EncodedAvif
 impl core::marker::UnsafeUnpin for svtav1::avif::EncodedAvif
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::EncodedAvif
 impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::EncodedAvif
-pub struct svtav1::avif::ResolvedStillPolicy
+#[non_exhaustive] pub struct svtav1::avif::ResolvedStillPolicy
 pub svtav1::avif::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
 pub svtav1::avif::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
 pub svtav1::avif::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
 pub svtav1::avif::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
 pub svtav1::avif::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
+pub svtav1::avif::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
 pub svtav1::avif::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
 pub svtav1::avif::ResolvedStillPolicy::version: u32
 impl core::clone::Clone for svtav1::policy::ResolvedStillPolicy
@@ -260,7 +308,7 @@ pub use svtav1::pipeline::SvtHdrMode
 pub use svtav1::pipeline::SvtReference
 pub use svtav1::pipeline::compute_seq_level_idx
 pub mod svtav1::policy
-pub enum svtav1::policy::EncodingPolicy
+#[non_exhaustive] pub enum svtav1::policy::EncodingPolicy
 pub svtav1::policy::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
 pub svtav1::policy::EncodingPolicy::Zen
 impl svtav1::policy::EncodingPolicy
@@ -281,7 +329,45 @@ impl core::marker::Unpin for svtav1::policy::EncodingPolicy
 impl core::marker::UnsafeUnpin for svtav1::policy::EncodingPolicy
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::EncodingPolicy
 impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::EncodingPolicy
-pub enum svtav1::policy::StillSuitability
+#[non_exhaustive] pub enum svtav1::policy::Speed
+pub svtav1::policy::Speed::Avif(u8)
+pub svtav1::policy::Speed::Effort(svtav1::policy::Effort)
+pub svtav1::policy::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+impl svtav1::policy::Speed
+pub const svtav1::policy::Speed::BALANCED: Self
+pub const svtav1::policy::Speed::DEFAULT: Self
+pub const svtav1::policy::Speed::FASTEST: Self
+pub const svtav1::policy::Speed::RESEARCH: Self
+pub const svtav1::policy::Speed::SLOWEST: Self
+pub const fn svtav1::policy::Speed::avif(u8) -> Self
+pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
+pub const fn svtav1::policy::Speed::preset(i8) -> core::option::Option<Self>
+pub const fn svtav1::policy::Speed::requested_effort(self) -> core::option::Option<svtav1::policy::Effort>
+pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+impl core::clone::Clone for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::clone(&self) -> Self
+impl core::cmp::PartialEq for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
+impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
+impl core::convert::From<u8> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(u8) -> Self
+impl core::default::Default for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::default() -> Self
+impl core::fmt::Debug for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for svtav1::policy::Speed
+impl core::marker::StructuralPartialEq for svtav1::policy::Speed
+impl core::marker::Freeze for svtav1::policy::Speed
+impl core::marker::Send for svtav1::policy::Speed
+impl core::marker::Sync for svtav1::policy::Speed
+impl core::marker::Unpin for svtav1::policy::Speed
+impl core::marker::UnsafeUnpin for svtav1::policy::Speed
+impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Speed
+impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Speed
+#[non_exhaustive] pub enum svtav1::policy::StillSuitability
 pub svtav1::policy::StillSuitability::Uncalibrated
 impl core::clone::Clone for svtav1::policy::StillSuitability
 pub fn svtav1::policy::StillSuitability::clone(&self) -> Self
@@ -308,6 +394,8 @@ impl core::clone::Clone for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::clone(&self) -> Self
 impl core::cmp::PartialEq for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
+pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
 impl core::fmt::Debug for svtav1::policy::Effort
 pub fn svtav1::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for svtav1::policy::Effort
@@ -319,12 +407,13 @@ impl core::marker::Unpin for svtav1::policy::Effort
 impl core::marker::UnsafeUnpin for svtav1::policy::Effort
 impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Effort
 impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Effort
-pub struct svtav1::policy::ResolvedStillPolicy
+#[non_exhaustive] pub struct svtav1::policy::ResolvedStillPolicy
 pub svtav1::policy::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
 pub svtav1::policy::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
 pub svtav1::policy::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
 pub svtav1::policy::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
 pub svtav1::policy::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
+pub svtav1::policy::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
 pub svtav1::policy::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
 pub svtav1::policy::ResolvedStillPolicy::version: u32
 impl core::clone::Clone for svtav1::policy::ResolvedStillPolicy

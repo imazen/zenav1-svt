@@ -18,3 +18,5 @@ cc = "1.2.67"
 # exception to the workspace-wide `unsafe_code = "forbid"`: it exists solely to
 # call into the C reference implementation for differential testing and is never
 # part of a shipped artifact (`publish = false`, dev-dependency only).
+[lints.rust]
+unsafe_code = "allow"

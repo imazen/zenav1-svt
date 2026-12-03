@@ -24,14 +24,18 @@
 #[path = "animation.rs"]
 pub mod animation;
 
-pub use crate::policy::{Effort, EncodingPolicy, ResolvedStillPolicy, StillSuitability};
+pub use crate::policy::{Effort, EncodingPolicy, ResolvedStillPolicy, Speed, StillSuitability};
 /// `__expert`: fixed per-plane chroma delta-q; see
 /// [`AvifEncoder::with_chroma_q_override`].
 #[cfg(feature = "__expert")]
 pub use svtav1_encoder::chroma_q::ChromaQOverride;
 /// Explicit, uncalibrated Zen experiments for the region beyond native −1.
 pub use svtav1_encoder::enhancements::{ZenEnhancement, ZenEnhancements};
+/// C film-grain estimation and synthesis configuration accepted by [`AvifEncoder::with_film_grain`].
+pub use svtav1_encoder::film_grain_config::FilmGrainConfig;
 pub use svtav1_encoder::fork_config::ForkConfig;
+/// Raw AV1 metadata OBU payload kind accepted by [`AvifEncoder::with_metadata`].
+pub use svtav1_encoder::pipeline::MetadataType;
 /// Pinned C source identity, separate from speed and policy.
 pub use svtav1_encoder::reference::SvtReference;
 /// Checked C preset domain, including research -1.
@@ -156,11 +160,9 @@ impl core::error::Error for EncodeError {}
 pub struct AvifEncoder {
     /// Quality level (1.0-100.0). Higher = better quality, larger file.
     quality: f32,
-    /// Speed (1-10), mapped to still-image presets 0-9.
-    speed: u8,
-    native_preset: Option<NativePreset>,
+    /// Algebraic speed/preset/effort selector (default `Speed::Avif(6)`).
+    speed: Speed,
     policy: Option<EncodingPolicy>,
-    effort: Option<Effort>,
     reference: SvtReference,
     enhancements: ZenEnhancements,
     /// Bit depth (8, 10, or 12).
@@ -213,10 +215,8 @@ impl AvifEncoder {
     pub fn new() -> Self {
         Self {
             quality: 75.0,
-            speed: 6,
-            native_preset: None,
+            speed: Speed::DEFAULT,
             policy: None,
-            effort: None,
             reference: SvtReference::Mainline431,
             enhancements: ZenEnhancements::default(),
             bit_depth: 8,
@@ -260,11 +260,7 @@ impl AvifEncoder {
     /// emitted after the sequence header on a key frame; ITU-T T.35 is emitted
     /// before a shown frame header. Payload bytes are carried verbatim and are
     /// not interpreted by the encoder.
-    pub fn with_metadata(
-        mut self,
-        ty: svtav1_encoder::pipeline::MetadataType,
-        payload: impl Into<Vec<u8>>,
-    ) -> Self {
+    pub fn with_metadata(mut self, ty: MetadataType, payload: impl Into<Vec<u8>>) -> Self {
         self.metadata.push(svtav1_encoder::pipeline::OwnedMetadata {
             ty,
             payload: payload.into(),
@@ -324,6 +320,16 @@ impl AvifEncoder {
         self.with_color_space(12, 13, 1, false)
     }
 
+    /// Set sRGB color space (`BT.709` primaries, sRGB transfer, `BT.709` matrix, limited range).
+    pub fn with_srgb(self) -> Self {
+        self.with_color_space(1, 13, 1, false)
+    }
+
+    /// Set BT.709 color space (BT.709 primaries, transfer, and matrix, limited range).
+    pub fn with_bt709(self) -> Self {
+        self.with_color_space(1, 1, 1, false)
+    }
+
     /// Set BT.2020 with PQ transfer (HDR10).
     pub fn with_bt2020_pq(self) -> Self {
         self.with_color_space(9, 16, 9, false)
@@ -375,36 +381,36 @@ impl AvifEncoder {
         self
     }
 
-    /// Set the speed preset (1-10).
+    /// Return the configured quality level (1.0-100.0).
+    pub const fn quality(&self) -> f32 {
+        self.quality
+    }
+
+    /// Set the encoder speed using any supported [`Speed`] representation:
     ///
-    /// Maps to still-image presets: 1 -> preset 0, 10 -> preset 9. A value
-    /// outside 1-10 is refused by validation, not clamped.
-    /// Replaces an earlier [`Self::with_native_preset`] selection.
-    pub fn with_speed(mut self, speed: u8) -> Self {
-        self.speed = speed;
-        self.native_preset = None;
-        self.effort = None;
+    /// - `u8` (`1..=10`; higher = faster: `.with_speed(6)`, default `6`; out-of-range
+    ///   values are refused at validation, not clamped)
+    /// - [`NativePreset`] (`-3..=13`; lower = slower: `.with_speed(NativePreset::RESEARCH)`,
+    ///   all-intra presets `> 9` clamp to `9`)
+    /// - [`Effort`] (`0.0..=1.0`; higher = slower: `.with_speed(Effort::new(0.8)?)`)
+    /// - [`Speed`] constants (`Speed::FASTEST`, `Speed::BALANCED`, `Speed::SLOWEST`,
+    ///   `Speed::RESEARCH`)
+    ///
+    /// ```
+    /// use svtav1::avif::{AvifEncoder, NativePreset, Speed};
+    /// let enc = AvifEncoder::new().with_speed(NativePreset::RESEARCH);
+    /// assert_eq!(enc.resolved_native_preset().value(), -1);
+    /// assert_eq!(enc.with_speed(6).resolved_native_preset().value(), 7);
+    /// assert_eq!(AvifEncoder::new().with_speed(Speed::SLOWEST).resolved_native_preset().value(), 0);
+    /// ```
+    pub fn with_speed(mut self, speed: impl Into<Speed>) -> Self {
+        self.speed = speed.into();
         self
     }
 
-    /// Select a native preset, including [`NativePreset::RESEARCH`] (-1).
-    ///
-    /// Replaces the speed mapping. As in C's all-intra configuration, native
-    /// presets above 9 resolve to 9. [`Self::resolved_native_preset`] reports
-    /// the preset used by every encoding entry point.
-    ///
-    /// This selects native search controls; it does not enable Zen enhancements
-    /// or establish a strict parity guarantee for every input and setting.
-    ///
-    /// ```
-    /// use svtav1::avif::{AvifEncoder, NativePreset};
-    /// let encoder = AvifEncoder::new().with_native_preset(NativePreset::RESEARCH);
-    /// assert_eq!(encoder.resolved_native_preset().value(), -1);
-    /// ```
-    pub fn with_native_preset(mut self, preset: NativePreset) -> Self {
-        self.native_preset = Some(preset);
-        self.effort = None;
-        self
+    /// Return the configured [`Speed`] selector.
+    pub const fn speed(&self) -> Speed {
+        self.speed
     }
 
     /// Apply an explicit policy. Later conflicting reference/experiment setters
@@ -417,14 +423,6 @@ impl AvifEncoder {
         self
     }
 
-    /// Resolve checked effort through the versioned native bucket table.
-    /// Replaces a previous speed/native selection; no adaptive bundle is implied.
-    pub fn with_effort(mut self, effort: Effort) -> Self {
-        self.effort = Some(effort);
-        self.native_preset = None;
-        self
-    }
-
     /// Query effective policy and calibration availability without encoding.
     pub fn resolve_still_policy(&self) -> Result<ResolvedStillPolicy, EncodeError> {
         self.validate_configuration()?;
@@ -432,7 +430,8 @@ impl AvifEncoder {
             version: 1,
             policy: self.policy,
             reference: self.reference,
-            requested_effort: self.effort,
+            requested_speed: self.speed,
+            requested_effort: self.speed.requested_effort(),
             native_preset: self.resolved_native_preset(),
             enhancements: self.enhancements,
             suitability: StillSuitability::Uncalibrated,
@@ -466,14 +465,12 @@ impl AvifEncoder {
 
     /// The effective native preset after still-image canonicalization.
     pub fn resolved_native_preset(&self) -> NativePreset {
-        if let Some(effort) = self.effort {
-            return effort.native_preset();
-        }
-        let value = self.native_preset.map_or_else(
-            || Self::speed_to_preset(self.speed) as i8,
-            NativePreset::value,
-        );
-        NativePreset::new(value.min(9)).expect("checked preset remains in -1..=9")
+        self.speed.resolved_native_preset()
+    }
+
+    /// Return the configured bit depth (`8` or `10` are encodable).
+    pub const fn bit_depth(&self) -> u8 {
+        self.bit_depth
     }
 
     /// Set the bit depth. **8 and 10 are the only encodable depths**; every
@@ -516,10 +513,7 @@ impl AvifEncoder {
 
     /// Configure C film-grain estimation or a supplied grain table.
     /// Validated when encoding; supported on 8/10-bit 4:2:0 inputs.
-    pub fn with_film_grain(
-        mut self,
-        config: svtav1_encoder::film_grain_config::FilmGrainConfig,
-    ) -> Self {
+    pub fn with_film_grain(mut self, config: FilmGrainConfig) -> Self {
         self.film_grain = config;
         self
     }
@@ -608,6 +602,11 @@ impl AvifEncoder {
         self
     }
 
+    /// Whether coded-lossless encoding is requested.
+    pub const fn lossless(&self) -> bool {
+        self.lossless
+    }
+
     /// Set the chroma subsampling format.
     pub fn with_chroma_subsampling(mut self, cs: ChromaSubsampling) -> Self {
         self.chroma_subsampling = cs;
@@ -637,21 +636,6 @@ impl AvifEncoder {
         let clamped = quality.clamp(1.0, 100.0);
         let qp = 63.0 - (clamped - 1.0) * 63.0 / 99.0;
         (qp.round() as u8).min(63)
-    }
-
-    /// Map speed (1-10) to SVT-AV1 preset (0-9).
-    ///
-    /// Speed 1 -> preset 0 (slowest/best), speed 10 -> preset 9 (fastest).
-    ///
-    /// The result is clamped to M9 because C remaps every all-intra preset
-    /// above M9 down to M9 (`enc_handle.c:4416-4419`) — a still encoded at
-    /// "preset 13" in C IS an M9 encode, so letting this map reach 10..13
-    /// would only diverge from the encoder it mirrors.
-    fn speed_to_preset(speed: u8) -> u8 {
-        let clamped = speed.clamp(1, 10);
-        // Map 1..=10 to 0..=13, then apply C's all-intra M9 clamp.
-        let preset = ((clamped as u32 - 1) * 13 + 4) / 9;
-        (preset as u8).min(9)
     }
 
     /// Build the `EncodePipeline` every entry point shares, at the image's
@@ -1301,9 +1285,11 @@ impl AvifEncoder {
                 quality: self.quality,
             });
         }
-        if !(1..=10).contains(&self.speed) {
+        if let Speed::Avif(s) = self.speed
+            && !(1..=10).contains(&s)
+        {
             return Err(EncodeError::UnsupportedConfig(
-                "speed must be between 1 and 10 (use with_native_preset for C's preset scale)",
+                "speed must be between 1 and 10 (use Speed::Preset for SVT-AV1's native preset scale)",
             ));
         }
         Ok(())

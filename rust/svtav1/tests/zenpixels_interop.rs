@@ -223,7 +223,7 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
 
     let enc10 = AvifEncoder::new()
         .with_bit_depth(10)
-        .with_native_preset(NativePreset::new(6).unwrap());
+        .with_speed(NativePreset::new(6).unwrap());
     let encoded_420 = enc10.encode_planar(&view_420).unwrap();
 
     let y_tight_pv = PlaneView::from_samples(&y, w as u32, h as u32, y_fmt).unwrap();
@@ -282,7 +282,7 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
     let enc10_ratchet444 = AvifEncoder::new()
         .with_reference(SvtReference::Ratchet)
         .with_bit_depth(10)
-        .with_native_preset(NativePreset::new(8).unwrap())
+        .with_speed(NativePreset::new(8).unwrap())
         .with_chroma_subsampling(ChromaSubsampling::Yuv444);
     let r444 = enc10_ratchet444.encode_planar(&view_444).unwrap();
     assert_eq!(r444.bit_depth, 10);
@@ -1155,7 +1155,7 @@ fn avif_encoder_builders_getters_and_planar_validation() {
     // Effort, policy resolution, reference, enhancement, tune, fork, qm, variance boost, film grain
     let effort = Effort::new(0.5).unwrap();
     let cfg = AvifEncoder::new()
-        .with_effort(effort)
+        .with_speed(effort)
         .with_reference(SvtReference::Ratchet)
         .with_enhancement(ZenEnhancement::DeepSearch)
         .with_qm(true)
@@ -1183,7 +1183,7 @@ fn avif_encoder_builders_getters_and_planar_validation() {
     // Mainline preset < -1 refusal
     let bad_mainline = AvifEncoder::new()
         .with_reference(SvtReference::Mainline431)
-        .with_native_preset(NativePreset::new(-2).unwrap());
+        .with_speed(NativePreset::new(-2).unwrap());
     assert!(matches!(
         bad_mainline.validate_configuration(),
         Err(EncodeError::UnsupportedConfig(_))
@@ -1215,7 +1215,7 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_reference(SvtReference::Ratchet)
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
         .with_bit_depth(10)
-        .with_native_preset(NativePreset::new(9).unwrap());
+        .with_speed(NativePreset::new(9).unwrap());
     assert!(matches!(
         ratchet_10_444_p9.validate_configuration(),
         Err(EncodeError::UnsupportedConfig(_))

@@ -116,11 +116,13 @@ pub(super) fn cs_find_average_neon(
 /// drain to `i64` every `rows_per_drain` rows (computed from the width, and
 /// `>= 8` at this bound). Real callers are bounded by
 /// `RESTORATION_UNITSIZE_MAX * 3 / 2 = 384` on both axes.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(super) const CS_MAX_DIM: usize = 32_000;
 
 /// Which regions the C-shape arms take (the rest go to the scalar core):
 /// C's two window sizes only (`compute_stats_win{5,7}`), non-empty, and
 /// inside [`CS_MAX_DIM`] on both axes.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(super) fn cs_accepts(wiener_win: usize, width: usize, height: usize) -> bool {
     (wiener_win == WIENER_WIN || wiener_win == WIENER_WIN_CHROMA)
         && width != 0
@@ -145,6 +147,7 @@ pub(super) fn cs_accepts(wiener_win: usize, width: usize, height: usize) -> bool
 ///   column-shift deltas (steps 3-4) touch; transposing them once turns
 ///   C's scalar `_mm256_insert_epi16` column gathers into the same masked
 ///   madd dot the rest of the kernel uses.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(super) struct CsGeom {
     pub(super) width: usize,
     pub(super) height: usize,
@@ -156,6 +159,7 @@ pub(super) struct CsGeom {
     pub(super) ts: usize,
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl CsGeom {
     pub(super) fn new(wiener_win: usize, width: usize, height: usize) -> Self {
         let hw = wiener_win >> 1;
@@ -186,6 +190,7 @@ impl CsGeom {
 /// plus the transposed edge strips. Plain scalar code — LLVM vectorises the
 /// subtract; it is one pass over the region against the kernel's ~134
 /// multiply-accumulates per pixel.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn cs_prepare(
@@ -243,6 +248,7 @@ pub(super) fn cs_prepare(
 
 /// Mirror the upper triangle of `H` into the lower — C's
 /// `diagonal_copy_stats_avx2` (`pickrst_avx2.c:685`).
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(super) fn cs_mirror(win2: usize, h: &mut [i64]) {
     for k in 0..win2 {
         for l in (k + 1)..win2 {
@@ -308,6 +314,7 @@ pub(super) fn cs_mirror(win2: usize, h: &mut [i64]) {
 /// dot with `s` needs nothing; every other dot ANDs ONE operand with a lane
 /// mask (the other operand's lanes there are whatever the padding holds,
 /// times zero). Same along the height for the transposed strips.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 macro_rules! cs_kernel {
     ($tok:expr, $W:literal, $g:expr, $d:expr, $s:expr, $t:expr, $m:expr, $h:expr;
      $load:ident, $and:ident, $zero:ident, $madd:ident, $msub:ident, $reduce:ident, $mask:ident) => {{
@@ -512,6 +519,7 @@ macro_rules! cs_kernel {
 
 /// The first `n` 16-lane chunks of `p`, as an exact-length slice so the
 /// kernel's `[c]` indexing under `for c in 0..n` carries no bounds check.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 pub(super) fn cs_chunks(p: &[i16], n: usize) -> &[[i16; 16]] {
     &p[..n * 16].as_chunks::<16>().0[..n]
@@ -586,6 +594,7 @@ pub(super) fn compute_stats_impl_neon(
 /// buffer returns to the thread slot on drop even on an early return; if the
 /// slot is already borrowed (re-entrancy, which does not happen today) the
 /// guard owns a fresh allocation instead of panicking.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(super) struct StatsScratch {
     pub(super) buf: alloc::vec::Vec<i16>,
     pub(super) dlen: usize,
@@ -594,12 +603,13 @@ pub(super) struct StatsScratch {
     pub(super) pooled: bool,
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "std"))]
 std::thread_local! {
     static STATS_SCRATCH: core::cell::RefCell<alloc::vec::Vec<i16>> =
         const { core::cell::RefCell::new(alloc::vec::Vec::new()) };
 }
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl StatsScratch {
     pub(super) fn take3(dlen: usize, slen: usize, tlen: usize) -> Self {
         let need = dlen + slen + tlen;
@@ -637,7 +647,7 @@ impl StatsScratch {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "std"))]
 impl Drop for StatsScratch {
     fn drop(&mut self) {
         if self.pooled {

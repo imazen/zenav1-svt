@@ -234,7 +234,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/avif.rs` | parity policy conflicts with selected reference |
 | `svtav1/src/avif.rs` | pixel buffer is shorter than (height - 1) * stride + width |
 | `svtav1/src/avif.rs` | raw input format must match the configured chroma subsampling |
-| `svtav1/src/avif.rs` | speed must be between 1 and 10 (use with_native_preset for C's preset scale) |
+| `svtav1/src/avif.rs` | speed must be between 1 and 10 (use Speed::Preset for SVT-AV1's native preset scale) |
 | `svtav1/src/avif.rs` | stride is smaller than the width (rows would overlap) |
 | `svtav1/src/avif.rs` | strided chroma plane size overflows usize |
 | `svtav1/src/avif.rs` | strided pixel buffer size overflows usize |
