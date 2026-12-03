@@ -1140,6 +1140,7 @@ dependencies = [
  "zenavif-parse",
  "zenavif-serialize",
  "zengif",
+ "zenpixels 0.5.0",
 ]
 
 [[package]]
@@ -1174,6 +1175,7 @@ dependencies = [
  "zenav1-svt-cref",
  "zenav1-svt-dsp",
  "zenav1-svt-types",
+ "zenpixels 0.5.0",
 ]
 
 [[package]]
@@ -1182,6 +1184,7 @@ version = "0.1.0"
 dependencies = [
  "enough",
  "whereat",
+ "zenpixels 0.5.0",
 ]
 
 [[package]]
@@ -1232,7 +1235,7 @@ dependencies = [
  "almost-enough",
  "enough",
  "whereat",
- "zenpixels",
+ "zenpixels 0.2.16",
 ]
 
 [[package]]
@@ -1249,7 +1252,7 @@ dependencies = [
  "rgb",
  "thiserror",
  "whereat",
- "zenpixels",
+ "zenpixels 0.2.16",
 ]
 
 [[package]]
@@ -1257,6 +1260,16 @@ name = "zenpixels"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5851fd39b312749a3c367a0cd3522bd95d43276cfa613e9c18df748447cef3a8"
+dependencies = [
+ "bytemuck",
+ "whereat",
+]
+
+[[package]]
+name = "zenpixels"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5805966a788263fabc9324acc8512472b281959206770bb739b3f8da2426590"
 dependencies = [
  "bytemuck",
  "whereat",

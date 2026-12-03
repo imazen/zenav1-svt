@@ -33,3 +33,4 @@ mod real_encode;
 mod still_paths;
 mod thread_determinism;
 mod video_paths;
+mod zenpixels_interop;

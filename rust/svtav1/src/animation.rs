@@ -58,7 +58,7 @@ impl Keyframes {
     /// `GopStructure::is_key_frame`.
     fn is_key(self, index: usize) -> bool {
         let n = self.intra_period() as usize;
-        index % n == 0
+        index.is_multiple_of(n)
     }
 }
 
@@ -161,6 +161,149 @@ pub struct MonochromeAnimationFrame<'a, T = u8> {
 pub struct AnimationTiming {
     /// Ticks per second, strictly positive.
     pub timescale: u32,
+}
+
+/// One planar animation frame backed by a borrowed [`zenpixels::PlanarView`].
+///
+/// Accepts monochrome (`[Y]`) or 4:2:0 (`[Y, Cb, Cr]`), optionally paired with
+/// a full-resolution `PlaneRole::Alpha` plane, at 8-bit (`U8` + `Full`) or
+/// 10-bit (`U16` + `U10_LSB`), with arbitrary per-plane strides.
+pub struct PlanarAnimationFrame<'a> {
+    pub view: zenpixels::PlanarView<'a>,
+    /// Duration in the animation's timescale ticks, strictly positive.
+    pub duration: u32,
+}
+
+trait PlanarAnimationSample: zenpixels::StorageSample {
+    const PACKING: zenpixels::BitPacking;
+}
+impl PlanarAnimationSample for u8 {
+    const PACKING: zenpixels::BitPacking = zenpixels::BitPacking::Full;
+}
+impl PlanarAnimationSample for u16 {
+    const PACKING: zenpixels::BitPacking = zenpixels::BitPacking::U10_LSB;
+}
+
+fn build_plane_view<'a, S: PlanarAnimationSample>(
+    samples: &'a [S],
+    role: zenpixels::PlaneRole,
+    width: u32,
+    height: u32,
+    stride: usize,
+    sub_420: bool,
+) -> Result<zenpixels::PlaneView<'a>, zenpixels::At<zenpixels::BufferError>> {
+    let mut fmt = zenpixels::PlaneFormat::new(role, S::SAMPLE_TYPE)
+        .try_with_packing(S::PACKING)
+        .expect("static packing matches StorageSample");
+    if sub_420 {
+        fmt = fmt.with_subsampling_420();
+    }
+    zenpixels::PlaneView::from_samples_strided(
+        samples,
+        width,
+        height,
+        zenpixels::SampleStride(stride),
+        fmt,
+    )
+}
+
+impl<'a> AnimationFrame<'a, u8> {
+    /// Borrow the luma, chroma, and optional alpha planes as a validated
+    /// [`zenpixels::PlanarView`] (8-bit, 4:2:0, unknown chroma siting).
+    pub fn as_planar_view(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+        animation_frame_to_planar(self, width, height)
+    }
+}
+
+impl<'a> AnimationFrame<'a, u16> {
+    /// Borrow the 10-bit luma, chroma, and optional alpha planes as a
+    /// validated [`zenpixels::PlanarView`] ([`zenpixels::BitPacking::U10_LSB`],
+    /// 4:2:0, unknown chroma siting).
+    pub fn as_planar_view(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+        animation_frame_to_planar(self, width, height)
+    }
+}
+
+fn animation_frame_to_planar<'a, T: PlanarAnimationSample>(
+    frame: &AnimationFrame<'a, T>,
+    width: u32,
+    height: u32,
+) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+    use zenpixels::{PlanarView, PlaneRole};
+    let cw = width.div_ceil(2);
+    let ch = height.div_ceil(2);
+    let y = build_plane_view(frame.y, PlaneRole::Y, width, height, frame.y_stride, false)?;
+    let cb = build_plane_view(frame.u, PlaneRole::Cb, cw, ch, cw as usize, true)?;
+    let cr = build_plane_view(frame.v, PlaneRole::Cr, cw, ch, cw as usize, true)?;
+    match frame.alpha {
+        Some(alpha) => {
+            let a = build_plane_view(
+                alpha,
+                PlaneRole::Alpha,
+                width,
+                height,
+                width as usize,
+                false,
+            )?;
+            PlanarView::new(width, height, &[y, cb, cr, a])
+        }
+        None => PlanarView::new(width, height, &[y, cb, cr]),
+    }
+}
+
+impl<'a> MonochromeAnimationFrame<'a, u8> {
+    /// Borrow the grayscale and optional alpha planes as a validated
+    /// [`zenpixels::PlanarView`] (8-bit).
+    pub fn as_planar_view(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+        mono_frame_to_planar(self, width, height)
+    }
+}
+
+impl<'a> MonochromeAnimationFrame<'a, u16> {
+    /// Borrow the 10-bit grayscale and optional alpha planes as a validated
+    /// [`zenpixels::PlanarView`] ([`zenpixels::BitPacking::U10_LSB`]).
+    pub fn as_planar_view(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+        mono_frame_to_planar(self, width, height)
+    }
+}
+
+fn mono_frame_to_planar<'a, T: PlanarAnimationSample>(
+    frame: &MonochromeAnimationFrame<'a, T>,
+    width: u32,
+    height: u32,
+) -> Result<zenpixels::PlanarView<'a>, zenpixels::At<zenpixels::BufferError>> {
+    use zenpixels::{PlanarView, PlaneRole};
+    let y = build_plane_view(frame.y, PlaneRole::Y, width, height, frame.y_stride, false)?;
+    match frame.alpha {
+        Some(alpha) => {
+            let a = build_plane_view(
+                alpha,
+                PlaneRole::Alpha,
+                width,
+                height,
+                width as usize,
+                false,
+            )?;
+            PlanarView::new(width, height, &[y, a])
+        }
+        None => PlanarView::new(width, height, &[y]),
+    }
 }
 
 impl AvifEncoder {
@@ -363,43 +506,299 @@ impl AvifEncoder {
         }
     }
 
-    fn encode_animation_samples<T: AnimationSample>(
+    /// Encode an animated AVIF container from [`PlanarAnimationFrame`]s
+    /// (monochrome `[Y]` or 4:2:0 `[Y, Cb, Cr]`, with optional `PlaneRole::Alpha`).
+    ///
+    /// Supports 8-bit (`U8` + `Full`) and 10-bit (`U16` + `U10_LSB`) planes
+    /// with arbitrary per-plane strides across all planes, including alpha.
+    /// Effective CICP metadata (`color()`, `matrix_coefficients()`,
+    /// `effective_range()`) must agree across frames; when an alpha plane is
+    /// present, [`zenpixels::PlanarView::effective_alpha`] must agree across
+    /// frames, [`AlphaMode::Opaque`] omits the alpha track without reading
+    /// stored alpha samples, and non-opaque alpha must match
+    /// [`AnimationOptions::premultiplied_alpha`].
+    pub fn encode_animation_planar(
         &self,
-        frames: &[AnimationFrame<'_, T>],
-        width: u32,
-        height: u32,
+        frames: &[PlanarAnimationFrame<'_>],
         timing: AnimationTiming,
         options: &AnimationOptions,
-        chroma_420: bool,
     ) -> Result<Vec<u8>, EncodeError> {
-        self.validate_quality()?;
-        self.validate_inert_knobs(chroma_420)?;
-        if self.bit_depth != T::BIT_DEPTH {
+        use zenpixels::{AlphaMode, BitPacking, PlaneRole, SampleType};
+
+        if frames.is_empty() || timing.timescale == 0 {
+            return Err(EncodeError::InvalidDimensions {
+                width: 0,
+                height: 0,
+                reason: "animation needs at least one frame and a non-zero timescale",
+            });
+        }
+        let width = frames[0].view.width();
+        let height = frames[0].view.height();
+        let durations: Vec<u32> = frames.iter().map(|f| f.duration).collect();
+        let raw_alpha = frames[0].view.plane_by_role(PlaneRole::Alpha).is_some();
+        let first_alpha = frames[0].view.effective_alpha();
+        let encode_alpha = raw_alpha && first_alpha != Some(AlphaMode::Opaque);
+        self.validate_animation_common(width, height, &durations, encode_alpha, options)?;
+
+        let first_planes = frames[0].view.planes();
+        let expected_color_count = first_planes.len() - usize::from(raw_alpha);
+        let chroma_420 = match expected_color_count {
+            1 if frames[0].view.plane_by_role(PlaneRole::Y).is_some() => false,
+            3 if frames[0].view.plane_by_role(PlaneRole::Y).is_some()
+                && frames[0].view.plane_by_role(PlaneRole::Cb).is_some()
+                && frames[0].view.plane_by_role(PlaneRole::Cr).is_some() =>
+            {
+                true
+            }
+            _ => {
+                return Err(EncodeError::UnsupportedConfig(
+                    "encode_animation_planar accepts monochrome [Y] or 4:2:0 [Y, Cb, Cr] (+ optional Alpha)",
+                ));
+            }
+        };
+
+        let effective_cicp = self.effective_cicp_for_planar(&frames[0].view);
+        if effective_cicp.matrix_coefficients == 0 {
             return Err(EncodeError::UnsupportedConfig(
-                "animation input sample type must match the configured bit depth",
+                "Identity matrix_coefficients == 0 (including Cicp::SRGB) is unsupported on monochrome/4:2:0 AVIF animations",
             ));
         }
-        if frames.is_empty()
-            || timing.timescale == 0
-            || width == 0
-            || height == 0
-            || width > 65535
-            || height > 65535
-        {
+
+        if raw_alpha {
+            match (first_alpha, options.premultiplied_alpha) {
+                (Some(AlphaMode::Premultiplied), false) => {
+                    return Err(EncodeError::UnsupportedConfig(
+                        "PlanarView carries AlphaMode::Premultiplied; set AnimationOptions::premultiplied_alpha = true or convert to straight alpha",
+                    ));
+                }
+                (Some(AlphaMode::Straight | AlphaMode::Opaque), true) => {
+                    return Err(EncodeError::UnsupportedConfig(
+                        "AnimationOptions::premultiplied_alpha conflicts with non-premultiplied PlanarView alpha association",
+                    ));
+                }
+                _ => {}
+            }
+        }
+
+        for frame in frames {
+            let v = &frame.view;
+            if self.effective_cicp_for_planar(v) != effective_cicp {
+                return Err(EncodeError::UnsupportedConfig(
+                    "all animation frames must resolve to the same CICP color description",
+                ));
+            }
+            if raw_alpha && v.effective_alpha() != first_alpha {
+                return Err(EncodeError::UnsupportedConfig(
+                    "all animation frames must agree on alpha association mode",
+                ));
+            }
+            if v.width() != width || v.height() != height {
+                return Err(EncodeError::InvalidDimensions {
+                    width: v.width(),
+                    height: v.height(),
+                    reason: "all animation frames must have the same dimensions",
+                });
+            }
+            let frame_has_alpha = v.plane_by_role(PlaneRole::Alpha).is_some();
+            if frame_has_alpha != raw_alpha {
+                return Err(EncodeError::InvalidDimensions {
+                    width,
+                    height,
+                    reason: "animation frames must agree on alpha plane presence",
+                });
+            }
+            let color_count = v.planes().len() - usize::from(frame_has_alpha);
+            let is_420 = v.plane_by_role(PlaneRole::Cb).is_some()
+                && v.plane_by_role(PlaneRole::Cr).is_some()
+                && v.plane_by_role(PlaneRole::Y).is_some();
+            if color_count != expected_color_count || is_420 != chroma_420 {
+                return Err(EncodeError::UnsupportedConfig(
+                    "all animation frames must use the same monochrome or 4:2:0 layout",
+                ));
+            }
+            for p in v.planes() {
+                let role = p.format().role();
+                let allowed_role = match role {
+                    PlaneRole::Y => true,
+                    PlaneRole::Cb | PlaneRole::Cr => {
+                        if p.format().subsampling_divisors() != (2, 2) {
+                            return Err(EncodeError::UnsupportedConfig(
+                                "animated AVIF color tracks accept 4:2:0 or monochrome only",
+                            ));
+                        }
+                        true
+                    }
+                    PlaneRole::Alpha => {
+                        if p.format().subsampling_divisors() != (1, 1) {
+                            return Err(EncodeError::UnsupportedConfig(
+                                "animation alpha plane must be full-resolution (1, 1)",
+                            ));
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                if !allowed_role {
+                    return Err(EncodeError::UnsupportedConfig(
+                        "animation frame carries an unsupported plane role",
+                    ));
+                }
+                let sample = p.format().sample();
+                let packing = p.format().packing().canonicalize(sample);
+                match self.bit_depth {
+                    8 if sample == SampleType::U8 && packing == BitPacking::Full => {}
+                    10 if sample == SampleType::U16 && packing == BitPacking::U10_LSB => {
+                        if role != PlaneRole::Alpha || encode_alpha {
+                            for r in 0..p.height() {
+                                let row = p.row_as::<u16>(r).map_err(|_| {
+                                    EncodeError::InvalidDimensions {
+                                        width: p.width(),
+                                        height: p.height(),
+                                        reason: "u16 animation plane data must be aligned",
+                                    }
+                                })?;
+                                if row.iter().any(|&s| s >= 1024) {
+                                    return Err(EncodeError::UnsupportedConfig(
+                                        "animation sample exceeds the configured bit depth",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(EncodeError::UnsupportedConfig(
+                            "animation planar input sample type/packing must match configured bit depth (U8+Full or U16+U10_LSB)",
+                        ));
+                    }
+                }
+            }
+        }
+
+        let enc = self.clone().with_cicp(effective_cicp);
+        let encode_with_keyframes = |keyframes: Keyframes| -> Result<Vec<u8>, EncodeError> {
+            let (mut color, mut alpha) = enc.build_animation_pipelines(
+                width,
+                height,
+                timing,
+                &durations,
+                chroma_420,
+                encode_alpha,
+                keyframes,
+            );
+            let mut colors = Vec::with_capacity(frames.len());
+            let mut alphas = Vec::with_capacity(if encode_alpha { frames.len() } else { 0 });
+            for frame in frames {
+                let v = &frame.view;
+                let color_view = if chroma_420 {
+                    zenpixels::PlanarView::new(
+                        width,
+                        height,
+                        &[
+                            v.plane_by_role(PlaneRole::Y).unwrap(),
+                            v.plane_by_role(PlaneRole::Cb).unwrap(),
+                            v.plane_by_role(PlaneRole::Cr).unwrap(),
+                        ],
+                    )
+                } else {
+                    zenpixels::PlanarView::new(
+                        width,
+                        height,
+                        &[v.plane_by_role(PlaneRole::Y).unwrap()],
+                    )
+                }
+                .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
+
+                colors.push(
+                    color
+                        .try_encode_planar(&color_view)
+                        .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?,
+                );
+                if encode_alpha && let Some(a) = v.plane_by_role(PlaneRole::Alpha) {
+                    let y_fmt = zenpixels::PlaneFormat::new(PlaneRole::Y, a.format().sample())
+                        .try_with_packing(a.format().packing())
+                        .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
+                    let alpha_as_y = zenpixels::PlaneView::new(
+                        a.data(),
+                        a.width(),
+                        a.height(),
+                        a.stride_bytes(),
+                        y_fmt,
+                    )
+                    .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
+                    let alpha_view = zenpixels::PlanarView::new(width, height, &[alpha_as_y])
+                        .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
+                    let encoded_alpha = alpha
+                        .try_encode_planar(&alpha_view)
+                        .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+                    alphas.push(encoded_alpha);
+                }
+            }
+            enc.mux_animation(
+                width,
+                height,
+                timing,
+                &durations,
+                options,
+                chroma_420,
+                encode_alpha,
+                keyframes,
+                color.rc_config.framerate,
+                alpha.rc_config.framerate,
+                &colors,
+                &alphas,
+            )
+        };
+
+        let keyframes = self.animation_keyframes(options);
+        match encode_with_keyframes(keyframes) {
+            Err(EncodeError::UnsupportedConfig(why))
+                if !chroma_420
+                    && is_mono_inter_refusal(why)
+                    && keyframes != Keyframes::EveryFrame =>
+            {
+                encode_with_keyframes(Keyframes::EveryFrame)
+            }
+            other => other,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_animation_common(
+        &self,
+        width: u32,
+        height: u32,
+        durations: &[u32],
+        has_alpha: bool,
+        options: &AnimationOptions,
+    ) -> Result<(), EncodeError> {
+        self.validate_quality()?;
+        if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
+            return Err(EncodeError::UnsupportedConfig(
+                "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
+            ));
+        }
+        self.validate_inert_knobs(true)?;
+        if width == 0 || height == 0 || width > 65535 || height > 65535 {
             return Err(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "animation needs frames, a non-zero timescale and dimensions in 1..=65535",
             });
         }
-        let duration = frames
+        let duration = durations
             .iter()
-            .try_fold(0u64, |sum, frame| {
-                sum.checked_add(u64::from(frame.duration))
+            .try_fold(0u64, |sum, &d| {
+                if d == 0 {
+                    None
+                } else {
+                    sum.checked_add(u64::from(d))
+                }
             })
-            .ok_or(EncodeError::UnsupportedConfig(
-                "animation duration overflow",
-            ))?;
+            .ok_or(EncodeError::InvalidDimensions {
+                width,
+                height,
+                reason: "animation frame needs non-zero duration and valid total duration",
+            })?;
         if let RepetitionCount::Finite(count) = options.repetition {
             duration
                 .checked_mul(u64::from(count) + 1)
@@ -439,7 +838,6 @@ impl AvifEncoder {
                 "cclv needs a field, primaries in -5000000..=5000000, and min <= avg <= max",
             ));
         }
-        let has_alpha = frames[0].alpha.is_some();
         if options.premultiplied_alpha && !has_alpha {
             return Err(EncodeError::UnsupportedConfig(
                 "premultiplied animation requires alpha",
@@ -455,60 +853,23 @@ impl AvifEncoder {
                 ));
             }
         }
+        Ok(())
+    }
 
-        let n = width as usize * height as usize;
-        let cn = if chroma_420 {
-            (width as usize).div_ceil(2) * (height as usize).div_ceil(2)
-        } else {
-            0
-        };
-        // Validate the entire submission before encoding any picture.
-        for frame in frames {
-            if frame
-                .y
-                .iter()
-                .chain(frame.u)
-                .chain(frame.v)
-                .chain(frame.alpha.unwrap_or(&[]))
-                .any(|&sample| !T::in_range(sample))
-            {
-                return Err(EncodeError::UnsupportedConfig(
-                    "animation sample exceeds the configured bit depth",
-                ));
-            }
-            let stride =
-                u32::try_from(frame.y_stride).map_err(|_| EncodeError::InvalidDimensions {
-                    width,
-                    height,
-                    reason: "animation luma stride exceeds u32",
-                })?;
-            self.validate_dimensions(frame.y.len(), width, height, stride)?;
-            if frame.duration == 0
-                || frame.u.len() < cn
-                || frame.v.len() < cn
-                || frame.alpha.is_some() != has_alpha
-                || frame.alpha.is_some_and(|a| a.len() < n)
-            {
-                return Err(EncodeError::InvalidDimensions {
-                    width,
-                    height,
-                    reason: "animation frame needs non-zero duration, complete chroma and alpha planes, and consistent alpha presence",
-                });
-            }
-        }
-        // Monochrome animations inter-code on the same eligibility terms as
-        // colour since 2026-09-21 (`mono_inter_gate.sh`): the funnel has no
-        // chroma planes to predict or code, and both aomdec and dav1d
-        // reconstruct mono inter frames byte-identically to our recon.
-        let keyframes = self.animation_keyframes(options);
-        // ABOVE 8 BITS the colour track is all-intra too — now a DELIBERATE
-        // policy, not a correctness fallback: `encode_frame_impl` accepts a
-        // 10-bit inter frame since 2026-09-18 (the `hbd_md = 2` MDS3 bump
-        // mirror; `bd10_video_selfcheck_gate.sh` pins 396/396 cells of
-        // encoder-recon == aomdec). Animations stay all-intra at bd10 because
-        // the AVIF animation pacing/keyframe cadence for inter content is a
-        // separate product decision that has not been measured; revisit
-        // `animation_keyframes`' `bit_depth <= 8` term when it is.
+    #[allow(clippy::too_many_arguments)]
+    fn build_animation_pipelines(
+        &self,
+        width: u32,
+        height: u32,
+        timing: AnimationTiming,
+        durations: &[u32],
+        chroma_420: bool,
+        _has_alpha: bool,
+        keyframes: Keyframes,
+    ) -> (
+        svtav1_encoder::pipeline::EncodePipeline,
+        svtav1_encoder::pipeline::EncodePipeline,
+    ) {
         let mut color = self
             .build_pipeline_gop(width, height, keyframes.intra_period())
             .with_chroma_420(chroma_420)
@@ -521,24 +882,28 @@ impl AvifEncoder {
         let mut alpha = alpha_settings
             .build_pipeline(width, height)
             .with_image_sequence();
-        // The level declaration must account for the fastest displayed
-        // interval, including variable-duration animations.
-        let fps = f64::from(timing.timescale)
-            / f64::from(frames.iter().map(|f| f.duration).min().unwrap());
+        let fps = f64::from(timing.timescale) / f64::from(*durations.iter().min().unwrap());
         color.rc_config.framerate = fps;
         alpha.rc_config.framerate = fps;
-        let mut colors = Vec::with_capacity(frames.len());
-        let mut alphas = Vec::with_capacity(frames.len());
-        for frame in frames {
-            colors.push(if chroma_420 {
-                T::encode_color(&mut color, frame)?
-            } else {
-                T::encode_mono(&mut color, frame.y, frame.y_stride)?
-            });
-            if let Some(a) = frame.alpha {
-                alphas.push(T::encode_mono(&mut alpha, a, width as usize)?);
-            }
-        }
+        (color, alpha)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mux_animation(
+        &self,
+        width: u32,
+        height: u32,
+        timing: AnimationTiming,
+        durations: &[u32],
+        options: &AnimationOptions,
+        chroma_420: bool,
+        has_alpha: bool,
+        keyframes: Keyframes,
+        color_fps: f64,
+        alpha_fps: f64,
+        colors: &[Vec<u8>],
+        alphas: &[Vec<u8>],
+    ) -> Result<Vec<u8>, EncodeError> {
         let color_seq = sequence_header(&colors[0])?;
         let alpha_seq = if has_alpha {
             Some(sequence_header(&alphas[0])?)
@@ -546,13 +911,10 @@ impl AvifEncoder {
             None
         };
         let mut cfg = Av1CBox::default();
-        cfg.high_bitdepth = T::BIT_DEPTH > 8;
+        cfg.high_bitdepth = self.bit_depth > 8;
         cfg.monochrome = !chroma_420;
-        cfg.seq_level_idx_0 = svtav1_encoder::entropy::obu::compute_seq_level_idx(
-            width,
-            height,
-            color.rc_config.framerate,
-        );
+        cfg.seq_level_idx_0 =
+            svtav1_encoder::entropy::obu::compute_seq_level_idx(width, height, color_fps);
         let mut mux = AnimatedImage::new();
         mux.set_timescale(timing.timescale).set_color_config(cfg);
         mux.set_repetition_count(options.repetition)
@@ -599,31 +961,22 @@ impl AvifEncoder {
 
         if has_alpha {
             let mut cfg = Av1CBox::default();
-            cfg.high_bitdepth = T::BIT_DEPTH > 8;
+            cfg.high_bitdepth = self.bit_depth > 8;
             cfg.monochrome = true;
-            cfg.seq_level_idx_0 = svtav1_encoder::entropy::obu::compute_seq_level_idx(
-                width,
-                height,
-                alpha.rc_config.framerate,
-            );
+            cfg.seq_level_idx_0 =
+                svtav1_encoder::entropy::obu::compute_seq_level_idx(width, height, alpha_fps);
             mux.set_alpha_config(cfg);
         }
-        // ISOBMFF samples already delimit temporal units; omit the raw-stream
-        // delimiter as recommended by AV1-ISOBMFF section 2.4.
         let delimiter = svtav1_encoder::entropy::obu::write_temporal_delimiter();
-        let samples: Vec<_> = frames
+        let samples: Vec<_> = durations
             .iter()
             .enumerate()
-            .map(|(i, f)| {
-                // A sync sample is one a player can START at. That is
-                // exactly the key frames now, not every picture: an inter
-                // frame's reconstruction depends on the one before it, and
-                // marking it `stss` would invite a seek that decodes garbage.
+            .map(|(i, &duration)| {
                 let sample = AnimFrame::new(
                     colors[i]
                         .strip_prefix(delimiter.as_slice())
                         .unwrap_or(&colors[i]),
-                    f.duration,
+                    duration,
                 )
                 .with_sync(keyframes.is_key(i));
                 if has_alpha {
@@ -639,6 +992,132 @@ impl AvifEncoder {
             .collect();
         mux.try_serialize(width, height, &samples, &color_seq, alpha_seq.as_deref())
             .map_err(|e| EncodeError::EncodeFailed(e.to_string()))
+    }
+
+    fn encode_animation_samples<T: AnimationSample>(
+        &self,
+        frames: &[AnimationFrame<'_, T>],
+        width: u32,
+        height: u32,
+        timing: AnimationTiming,
+        options: &AnimationOptions,
+        chroma_420: bool,
+    ) -> Result<Vec<u8>, EncodeError> {
+        self.validate_quality()?;
+        if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
+            return Err(EncodeError::UnsupportedConfig(
+                "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
+            ));
+        }
+        self.validate_inert_knobs(chroma_420)?;
+        if self.bit_depth != T::BIT_DEPTH {
+            return Err(EncodeError::UnsupportedConfig(
+                "animation input sample type must match the configured bit depth",
+            ));
+        }
+        if frames.is_empty()
+            || timing.timescale == 0
+            || width == 0
+            || height == 0
+            || width > 65535
+            || height > 65535
+        {
+            return Err(EncodeError::InvalidDimensions {
+                width,
+                height,
+                reason: "animation needs frames, a non-zero timescale and dimensions in 1..=65535",
+            });
+        }
+        let duration = frames
+            .iter()
+            .try_fold(0u64, |sum, frame| {
+                sum.checked_add(u64::from(frame.duration))
+            })
+            .ok_or(EncodeError::UnsupportedConfig(
+                "animation duration overflow",
+            ))?;
+        if let RepetitionCount::Finite(count) = options.repetition {
+            duration
+                .checked_mul(u64::from(count) + 1)
+                .filter(|&value| value != u64::MAX)
+                .ok_or(EncodeError::UnsupportedConfig(
+                    "repeated animation duration overflow",
+                ))?;
+        }
+        let has_alpha = frames[0].alpha.is_some();
+        let durations: Vec<u32> = frames.iter().map(|f| f.duration).collect();
+        self.validate_animation_common(width, height, &durations, has_alpha, options)?;
+
+        let n = width as usize * height as usize;
+        let cn = if chroma_420 {
+            (width as usize).div_ceil(2) * (height as usize).div_ceil(2)
+        } else {
+            0
+        };
+        // Validate the entire submission before encoding any picture.
+        for frame in frames {
+            if frame
+                .y
+                .iter()
+                .chain(frame.u)
+                .chain(frame.v)
+                .chain(frame.alpha.unwrap_or(&[]))
+                .any(|&sample| !T::in_range(sample))
+            {
+                return Err(EncodeError::UnsupportedConfig(
+                    "animation sample exceeds the configured bit depth",
+                ));
+            }
+            let stride =
+                u32::try_from(frame.y_stride).map_err(|_| EncodeError::InvalidDimensions {
+                    width,
+                    height,
+                    reason: "animation luma stride exceeds u32",
+                })?;
+            self.validate_dimensions(frame.y.len(), width, height, stride)?;
+            if frame.duration == 0
+                || frame.u.len() < cn
+                || frame.v.len() < cn
+                || frame.alpha.is_some() != has_alpha
+                || frame.alpha.is_some_and(|a| a.len() < n)
+            {
+                return Err(EncodeError::InvalidDimensions {
+                    width,
+                    height,
+                    reason: "animation frame needs non-zero duration, complete chroma and alpha planes, and consistent alpha presence",
+                });
+            }
+        }
+        let keyframes = self.animation_keyframes(options);
+        let (mut color, mut alpha) = self.build_animation_pipelines(
+            width, height, timing, &durations, chroma_420, has_alpha, keyframes,
+        );
+        let mut colors = Vec::with_capacity(frames.len());
+        let mut alphas = Vec::with_capacity(frames.len());
+        for frame in frames {
+            colors.push(if chroma_420 {
+                T::encode_color(&mut color, frame)?
+            } else {
+                T::encode_mono(&mut color, frame.y, frame.y_stride)?
+            });
+            if let Some(a) = frame.alpha {
+                alphas.push(T::encode_mono(&mut alpha, a, width as usize)?);
+            }
+        }
+        self.mux_animation(
+            width,
+            height,
+            timing,
+            &durations,
+            options,
+            chroma_420,
+            has_alpha,
+            keyframes,
+            color.rc_config.framerate,
+            alpha.rc_config.framerate,
+            &colors,
+            &alphas,
+        )
     }
 }
 

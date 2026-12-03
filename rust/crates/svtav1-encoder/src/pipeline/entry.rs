@@ -23,15 +23,6 @@ pub(crate) fn validate_strided_plane(
     checked_strided_plane_len(width, height, stride).is_some_and(|req| plane_len >= req)
 }
 
-/// Validate a tightly packed plane's dims and slice length without multiplication overflow.
-pub(crate) fn validate_packed_plane(plane_len: usize, width: usize, height: usize) -> bool {
-    width > 0
-        && height > 0
-        && width
-            .checked_mul(height)
-            .is_some_and(|req| plane_len >= req)
-}
-
 fn validate_hbd_strided_samples(
     plane: &[u16],
     width: usize,
@@ -125,6 +116,9 @@ impl EncodePipeline {
         y: &[u8],
         y_stride: usize,
     ) -> crate::EncodeResult<Vec<u8>> {
+        if let Some(why) = self.color_config_error(true) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
         if let Some(why) = self.vmaf_config_error(false) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
@@ -153,42 +147,42 @@ impl EncodePipeline {
             self.chroma_420,
             "encode_frame_420 requires the pipeline to be built with with_chroma_420(true)"
         );
-        let (tw, th) = (self.true_width as usize, self.true_height as usize);
-        // TRUE chroma dims (4:2:0 ceiling, matching the input .yuv layout).
-        let (tcw, tch) = (tw.div_ceil(2), th.div_ceil(2));
-        let cn_true = tcw * tch;
+        let iw = if self.superres_denom.is_some() {
+            self.upscaled_width as usize
+        } else {
+            self.true_width as usize
+        };
+        let th = self.true_height as usize;
+        // Input chroma dims (4:2:0 ceiling at the input width — upscaled under superres).
+        let (icw, ich) = (iw.div_ceil(2), th.div_ceil(2));
+        let cn_true = icw * ich;
         assert!(
             u.len() >= cn_true && v.len() >= cn_true,
-            "u/v planes must be (true_w/2 x true_h/2)"
+            "u/v planes must be (input_w/2 x true_h/2)"
         );
-        // Additive fallible core (Feature 1+3), shared with `try_encode_frame_420`.
-        // KEEPS the exact panicking contract: on the default/trusted path the
-        // core cannot return `Err`, so `.expect()` never fires and the bytes are
-        // unchanged. "Trusted path" EXCLUDES an unsupported configuration — see
-        // the note on `encode_frame`; a `RcMode::Vbr` or non-LOW_DELAY `Cbr`
-        // pipeline panics here rather than emitting a stream C would refuse
-        // or the port cannot compute honestly.
-        self.encode_frame_420_core(y, u, v, y_stride).expect(
-            "encode_frame_420 is infallible on the default/trusted path; an \
+        // Delegate through the strided core so tight and strided share one code path.
+        self.try_encode_frame_420_strided(y, y_stride, u, icw, v, icw)
+            .expect(
+                "encode_frame_420 is infallible on the default/trusted path; an \
                  UnsupportedConfig here means the pipeline was built with a \
                  configuration this port refuses (e.g. RcMode::Vbr or \
                  non-LOW_DELAY Cbr, issue #22) — use try_encode_frame_420 to \
                  handle it as an error",
-        )
+            )
     }
 
     /// Fallible core of the 4:2:0 path (TRUE->ALIGNED padding + the shared
     /// `encode_frame_impl`). Shared by the panicking [`Self::encode_frame_420`]
-    /// wrapper and the fallible [`Self::try_encode_frame_420`]; both validate
-    /// the chroma flag + plane sizes before calling in.
+    /// wrapper and the fallible [`Self::try_encode_frame_420`] /
+    /// [`Self::try_encode_frame_420_strided`]; callers validate the chroma flag
+    /// and plane sizes before calling in.
     pub(super) fn encode_frame_420_core(
         &mut self,
         y: &[u8],
-        u: &[u8],
-        v: &[u8],
         y_stride: usize,
+        chroma: StridedChroma<'_>,
     ) -> EncodeResult<Vec<u8>> {
-        let result = self.encode_frame_420_prepared(y, u, v, y_stride);
+        let result = self.encode_frame_420_prepared(y, y_stride, chroma);
         // Also clear on errors before encode_frame_impl takes these fields.
         self.prepared_grain = None;
         self.hbd_source = None;
@@ -199,17 +193,13 @@ impl EncodePipeline {
     pub(super) fn encode_frame_420_prepared(
         &mut self,
         y: &[u8],
-        u: &[u8],
-        v: &[u8],
         y_stride: usize,
+        chroma: StridedChroma<'_>,
     ) -> crate::EncodeResult<Vec<u8>> {
-        // Superres chunk B.3: the caller hands in FULL-width planes; the
-        // encode runs at the reduced CODED width. Downscale horizontally with
-        // C's `svt_av1_resize_plane_horizontal` (svtav1-dsp::resize, pinned
-        // byte-exact vs C) after grain preprocessing, then the existing
-        // TRUE->ALIGNED padding and the whole pipeline operate on the coded
-        // planes. No-op when superres is off.
         if let Some(why) = self.chroma_format_support_error() {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
+        if let Some(why) = self.color_config_error(false) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
         if let Some(why) = self.vmaf_config_error(true) {
@@ -240,45 +230,41 @@ impl EncodePipeline {
             self.vmaf_sharpening_amount = 0;
             (y, y_stride)
         };
-        let prepared = self.prepare_film_grain(y_ref, u, v, y_stride_ref)?;
+        let prepared = self.prepare_film_grain(y_ref, y_stride_ref, chroma)?;
         if self.superres_denom.is_none() {
             if let Some((planes, stride)) = prepared.as_ref() {
                 return self.encode_frame_impl(
                     &planes[0],
                     *stride,
-                    Some((&planes[1], &planes[2])),
+                    Some(StridedChroma::tight(
+                        &planes[1],
+                        &planes[2],
+                        stride.div_ceil(2),
+                    )),
                     None,
                 );
             }
         }
-        let (y, u, v, y_stride) = match prepared.as_ref() {
-            Some((planes, stride)) => (
-                planes[0].as_slice(),
-                planes[1].as_slice(),
-                planes[2].as_slice(),
-                *stride,
-            ),
-            None => (y_ref, u, v, y_stride_ref),
+        let prepared_chroma;
+        let (y, y_stride, chroma) = match prepared.as_ref() {
+            Some((planes, stride)) => {
+                prepared_chroma = StridedChroma::tight(&planes[1], &planes[2], stride.div_ceil(2));
+                (planes[0].as_slice(), *stride, prepared_chroma)
+            }
+            None => (y_ref, y_stride_ref, chroma),
         };
-        let downscaled = self.superres_downscale_420(y, u, v, y_stride)?;
-        let (y, u, v, y_stride) = match downscaled.as_ref() {
-            Some((yd, ud, vd)) => (
-                yd.as_slice(),
-                ud.as_slice(),
-                vd.as_slice(),
-                self.true_width as usize,
-            ),
-            None => (y_ref, u, v, y_stride_ref),
+        let downscaled = self.superres_downscale_420(y, y_stride, chroma)?;
+        let downscaled_chroma;
+        let (y, y_stride, chroma) = match downscaled.as_ref() {
+            Some((yd, ud, vd)) => {
+                let cw = (self.true_width as usize).div_ceil(2);
+                downscaled_chroma = StridedChroma::tight(ud, vd, cw);
+                (yd.as_slice(), self.true_width as usize, downscaled_chroma)
+            }
+            None => (y, y_stride, chroma),
         };
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);
-        // Task #95 chunk 2: partial SBs are now supported. Every 4:2:0 KEY
-        // frame routes through the PD0 fixed-tree path (use_funnel is always
-        // live for 4:2:0 key), which starts from a 64x64 root carrying the
-        // spec-5.11.4 forced edge splits and codes the partition symbols with
-        // the edge-aware alphabets (encode_partition_av1). The only invariant
-        // is that the ALIGNED dims are a multiple of MIN_BLOCK_SIZE (8), which
-        // FrameDims guarantees by construction.
         debug_assert!(
             aw % crate::frame_geom::MIN_BLOCK_SIZE == 0
                 && ah % crate::frame_geom::MIN_BLOCK_SIZE == 0,
@@ -292,17 +278,22 @@ impl EncodePipeline {
         let (tcw, tch) = (fmt.chroma_width(tw), fmt.chroma_height(th));
         if aw == tw && ah == th {
             // Natively 8-aligned: pass through unchanged (byte-identical to
-            // the pre-#95 path).
-            return self.encode_frame_impl(y, y_stride, Some((u, v)), None);
+            // the pre-#95 path on tight inputs).
+            return self.encode_frame_impl(y, y_stride, Some(chroma), None);
         }
         // Pad TRUE -> ALIGNED. C replicates the last valid column, then the
         // last valid row (incl. the new right pad); the per-pixel min-clamp
         // in `pad_plane_replicate` is equivalent for a rectangular region.
         let (acw, ach) = (fmt.chroma_width(aw), fmt.chroma_height(ah));
         let y_pad = pad_plane_replicate(y, y_stride, tw, th, aw, ah)?;
-        let u_pad = pad_plane_replicate(u, tcw, tcw, tch, acw, ach)?;
-        let v_pad = pad_plane_replicate(v, tcw, tcw, tch, acw, ach)?;
-        self.encode_frame_impl(&y_pad, aw, Some((&u_pad, &v_pad)), None)
+        let u_pad = pad_plane_replicate(chroma.u, chroma.u_stride, tcw, tch, acw, ach)?;
+        let v_pad = pad_plane_replicate(chroma.v, chroma.v_stride, tcw, tch, acw, ach)?;
+        self.encode_frame_impl(
+            &y_pad,
+            aw,
+            Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
+            None,
+        )
     }
 
     /// Fallible twin of [`Self::encode_frame`] (Feature 1 + 2).
@@ -338,13 +329,10 @@ impl EncodePipeline {
         self.encode_frame_mono_core(y_plane, y_stride)
     }
 
-    /// Fallible twin of [`Self::encode_frame_420`] (Feature 1 + 2).
+    /// Fallible twin of [`Self::encode_frame_420`] (Feature 1 + 2), with tightly
+    /// packed chroma planes (`u_stride == v_stride == ceil(true_w / 2)`).
     ///
-    /// Byte-identical to [`Self::encode_frame_420`] on success. The legacy
-    /// `assert!`s (chroma flag, u/v plane sizes, still/key-only) become typed
-    /// [`EncodeError`]s and the cancellation token is checked at entry;
-    /// otherwise it delegates to the fallible core, which pads the true
-    /// dimensions to the aligned canvas and calls `encode_frame_impl`.
+    /// For strided chroma planes, use [`Self::try_encode_frame_420_strided`].
     pub fn try_encode_frame_420(
         &mut self,
         y: &[u8],
@@ -352,29 +340,40 @@ impl EncodePipeline {
         v: &[u8],
         y_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
-        // (a) Validate — mirror the `encode_frame_420` + impl asserts.
+        let iw = if self.superres_denom.is_some() {
+            self.upscaled_width as usize
+        } else {
+            self.true_width as usize
+        };
+        let icw = iw.div_ceil(2);
+        self.try_encode_frame_420_strided(y, y_stride, u, icw, v, icw)
+    }
+
+    /// Encode a single 8-bit 4:2:0 frame where each plane carries its own row
+    /// stride in samples. Slack padding beyond the active width is never read.
+    pub fn try_encode_frame_420_strided(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
         if !self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "encode_frame_420 requires the pipeline to be built with with_chroma_420(true)",
             )));
         }
-        // Random access changes the contract: an input may produce no packet
-        // until its mini-GOP completes; `try_flush` drains the tail.
+        let chroma = StridedChroma {
+            u,
+            u_stride,
+            v,
+            v_stride,
+        };
         if self.pred_structure == crate::port_picstruct::PredStructure::RandomAccess {
-            return self.try_encode_frame_420_ra(y, u, v, y_stride);
+            return self.try_encode_frame_420_ra(y, y_stride, chroma);
         }
-        // INTER FRAMES ARE SHIPPED HERE as of 2026-09-11. This used to be a
-        // blanket "still/key frames only" refusal, lifted only by
-        // `SVTAV1_INTER_EXPERIMENTAL`; both that refusal and that variable are
-        // gone. What replaced them is `tools/video_selfcheck_gate.sh`: the
-        // port's own final reconstruction is byte-identical to `aomdec`'s for
-        // every frame of an 8-frame encode, on all six public-domain derf
-        // clips at qp {20,40,55} — 18 of 18 cells. The configuration envelope
-        // is still enforced, by `gop_config_error` (flat low-delay P only) and
-        // the other `*_config_error` guards, so an unwired GOP shape is
-        // refused exactly as before.
-        //
-        // See `encode_frame_impl` for the parity claim this does NOT make.
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let iw = if self.superres_denom.is_some() {
             self.upscaled_width as usize
@@ -389,57 +388,51 @@ impl EncodePipeline {
                 reason: "4:2:0 luma plane must cover the input dims at y_stride",
             }));
         }
-        if !validate_packed_plane(u.len(), icw, ich) || !validate_packed_plane(v.len(), icw, ich) {
+        if !validate_strided_plane(u.len(), icw, ich, u_stride)
+            || !validate_strided_plane(v.len(), icw, ich, v_stride)
+        {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: self.true_width,
                 height: self.true_height,
-                reason: "u/v planes must each be at least (true_w/2 x true_h/2)",
+                reason: "u/v planes must each cover ceil(w/2) x ceil(h/2) at u_stride/v_stride",
             }));
         }
-        // (b) Feature 1 entry stop-check (frame-granular).
         self.stop
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
-        // (c) The fallible core (padding + encode_frame_impl), NOT the panicking
-        // `encode_frame_420` wrapper — so a fallible alloc / cancellation
-        // surfaces as `Err` here instead of unwinding through `.expect()`.
-        self.encode_frame_420_core(y, u, v, y_stride)
+        self.encode_frame_420_core(y, y_stride, chroma)
     }
 
-    /// Native 10-bit (u16) 4:2:0 entry point — task #6 chunk 1
-    /// (`rust/docs/hbd-input-port-map.md`).
+    /// Native 10-bit (u16) 4:2:0 entry point with tightly packed chroma.
     ///
-    /// `y`/`u`/`v` carry REAL 10-bit samples (0..=1023) in the same TRUE-dim
-    /// layout [`Self::try_encode_frame_420`] takes for `u8` (`y` at
-    /// `y_stride`, chroma at `(true_w+1)/2`). Requires the pipeline to be
-    /// built with `with_bit_depth(10)` and `with_chroma_420(true)`.
-    ///
-    /// # What chunk 1 threads — and what it does not
-    ///
-    /// The low 2 bits reach the **mode decision and the coded levels**: the
-    /// bd10 MD funnel (MDS0 SATD, and the MDS1/MDS3 full-RD inputs for luma
-    /// AND chroma) plus the bd10 level re-encode post-pass all read the real
-    /// u16 samples. The **post-filter searches** (deblock level, CDEF
-    /// strength, Wiener taps) and the recon SSE still run on the
-    /// MSB-truncated u8 planes — that is chunk 2. The emitted bitstream is a
-    /// valid 10-bit stream either way; the band-limit is on filter DECISIONS,
-    /// not on the coded residual.
-    ///
-    /// # Errors
-    ///
-    /// [`EncodeError::UnsupportedConfig`] if the pipeline is not bd10/4:2:0,
-    /// if the frame is not a key frame, if a sample exceeds 10 bits, or if
-    /// this preset/dimension combination has no consumer for the native
-    /// source (see [`Self::hbd_source_consumed`]) — rejecting beats silently
-    /// encoding the MSB-truncated content. Also propagates cancellation and
-    /// fallible-allocation failures like the u8 entry points.
+    /// For strided chroma planes, use [`Self::try_encode_frame_420_hbd_strided`].
     pub fn try_encode_frame_420_hbd(
         &mut self,
         y: &[u16],
         u: &[u16],
         v: &[u16],
         y_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        let iw = if self.superres_denom.is_some() {
+            self.upscaled_width as usize
+        } else {
+            self.true_width as usize
+        };
+        let icw = iw.div_ceil(2);
+        self.try_encode_frame_420_hbd_strided(y, y_stride, u, icw, v, icw)
+    }
+
+    /// Native 10-bit (u16) 4:2:0 entry point where each plane carries its own
+    /// row stride in `u16` samples. Slack padding beyond active widths is never read.
+    pub fn try_encode_frame_420_hbd_strided(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        u: &[u16],
+        u_stride: usize,
+        v: &[u16],
+        v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
         if !self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -463,15 +456,7 @@ impl EncodePipeline {
                  docs/hbd-input-port-map.md chunk 2",
             )));
         }
-        // Inter frames ship on the 10-bit entry point too, on the same
-        // evidence as the 8-bit one above plus `tools/bd10_video_gate.sh`
-        // (24/24 encode AND decode). The blanket refusal and
-        // `SVTAV1_INTER_EXPERIMENTAL` are both gone; the configuration
-        // envelope is still enforced by the `*_config_error` guards.
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
-        // The caller hands FULL-width (upscaled) planes under superres,
-        // coded-width planes otherwise — the same contract as
-        // [`Self::try_encode_frame_420`]. Chroma is 4:2:0 ceiling either way.
         let (iw, icw) = if self.superres_denom.is_some() {
             let uw = self.upscaled_width as usize;
             (uw, uw.div_ceil(2))
@@ -480,66 +465,85 @@ impl EncodePipeline {
         };
         let ich = th.div_ceil(2);
         if !validate_strided_plane(y.len(), iw, th, y_stride)
-            || !validate_packed_plane(u.len(), icw, ich)
-            || !validate_packed_plane(v.len(), icw, ich)
+            || !validate_strided_plane(u.len(), icw, ich, u_stride)
+            || !validate_strided_plane(v.len(), icw, ich, v_stride)
         {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: iw as u32,
                 height: self.true_height,
-                reason: "hbd planes must cover the input dims (y at y_stride, u/v at w/2; \
+                reason: "hbd planes must cover the input dims (y at y_stride, u/v at u_stride/v_stride over w/2; \
                          FULL width under superres)",
             }));
         }
         let max = 1u16 << self.bit_depth;
         validate_hbd_strided_samples(y, iw, th, y_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(u, icw, ich, icw, max, &self.stop)?;
-        validate_hbd_strided_samples(v, icw, ich, icw, max, &self.stop)?;
+        validate_hbd_strided_samples(u, icw, ich, u_stride, max, &self.stop)?;
+        validate_hbd_strided_samples(v, icw, ich, v_stride, max, &self.stop)?;
         crate::stop_check(&self.stop)?;
         if self.superres_denom.is_some() {
-            // Stage the native FULL-width source for the downscale inside
-            // `encode_frame_420_prepared`. That arm produces BOTH outputs in
-            // C's order — filtered u16 -> `hbd_source` (coded dims, aligned),
-            // `filtered_u16 >> 2` -> the u8 canvas — so building either here
-            // would duplicate the step or force the wrong
-            // truncate-then-filter order. The u8 arguments are unused on
-            // this arm (film-grain denoise + bd10 + superres is refused in
-            // `validate_film_grain` before the planes are read).
-            let mut sy = crate::vecpool::try_zeroed_vec::<u16>(iw * th)?;
-            for r in 0..th {
-                if (r & 255) == 0 {
-                    crate::stop_check(&self.stop)?;
+            let copy_strided_u16 = |src: &[u16],
+                                    w: usize,
+                                    h: usize,
+                                    st: usize,
+                                    stop: &dyn Stop|
+             -> EncodeResult<Vec<u16>> {
+                let mut out = crate::vecpool::try_zeroed_vec::<u16>(w * h)?;
+                for r in 0..h {
+                    if (r & 255) == 0 {
+                        crate::stop_check(stop)?;
+                    }
+                    out[r * w..(r + 1) * w].copy_from_slice(&src[r * st..r * st + w]);
                 }
-                sy[r * iw..(r + 1) * iw].copy_from_slice(&y[r * y_stride..r * y_stride + iw]);
-            }
+                Ok(out)
+            };
+            let sy = copy_strided_u16(y, iw, th, y_stride, &self.stop)?;
             crate::stop_check(&self.stop)?;
-            let mut su = crate::vecpool::try_zeroed_vec::<u16>(icw * ich)?;
-            su.copy_from_slice(&u[..icw * ich]);
+            let su = copy_strided_u16(u, icw, ich, u_stride, &self.stop)?;
             crate::stop_check(&self.stop)?;
-            let mut sv = crate::vecpool::try_zeroed_vec::<u16>(icw * ich)?;
-            sv.copy_from_slice(&v[..icw * ich]);
+            let sv = copy_strided_u16(v, icw, ich, v_stride, &self.stop)?;
             self.hbd_superres_src = Some(HbdSuperresSrc {
                 y: sy,
                 u: su,
                 v: sv,
             });
-            // `encode_frame_420_core` clears `hbd_superres_src` and the
-            // produced `hbd_source` unconditionally — error paths included —
-            // so nothing staged can leak into the next frame.
-            return self.encode_frame_420_core(&[], &[], &[], 0);
+            return self.encode_frame_420_core(&[], 0, StridedChroma::tight(&[], &[], 0));
         }
-        // Stash the ALIGNED-padded u16 planes for `encode_frame_impl` to take,
-        // and drive the existing core with the MSB-truncated u8 planes — the
-        // sites chunk 1 does not thread (post-filter searches, recon SSE) keep
-        // reading those. Truncation and edge replication are both per-sample
-        // gathers, so truncate-then-pad == pad-then-truncate: the u8 planes the
-        // core builds are exactly the u8 planes an 8-bit caller would pass.
+        let (aw, ah) = (self.width as usize, self.height as usize);
+        self.stage_hbd_and_encode_core(
+            y,
+            y_stride,
+            u,
+            u_stride,
+            v,
+            v_stride,
+            icw,
+            ich,
+            aw / 2,
+            ah / 2,
+        )
+    }
+
+    fn stage_hbd_and_encode_core(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        u: &[u16],
+        u_stride: usize,
+        v: &[u16],
+        v_stride: usize,
+        tcw: usize,
+        tch: usize,
+        acw: usize,
+        ach: usize,
+    ) -> EncodeResult<Vec<u8>> {
         let shift = u32::from(self.bit_depth - 8);
+        let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);
         let hbd_y = pad_plane_replicate_u16(y, y_stride, tw, th, aw, ah)?;
         crate::stop_check(&self.stop)?;
-        let hbd_u = pad_plane_replicate_u16(u, icw, icw, ich, aw / 2, ah / 2)?;
+        let hbd_u = pad_plane_replicate_u16(u, u_stride, tcw, tch, acw, ach)?;
         crate::stop_check(&self.stop)?;
-        let hbd_v = pad_plane_replicate_u16(v, icw, icw, ich, aw / 2, ah / 2)?;
+        let hbd_v = pad_plane_replicate_u16(v, v_stride, tcw, tch, acw, ach)?;
         let hbd = HbdSource {
             y: hbd_y,
             u: hbd_u,
@@ -555,54 +559,52 @@ impl EncodePipeline {
                 y8[r * tw + c] = (y[r * y_stride + c] >> shift) as u8;
             }
         }
-        let mut u8p = crate::vecpool::try_zeroed_vec::<u8>(icw * ich)?;
-        let mut v8p = crate::vecpool::try_zeroed_vec::<u8>(icw * ich)?;
-        for r in 0..ich {
+        let mut u8p = crate::vecpool::try_zeroed_vec::<u8>(tcw * tch)?;
+        let mut v8p = crate::vecpool::try_zeroed_vec::<u8>(tcw * tch)?;
+        for r in 0..tch {
             if (r & 255) == 0 {
                 crate::stop_check(&self.stop)?;
             }
-            let row = r * icw;
-            for c in 0..icw {
-                let i = row + c;
-                u8p[i] = (u[i] >> shift) as u8;
-                v8p[i] = (v[i] >> shift) as u8;
+            let dst = r * tcw;
+            let ur = &u[r * u_stride..r * u_stride + tcw];
+            let vr = &v[r * v_stride..r * v_stride + tcw];
+            for c in 0..tcw {
+                u8p[dst + c] = (ur[c] >> shift) as u8;
+                v8p[dst + c] = (vr[c] >> shift) as u8;
             }
         }
         self.hbd_source = Some(hbd);
-        let out = self.encode_frame_420_core(&y8, &u8p, &v8p, tw);
+        let out = self.encode_frame_420_core(&y8, tw, StridedChroma::tight(&u8p, &v8p, tcw));
         // Never leave a stale source behind for the next frame (the happy
         // path already took it; this covers the early-error paths).
         self.hbd_source = None;
         out
     }
 
-    /// 4:4:4 chroma entry point — Zen extension (Mainline C refuses non-4:2:0
-    /// at `verify_settings`, `enc_settings.c:542`; Ratchet C accepts 4:4:4 at
-    /// `enc_settings.c:548-558`).
+    /// 4:4:4 chroma entry point with tightly packed chroma planes.
     ///
-    /// `y`/`u`/`v` are all FULL-resolution (each `true_w × true_h`, `y`
-    /// at `y_stride`). Requires `with_chroma_format(Some(Yuv444))`.
-    ///
-    /// Support envelope (Mainline C refuses non-4:2:0 at `verify_settings`,
-    /// `enc_settings.c:542`; Ratchet C accepts 4:4:4 at
-    /// `enc_settings.c:548-558`): `sb_size 64`, no superres — 8-bit stills and
-    /// inter frames, plus native 10-bit Ratchet stills (`hbd_mds != 0`,
-    /// `preset <= 8` or coded-lossless) via [`Self::try_encode_frame_444_hbd`].
-    /// IntraBC is disabled by derivation on 4:4:4; unported 10-bit 4:4:4
-    /// routes, sb128, and chroma superres take the honest refusal at
-    /// `encode_frame_impl`'s envelope gate.
-    /// Quality oracle: `tools/rd_ext_sweep.sh` (SSIMULACRA2 + per-plane
-    /// PSNR against aomenc `--i444 --profile=1`).
-    ///
-    /// # Errors
-    /// [`EncodeError::UnsupportedConfig`] outside the envelope;
-    /// [`EncodeError::InvalidDimensions`] on short planes.
+    /// For strided chroma planes, use [`Self::try_encode_frame_444_strided`].
     pub fn try_encode_frame_444(
         &mut self,
         y: &[u8],
         u: &[u8],
         v: &[u8],
         y_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        let tw = self.true_width as usize;
+        self.try_encode_frame_444_strided(y, y_stride, u, tw, v, tw)
+    }
+
+    /// 4:4:4 chroma entry point where each plane carries its own row stride
+    /// in samples.
+    pub fn try_encode_frame_444_strided(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -615,41 +617,55 @@ impl EncodePipeline {
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         if !validate_strided_plane(y.len(), tw, th, y_stride)
-            || !validate_packed_plane(u.len(), tw, th)
-            || !validate_packed_plane(v.len(), tw, th)
+            || !validate_strided_plane(u.len(), tw, th, u_stride)
+            || !validate_strided_plane(v.len(), tw, th, v_stride)
         {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: self.true_width,
                 height: self.true_height,
-                reason: "4:4:4 planes must each cover the true dims (u/v full-resolution)",
+                reason: "4:4:4 planes must each cover the true dims at their own strides",
             }));
         }
         self.stop
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
-        self.encode_frame_420_core(y, u, v, y_stride)
+        self.encode_frame_420_core(
+            y,
+            y_stride,
+            StridedChroma {
+                u,
+                u_stride,
+                v,
+                v_stride,
+            },
+        )
     }
 
-    /// Native 10-bit (u16) 4:4:4 entry point — the full-resolution-chroma
-    /// twin of [`Self::try_encode_frame_420_hbd`].
+    /// Native 10-bit (u16) 4:4:4 entry point with tightly packed chroma planes.
     ///
-    /// `y`/`u`/`v` carry real 10-bit samples (0..=1023), all at the true
-    /// frame dimensions (`y` at `y_stride`; `u` and `v` tightly packed).
-    /// Admitted on the proven Ratchet still route (`reference == Ratchet`,
-    /// `intra_period == 1`, `sb_size 64`, no superres, `hbd_mds != 0`, and
-    /// `preset <= 8` or coded-lossless).
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::try_encode_frame_420_hbd`], with 4:4:4 full-resolution
-    /// chroma plane dimensions and Ratchet still route admission.
+    /// For strided chroma planes, use [`Self::try_encode_frame_444_hbd_strided`].
     pub fn try_encode_frame_444_hbd(
         &mut self,
         y: &[u16],
         u: &[u16],
         v: &[u16],
         y_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        let tw = self.true_width as usize;
+        self.try_encode_frame_444_hbd_strided(y, y_stride, u, tw, v, tw)
+    }
+
+    /// Native 10-bit (u16) 4:4:4 entry point where each plane carries its own
+    /// row stride in `u16` samples.
+    pub fn try_encode_frame_444_hbd_strided(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        u: &[u16],
+        u_stride: usize,
+        v: &[u16],
+        v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -680,74 +696,48 @@ impl EncodePipeline {
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         if !validate_strided_plane(y.len(), tw, th, y_stride)
-            || !validate_packed_plane(u.len(), tw, th)
-            || !validate_packed_plane(v.len(), tw, th)
+            || !validate_strided_plane(u.len(), tw, th, u_stride)
+            || !validate_strided_plane(v.len(), tw, th, v_stride)
         {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: self.true_width,
                 height: self.true_height,
-                reason: "4:4:4 hbd planes must each cover the true dims (u/v full-resolution)",
+                reason: "4:4:4 hbd planes must each cover the true dims at their own strides",
             }));
         }
-        let n = tw * th;
         let max = 1u16 << self.bit_depth;
         validate_hbd_strided_samples(y, tw, th, y_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(u, tw, th, tw, max, &self.stop)?;
-        validate_hbd_strided_samples(v, tw, th, tw, max, &self.stop)?;
+        validate_hbd_strided_samples(u, tw, th, u_stride, max, &self.stop)?;
+        validate_hbd_strided_samples(v, tw, th, v_stride, max, &self.stop)?;
         crate::stop_check(&self.stop)?;
-        let shift = u32::from(self.bit_depth - 8);
         let (aw, ah) = (self.width as usize, self.height as usize);
-        let hbd_y = pad_plane_replicate_u16(y, y_stride, tw, th, aw, ah)?;
-        crate::stop_check(&self.stop)?;
-        let hbd_u = pad_plane_replicate_u16(u, tw, tw, th, aw, ah)?;
-        crate::stop_check(&self.stop)?;
-        let hbd_v = pad_plane_replicate_u16(v, tw, tw, th, aw, ah)?;
-        let hbd = HbdSource {
-            y: hbd_y,
-            u: hbd_u,
-            v: hbd_v,
-        };
-        crate::stop_check(&self.stop)?;
-        let mut y8 = crate::vecpool::try_zeroed_vec::<u8>(tw * th)?;
-        for r in 0..th {
-            if (r & 255) == 0 {
-                crate::stop_check(&self.stop)?;
-            }
-            for c in 0..tw {
-                y8[r * tw + c] = (y[r * y_stride + c] >> shift) as u8;
-            }
-        }
-        let mut u8p = crate::vecpool::try_zeroed_vec::<u8>(n)?;
-        let mut v8p = crate::vecpool::try_zeroed_vec::<u8>(n)?;
-        for r in 0..th {
-            if (r & 255) == 0 {
-                crate::stop_check(&self.stop)?;
-            }
-            let row = r * tw;
-            for c in 0..tw {
-                let i = row + c;
-                u8p[i] = (u[i] >> shift) as u8;
-                v8p[i] = (v[i] >> shift) as u8;
-            }
-        }
-        self.hbd_source = Some(hbd);
-        let out = self.encode_frame_420_core(&y8, &u8p, &v8p, tw);
-        self.hbd_source = None;
-        out
+        self.stage_hbd_and_encode_core(y, y_stride, u, u_stride, v, v_stride, tw, th, aw, ah)
     }
 
-    /// 4:2:2 chroma entry point — Zen extension, same staging contract
-    /// as [`Self::try_encode_frame_444`]. `u`/`v` are `true_w/2 × true_h`
-    /// (horizontally subsampled only).
+    /// 4:2:2 chroma entry point with tightly packed chroma planes.
     ///
-    /// # Errors
-    /// As [`Self::try_encode_frame_444`].
+    /// For strided chroma planes, use [`Self::try_encode_frame_422_strided`].
     pub fn try_encode_frame_422(
         &mut self,
         y: &[u8],
         u: &[u8],
         v: &[u8],
         y_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        let tcw = (self.true_width as usize).div_ceil(2);
+        self.try_encode_frame_422_strided(y, y_stride, u, tcw, v, tcw)
+    }
+
+    /// 4:2:2 chroma entry point where each plane carries its own row stride
+    /// in samples.
+    pub fn try_encode_frame_422_strided(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv422) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -761,20 +751,29 @@ impl EncodePipeline {
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let tcw = tw.div_ceil(2);
         if !validate_strided_plane(y.len(), tw, th, y_stride)
-            || !validate_packed_plane(u.len(), tcw, th)
-            || !validate_packed_plane(v.len(), tcw, th)
+            || !validate_strided_plane(u.len(), tcw, th, u_stride)
+            || !validate_strided_plane(v.len(), tcw, th, v_stride)
         {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: self.true_width,
                 height: self.true_height,
-                reason: "4:2:2 planes: y at y_stride over true dims, u/v at (true_w+1)/2 x true_h",
+                reason: "4:2:2 planes: y over true dims and u/v over (true_w+1)/2 x true_h at their own strides",
             }));
         }
         self.stop
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
-        self.encode_frame_420_core(y, u, v, y_stride)
+        self.encode_frame_420_core(
+            y,
+            y_stride,
+            StridedChroma {
+                u,
+                u_stride,
+                v,
+                v_stride,
+            },
+        )
     }
 
     /// Native 10-bit (u16) monochrome entry point — the mono twin of
@@ -799,6 +798,9 @@ impl EncodePipeline {
         }
         if let Some(e) = self.ra_entry_error("try_encode_frame_hbd") {
             return Err(e);
+        }
+        if let Some(why) = self.color_config_error(true) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
         if self.bit_depth != 10 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(

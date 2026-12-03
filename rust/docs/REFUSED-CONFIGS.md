@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **140
+**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **188
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -89,6 +89,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline.rs` | alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) |
 | `crates/svtav1-encoder/src/pipeline.rs` | chroma_q_override is set but this frame is monochrome: there is no U/V quantizer to override; clear the override for mono frames |
 | `crates/svtav1-encoder/src/pipeline/cbr.rs` | CBR rate control could not resolve this frame's qindex bounds: `rc_pick_q_and_bounds_no_stats_cbr` reads the LAST reference unconditionally and its DPB slot is empty |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | cdef_scaling must be 1..=30 (C verify_settings, enc_settings.c:975) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | chroma_sample_position must be 0 (unknown), 1 (vertical) or 2 (colocated); 3 is reserved (C verify_settings, enc_settings.c:762) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | complex_hvs must be 0 or 1 (C verify_settings, enc_settings.c:965) |
@@ -102,6 +103,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | superblock size override must be 64 or 128 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tf_strength must be 0..=4 (C verify_settings, enc_settings.c:894) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tx_bias must be 0..=3 (C verify_settings, enc_settings.c:960) |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | aq_mode must be 0 or 2: 2 is C's default TPL-gated per-SB deltaq (rc_aq.c:899), ported and live under random access; 1 (variance AQ) and 3 (complexity AQ) are different C derivations that are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | native research presets -3/-2 (ENC_MRS/ENC_MRP) are verified only for still/all-intra encodes; inter-video research presets are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |
@@ -112,13 +114,13 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) outside random access is a Zen 8-bit-luma extension (C refuses all-intra and low-delay tune 5, enc_settings.c:656) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) requires 8-bit color input (C has no monochrome mode) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:0 luma plane must cover the input dims at y_stride |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y at y_stride over true dims, u/v at (true_w+1)/2 x true_h |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 hbd planes must each cover the true dims (u/v full-resolution) |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 planes must each cover the true dims (u/v full-resolution) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y over true dims and u/v over (true_w+1)/2 x true_h at their own strides |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 hbd planes must each cover the true dims at their own strides |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 planes must each cover the true dims at their own strides |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | ChromaFormat::Yuv444 native 10-bit input is decoder-verified only for Ratchet stills (hbd_mds != 0, sb_size 64, no superres, preset <= 8 or coded-lossless) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | encode_frame_420 requires the pipeline to be built with with_chroma_420(true) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd luma plane must cover the true dims at y_stride |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd planes must cover the input dims (y at y_stride, u/v at w/2; FULL width under superres) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd planes must cover the input dims (y at y_stride, u/v at u_stride/v_stride over w/2; FULL width under superres) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd source carries a sample above the configured bit depth |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | monochrome luma plane must cover the true dims at y_stride |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | native 10-bit input needs a bd10 consumer: either preset >= 9 or a full-RD-capable preset <= 8 (non-screen content) — see docs/hbd-input-port-map.md chunk 2 |
@@ -131,7 +133,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_444_hbd requires with_bit_depth(10) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_hbd is the monochrome entry point; use try_encode_frame_420_hbd on a 4:2:0 pipeline |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_hbd requires with_bit_depth(10) |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | u/v planes must each be at least (true_w/2 x true_h/2) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | u/v planes must each cover ceil(w/2) x ceil(h/2) at u_stride/v_stride |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame reached header signalling without a picture decision — unreachable since run_picture_decision covers every intra_period != 1 config (defensive; remove the caller's is_key guard instead of emitting a header that disagrees with the encode) |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame's mode-decision configuration is outside this port's envelope: sig_deriv_mode_decision_config_default declined a level (crate::inter_hdr_arm::md_config_inputs) |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | C film grain requires 8/10-bit 4:2:0 |
@@ -143,7 +145,28 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/pack_phase.rs` | cdef search level outside set_cdef_search_controls' 0..=10 |
 | `crates/svtav1-encoder/src/pipeline/pack_phase.rs` | dlf level outside svt_aom_set_dlf_controls' 0..=7 |
 | `crates/svtav1-encoder/src/pipeline/pack_phase.rs` | native 10-bit source went unconsumed (the bd10 level re-encode was skipped for this frame's partition trees) — the encode would have silently truncated to 8 bits; see docs/hbd-input-port-map.md chunk 2 |
-| `crates/svtav1-encoder/src/pipeline/ra.rs` | 4:2:0 RA planes must cover the true dims (y at y_stride, u/v at ceil(true_w/2) x ceil(true_h/2)) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | 10-bit encode_planar requires SampleType::U16 with BitPacking::U10_LSB (right-aligned 0..=1023 codes; P010 and full 16-bit are refused) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | 3-plane PlanarView must contain either [Y, Cb, Cr] or [R, G, B] |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | 8-bit encode_planar requires SampleType::U8 with BitPacking::Full |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | Cb and Cr planes must share identical subsampling divisors |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | EncodePipeline::try_encode_planar encodes a single AV1 stream and cannot carry an Alpha plane (use AvifEncoder::encode_animation_planar or encode alpha separately) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView chroma subsampling does not match pipeline ChromaFormat |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView contains an unsupported plane role (expected Y or Y/Cb/Cr or R/G/B) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView dimensions do not match pipeline frame dimensions |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView must have 1 plane (Y) or 3 planes (Y/Cb/Cr or R/G/B) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane dimensions do not match pipeline frame dimensions |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane subsampling divisors do not match the expected chroma layout |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | bit depth must be 8 or 10 |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | monochrome PlanarView requires a monochrome pipeline (no 4:2:0/4:4:4 chroma configured) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires CICP matrix_coefficients == 0 (Identity/RGB) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires ChromaFormat::Yuv444 on the pipeline |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | single-plane PlanarView must have PlaneRole::Y |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane data is not 2-byte aligned or has an odd byte length |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane stride_bytes must be a multiple of 2 |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported bit depth / chroma format combination |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
+| `crates/svtav1-encoder/src/pipeline/ra.rs` | 4:2:0 RA planes must cover the true dims (y at y_stride, u/v at u_stride/v_stride over ceil(true_w/2) x ceil(true_h/2)) |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess is wired on try_encode_frame_420 only; this entry takes the sequential path, which cannot buffer a mini-GOP |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess with film grain is untested: C's show_existing headers would have to re-signal grain state |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess needs a GOP: intra_period == 1 makes every frame a key frame, so there is no mini-GOP to reorder, and intra_period == 0 (single key then low-delay inter) is untested on the RA path |
@@ -164,31 +187,56 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports variance boost curves 0 through 2 |
 | `crates/svtav1-encoder/src/reference.rs` | tune must be 0 through 6 |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
+| `svtav1/src/animation.rs` | 4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes |
 | `svtav1/src/animation.rs` | AVIF pixel aspect ratio must be positive and 1:1 |
+| `svtav1/src/animation.rs` | AnimationOptions::premultiplied_alpha conflicts with non-premultiplied PlanarView alpha association |
+| `svtav1/src/animation.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) is unsupported on monochrome/4:2:0 AVIF animations |
+| `svtav1/src/animation.rs` | PlanarView carries AlphaMode::Premultiplied; set AnimationOptions::premultiplied_alpha = true or convert to straight alpha |
+| `svtav1/src/animation.rs` | all animation frames must agree on alpha association mode |
+| `svtav1/src/animation.rs` | all animation frames must have the same dimensions |
+| `svtav1/src/animation.rs` | all animation frames must resolve to the same CICP color description |
+| `svtav1/src/animation.rs` | all animation frames must use the same monochrome or 4:2:0 layout |
 | `svtav1/src/animation.rs` | amve needs nonzero illuminance and chromaticities in 0..=50000 |
+| `svtav1/src/animation.rs` | animated AVIF color tracks accept 4:2:0 or monochrome only |
+| `svtav1/src/animation.rs` | animation alpha plane must be full-resolution (1, 1) |
 | `svtav1/src/animation.rs` | animation duration overflow |
+| `svtav1/src/animation.rs` | animation frame carries an unsupported plane role |
+| `svtav1/src/animation.rs` | animation frame needs non-zero duration and valid total duration |
 | `svtav1/src/animation.rs` | animation frame needs non-zero duration, complete chroma and alpha planes, and consistent alpha presence |
+| `svtav1/src/animation.rs` | animation frames must agree on alpha plane presence |
 | `svtav1/src/animation.rs` | animation input sample type must match the configured bit depth |
 | `svtav1/src/animation.rs` | animation luma stride exceeds u32 |
+| `svtav1/src/animation.rs` | animation needs at least one frame and a non-zero timescale |
 | `svtav1/src/animation.rs` | animation needs frames, a non-zero timescale and dimensions in 1..=65535 |
+| `svtav1/src/animation.rs` | animation planar input sample type/packing must match configured bit depth (U8+Full or U16+U10_LSB) |
 | `svtav1/src/animation.rs` | animation sample exceeds the configured bit depth |
 | `svtav1/src/animation.rs` | cclv needs a field, primaries in -5000000..=5000000, and min <= avg <= max |
 | `svtav1/src/animation.rs` | crop rectangle must be nonempty and within the image |
+| `svtav1/src/animation.rs` | encode_animation_planar accepts monochrome [Y] or 4:2:0 [Y, Cb, Cr] (+ optional Alpha) |
 | `svtav1/src/animation.rs` | premultiplied animation requires alpha |
 | `svtav1/src/animation.rs` | repeated animation duration overflow |
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
+| `svtav1/src/animation.rs` | u16 animation plane data must be aligned |
+| `svtav1/src/avif.rs` | 10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless |
+| `svtav1/src/avif.rs` | AvifEncoder::encode_planar supports 4:2:0 or 4:4:4 chroma subsampling only |
 | `svtav1/src/avif.rs` | C film grain requires 8/10-bit 4:2:0 |
+| `svtav1/src/avif.rs` | PlanarView must contain [Y], [Y, Cb, Cr], or [R, G, B] |
 | `svtav1/src/avif.rs` | SvtParity forbids Zen enhancements |
+| `svtav1/src/avif.rs` | SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen |
 | `svtav1/src/avif.rs` | SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656] |
 | `svtav1/src/avif.rs` | SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension |
-| `svtav1/src/avif.rs` | a chroma plane is shorter than ceil(height/2) * ceil(width/2) |
 | `svtav1/src/avif.rs` | bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init) |
-| `svtav1/src/avif.rs` | chroma plane size overflows usize |
-| `svtav1/src/avif.rs` | only 4:2:0 chroma is implemented (Mainline C v4.3.1 ships 420 only) |
+| `svtav1/src/avif.rs` | chroma plane is shorter than (chroma_h - 1) * stride + chroma_w |
+| `svtav1/src/avif.rs` | chroma stride is smaller than chroma plane width |
+| `svtav1/src/avif.rs` | encode_planar emits one raw AV1 bitstream and cannot carry PlaneRole::Alpha (encode alpha separately with encode_y8/encode_planar or use encode_animation_planar) |
+| `svtav1/src/avif.rs` | encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB for 10-bit 4:4:4 |
+| `svtav1/src/avif.rs` | only 4:2:0 and 4:4:4 ChromaSubsampling are supported on AvifEncoder (pass PlaneRole::Y monochrome directly to encode_y8/encode_planar) |
 | `svtav1/src/avif.rs` | parity policy conflicts with selected reference |
 | `svtav1/src/avif.rs` | pixel buffer is shorter than (height - 1) * stride + width |
+| `svtav1/src/avif.rs` | raw input format must match the configured chroma subsampling |
 | `svtav1/src/avif.rs` | speed must be between 1 and 10 (use with_native_preset for C's preset scale) |
 | `svtav1/src/avif.rs` | stride is smaller than the width (rows would overlap) |
+| `svtav1/src/avif.rs` | strided chroma plane size overflows usize |
 | `svtav1/src/avif.rs` | strided pixel buffer size overflows usize |
 | `svtav1/src/avif.rs` | width and height must both be non-zero |
 | `svtav1/src/avif.rs` | native preset is outside Mainline431's validated range -1..=13 |

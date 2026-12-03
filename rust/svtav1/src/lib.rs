@@ -24,6 +24,9 @@
 //! assert!(!obu.is_empty());
 //! ```
 //!
+//! Or pass a borrowed [`zenpixels::PlanarView`] directly via
+//! [`pipeline::EncodePipeline::try_encode_planar`] or [`avif::AvifEncoder::encode_planar`].
+//!
 //! The internal crates (`encoder`, `dsp`, `types`, `entropy`, `tables`) are
 //! re-exported only with the `__expert` feature: their surface is the port's
 //! working structure, not an interface.
@@ -35,9 +38,11 @@
 //! safe intrinsics API.
 #![forbid(unsafe_code)]
 
+pub use zenpixels;
+
 pub mod avif;
 pub mod policy;
-/// RGBA convenience: decoded pixels in, animated AVIF out.
+/// RGBA / packed pixel convenience: decoded pixels in, animated AVIF out.
 #[cfg(feature = "avif-container")]
 pub mod rgba;
 
@@ -54,6 +59,10 @@ pub mod pipeline {
     pub use svtav1_encoder::reference::SvtReference;
     pub use svtav1_types::chroma::ChromaFormat;
     pub use svtav1_types::{EncodeError, EncodeResult};
+    pub use zenpixels::{
+        BitPacking, ChromaSiting, Cicp, MatrixCoefficients, PixelView, PlanarView, PlaneFormat,
+        PlaneRole, PlaneView, SampleStride, SampleType, SignalRange,
+    };
 }
 
 #[cfg(feature = "__expert")]

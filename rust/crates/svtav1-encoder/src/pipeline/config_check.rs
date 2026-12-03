@@ -30,6 +30,34 @@ impl EncodePipeline {
         }
     }
 
+    /// AV1 color-config compatibility check for AV1 sequence headers.
+    ///
+    /// - AV1 §6.4.2 requires `(subsampling_x == 0, subsampling_y == 0)` (4:4:4)
+    ///   whenever `matrix_coefficients == MC_IDENTITY` (`0`). Both 4:2:0 and
+    ///   monochrome (implicit `(1, 1)`) therefore refuse `matrix_coefficients == 0`
+    ///   (including `Cicp::SRGB`).
+    /// - sRGB-identity (`1/13/0`) omits the `color_range` bit in AV1 spec 5.5.2
+    ///   and always implies full range (`full_range == true`).
+    pub(super) fn color_config_error(&self, is_mono: bool) -> Option<&'static str> {
+        let is_444 =
+            !is_mono && self.chroma_format == Some(svtav1_types::chroma::ChromaFormat::Yuv444);
+        if !is_444 && self.color_description.matrix_coefficients == 0 {
+            return Some(
+                "Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) [C: accepts]",
+            );
+        }
+        if self.color_description.color_primaries == 1
+            && self.color_description.transfer_characteristics == 13
+            && self.color_description.matrix_coefficients == 0
+            && !self.color_description.full_range
+        {
+            return Some(
+                "AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range",
+            );
+        }
+        None
+    }
+
     /// Does this configuration actually CONSUME a native 10-bit source?
     ///
     /// The full-RD color funnel and the level re-encode post-pass consume

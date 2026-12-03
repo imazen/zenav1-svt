@@ -47,13 +47,13 @@ impl EncodePipeline {
     //
     // `ra_input` is the port's pre-assignment buffer.
 
-    /// Shared frame encode body. `chroma = Some((u, v))` selects the 4:2:0
-    /// path; `None` is the unchanged monochrome path.
+    /// Shared frame encode body. `chroma = Some(..)` selects chroma
+    /// (4:2:0/4:4:4); `None` is the unchanged monochrome path.
     fn encode_frame_impl(
         &mut self,
         y_plane: &[u8],
         y_stride: usize,
-        chroma: Option<(&[u8], &[u8])>,
+        chroma: Option<StridedChroma<'_>>,
         mut decided: Option<FrameDecision>,
     ) -> crate::EncodeResult<Vec<u8>> {
         // An AUTO `hierarchical_levels` that survived to encode time (no
@@ -610,6 +610,10 @@ impl EncodePipeline {
         let sb_input: &[u8] = sb_input_owned.as_deref().unwrap_or(&encode_input);
         let in_stride = if sb_input_owned.is_some() { ext_w } else { w };
         let sb_chroma_owned = build_sb_chroma(chroma, fmt, acw, ach, ext_w, ext_h)?;
+        let chroma: Option<(&[u8], &[u8])> = sb_chroma_owned.as_ref().map(|(u, v)| {
+            let cn = acw * ach;
+            (&u[..cn], &v[..cn])
+        });
         crate::stop_check(&stop)?;
         let hbd_sb_owned = build_hbd_sb(
             &hbd_source,
@@ -2137,7 +2141,7 @@ impl EncodePipeline {
             pcs,
             n,
             encode_input,
-            sb_chroma_owned,
+            &sb_chroma_owned,
             pa_cur,
             frame_me,
             cbr_frame_rc,
@@ -2282,6 +2286,8 @@ mod tpl_stage;
 mod setup;
 
 mod entry;
+
+mod planar;
 
 mod grain;
 

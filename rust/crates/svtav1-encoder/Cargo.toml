@@ -26,6 +26,7 @@ enough = { workspace = true }
 almost-enough = { workspace = true }
 whereat = { workspace = true }
 smallvec = { workspace = true }
+zenpixels = { workspace = true }
 
 [dev-dependencies]
 zenav1-svt-cref = { path = "../svtav1-cref" }
@@ -38,7 +39,7 @@ workspace = true
 
 [features]
 default = ["std", "avx512"]
-std = ["zenav1-svt-types/std", "zenav1-svt-dsp/std"]
+std = ["zenav1-svt-types/std", "zenav1-svt-dsp/std", "zenpixels/std"]
 # Same rationale as zenav1-svt-dsp's `avx512` feature: default-on so the `_v4`
 # arms this crate's `incant!` lists name are actually compiled; whether they
 # RUN is a run-time `X64V4Token::summon()` (CPUID) decision.

@@ -21,6 +21,7 @@ zenav1-svt-encoder = { workspace = true, features = ["std"] }
 # via svtav1-encoder, so this adds no new transitive deps.
 enough = { workspace = true }
 almost-enough = { workspace = true }
+zenpixels = { workspace = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
@@ -67,7 +68,7 @@ workspace = true
 default = ["std", "avx512"]
 avx512 = ["zenav1-svt-dsp/avx512", "zenav1-svt-encoder/avx512"]
 avif-container = ["dep:zenavif-serialize"]
-std = []
+std = ["zenpixels/std"]
 unsafe_encoding = ["zenav1-svt-encoder/unsafe_encoding"]
 # Per-symbol arithmetic-coder trace on stderr (identity harness:
 # tools/identity_diff.sh diffs it against the wrapped C library's trace).

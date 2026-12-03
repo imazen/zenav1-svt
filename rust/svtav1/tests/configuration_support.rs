@@ -1,4 +1,4 @@
-use svtav1::avif::{AvifEncoder, ChromaSubsampling};
+use svtav1::avif::{AvifEncoder, ChromaSubsampling, StillInputFormat};
 
 #[test]
 fn support_preserves_native_mono_and_lossless_extensions() {
@@ -12,6 +12,15 @@ fn support_preserves_native_mono_and_lossless_extensions() {
                 .expect("native depth and lossless remain supported");
         }
     }
+    let yuv444 = AvifEncoder::new().with_chroma_subsampling(ChromaSubsampling::Yuv444);
+    yuv444
+        .validate_configuration_for_input(16, 16, StillInputFormat::Yuv444)
+        .expect("8-bit 4:4:4 stills are supported");
+    assert!(
+        yuv444
+            .validate_configuration_for_input(16, 16, StillInputFormat::Yuv420)
+            .is_err()
+    );
 }
 
 #[test]
@@ -19,7 +28,9 @@ fn query_and_encoder_reject_unimplemented_formats() {
     let y = vec![100; 8 * 8];
     for config in [
         AvifEncoder::new().with_bit_depth(12),
-        AvifEncoder::new().with_chroma_subsampling(ChromaSubsampling::Yuv444),
+        AvifEncoder::new()
+            .with_chroma_subsampling(ChromaSubsampling::Yuv444)
+            .with_bit_depth(10),
         AvifEncoder::new().with_quality(f32::NAN),
     ] {
         let query = config.validate_configuration().unwrap_err().to_string();

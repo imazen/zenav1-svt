@@ -134,6 +134,34 @@ impl ChromaFormat {
     }
 }
 
+impl From<ChromaFormat> for zenpixels::ChromaSubsampling {
+    #[inline]
+    fn from(fmt: ChromaFormat) -> Self {
+        match fmt {
+            ChromaFormat::Yuv400 => Self::Mono,
+            ChromaFormat::Yuv420 => Self::Yuv420,
+            ChromaFormat::Yuv422 => Self::Yuv422,
+            ChromaFormat::Yuv444 => Self::Yuv444,
+        }
+    }
+}
+
+impl TryFrom<zenpixels::ChromaSubsampling> for ChromaFormat {
+    type Error = crate::EncodeError;
+
+    fn try_from(sub: zenpixels::ChromaSubsampling) -> Result<Self, Self::Error> {
+        match sub {
+            zenpixels::ChromaSubsampling::Mono => Ok(Self::Yuv400),
+            zenpixels::ChromaSubsampling::Yuv420 => Ok(Self::Yuv420),
+            zenpixels::ChromaSubsampling::Yuv422 => Ok(Self::Yuv422),
+            zenpixels::ChromaSubsampling::Yuv444 => Ok(Self::Yuv444),
+            _ => Err(crate::EncodeError::UnsupportedConfig(
+                "only 4:0:0, 4:2:0, 4:2:2, and 4:4:4 chroma subsampling are representable in AV1",
+            )),
+        }
+    }
+}
+
 /// C `svt_aom_ss_size_lookup` (`common_utils.c:239`), verbatim.
 /// Indexed `[bsize][ss_x][ss_y]`; `None` is C's `BLOCK_INVALID`.
 #[rustfmt::skip]
