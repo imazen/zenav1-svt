@@ -311,11 +311,13 @@ impl EncodePipeline {
     pub(super) fn try_encode_frame_420_ra(
         &mut self,
         y: &[u8],
-        u: &[u8],
-        v: &[u8],
         y_stride: usize,
+        chroma: StridedChroma<'_>,
     ) -> EncodeResult<Vec<u8>> {
         if let Some(why) = self.ra_config_error() {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
+        if let Some(why) = self.color_config_error(false) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
         if let Some(why) = self.vmaf_config_error(true) {
@@ -324,17 +326,16 @@ impl EncodePipeline {
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
         if !super::entry::validate_strided_plane(y.len(), tw, th, y_stride)
-            || !super::entry::validate_packed_plane(u.len(), cw, ch)
-            || !super::entry::validate_packed_plane(v.len(), cw, ch)
+            || !super::entry::validate_strided_plane(chroma.u.len(), cw, ch, chroma.u_stride)
+            || !super::entry::validate_strided_plane(chroma.v.len(), cw, ch, chroma.v_stride)
         {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: self.true_width,
                 height: self.true_height,
-                reason: "4:2:0 RA planes must cover the true dims (y at y_stride, u/v at ceil(true_w/2) x ceil(true_h/2))",
+                reason: "4:2:0 RA planes must cover the true dims (y at y_stride, u/v at u_stride/v_stride over ceil(true_w/2) x ceil(true_h/2))",
             }));
         }
         let display_order = self.ra_display_next;
-        self.ra_display_next += 1;
 
         // Stage the frame at TRUE dims; the encode pads per picture. The
         // PA statistics gather is unconditional — `calc_hist` is 1 in RA.
@@ -345,8 +346,9 @@ impl EncodePipeline {
         // release (`svt_aom_is_delayed_intra` → `ctx->prev_delayed_intra`,
         // `pd_process.c:3620-3635, 5103-5131`).
         let is_key = self.gop.is_key_frame(display_order);
-        let frame = self.pack_ra_frame(y, u, v, y_stride, display_order, is_key);
+        let frame = self.pack_ra_frame(y, y_stride, chroma, display_order, is_key)?;
         let stats = self.gather_tf_stats_frame(&frame);
+        self.ra_display_next += 1;
         self.ra_input.push(frame);
         self.ra_stats.push(Some(alloc::boxed::Box::new(stats)));
         self.ra_try_release()
@@ -386,18 +388,15 @@ impl EncodePipeline {
     pub(super) fn pack_ra_frame(
         &self,
         y: &[u8],
-        u: &[u8],
-        v: &[u8],
         y_stride: usize,
+        chroma: StridedChroma<'_>,
         display_order: u64,
         is_key: bool,
-    ) -> RaBufferedFrame {
+    ) -> EncodeResult<RaBufferedFrame> {
+        crate::stop_check(&self.stop)?;
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
-        let mut yb = alloc::vec::Vec::with_capacity(tw * th);
-        for r in 0..th {
-            yb.extend_from_slice(&y[r * y_stride..r * y_stride + tw]);
-        }
+        let mut yb = gather_rows(y, y_stride, tw, th)?;
         let mut vmaf_sharpening_amount = 0;
         if self.hdr.tune == crate::tune::TUNE_VMAF {
             vmaf_sharpening_amount = crate::port_tune_vmaf::preprocess_frame(
@@ -409,16 +408,16 @@ impl EncodePipeline {
             )
             .sharpening_amount;
         }
-        RaBufferedFrame {
+        Ok(RaBufferedFrame {
             y: yb,
-            u: u[..cw * ch].to_vec(),
-            v: v[..cw * ch].to_vec(),
+            u: gather_rows(chroma.u, chroma.u_stride, cw, ch)?,
+            v: gather_rows(chroma.v, chroma.v_stride, cw, ch)?,
             display_order,
             is_key,
             is_eos: false,
             metadata: self.metadata.clone(),
             vmaf_sharpening_amount,
-        }
+        })
     }
 
     /// The `enhanced_pic` + `pa_ref_pic_wrapper` pair one buffered input
@@ -727,16 +726,33 @@ impl EncodePipeline {
                 let y_f = tf_pic.extract_luma();
                 let u_f = tf_pic.extract_u();
                 let v_f = tf_pic.extract_v();
-                self.encode_frame_impl(&y_f, aw, Some((&u_f, &v_f)), decided)?
+                let acw = aw.div_ceil(2);
+                self.encode_frame_impl(
+                    &y_f,
+                    aw,
+                    Some(StridedChroma::tight(&u_f, &v_f, acw)),
+                    decided,
+                )?
             } else if aw == tw && ah == th {
-                self.encode_frame_impl(&frame.y, tw, Some((&frame.u, &frame.v)), decided)?
+                let cw = tw.div_ceil(2);
+                self.encode_frame_impl(
+                    &frame.y,
+                    tw,
+                    Some(StridedChroma::tight(&frame.u, &frame.v, cw)),
+                    decided,
+                )?
             } else {
                 let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
                 let (acw, ach) = (aw.div_ceil(2), ah.div_ceil(2));
                 let y_pad = pad_plane_replicate(&frame.y, tw, tw, th, aw, ah)?;
                 let u_pad = pad_plane_replicate(&frame.u, cw, cw, ch, acw, ach)?;
                 let v_pad = pad_plane_replicate(&frame.v, cw, cw, ch, acw, ach)?;
-                self.encode_frame_impl(&y_pad, aw, Some((&u_pad, &v_pad)), decided)?
+                self.encode_frame_impl(
+                    &y_pad,
+                    aw,
+                    Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
+                    decided,
+                )?
             };
             // `encode_frame_impl` prepends the sequential path's
             // one-TU-per-frame TD; an RA TU spans hidden+shown frames, so the
@@ -1521,10 +1537,11 @@ impl EncodePipeline {
         let u_f = bufs.extract_u();
         let v_f = bufs.extract_v();
         let tpl = self.delayed_intra_tpl.take();
+        let acw = aw.div_ceil(2);
         self.encode_frame_impl(
             &y_f,
             aw,
-            Some((&u_f, &v_f)),
+            Some(StridedChroma::tight(&u_f, &v_f, acw)),
             Some(FrameDecision {
                 display_order: pic.picture_number,
                 pic,

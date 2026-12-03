@@ -16,7 +16,7 @@ use svtav1_types::segmentation::{
 ///
 /// Signals color primaries, transfer characteristics, and matrix coefficients
 /// per ITU-T H.273. Used for wide gamut (P3, Rec.2020) and HDR (PQ, HLG).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColorDescription {
     /// Color primaries (1=BT.709/sRGB, 2=unspecified, 9=BT.2020, 12=P3).
     pub color_primaries: u8,
@@ -112,6 +112,30 @@ impl ColorDescription {
             matrix_coefficients: 9,
             full_range: false,
         }
+    }
+}
+
+impl From<zenpixels::Cicp> for ColorDescription {
+    #[inline]
+    fn from(c: zenpixels::Cicp) -> Self {
+        Self {
+            color_primaries: c.color_primaries,
+            transfer_characteristics: c.transfer_characteristics,
+            matrix_coefficients: c.matrix_coefficients,
+            full_range: c.full_range,
+        }
+    }
+}
+
+impl From<ColorDescription> for zenpixels::Cicp {
+    #[inline]
+    fn from(d: ColorDescription) -> Self {
+        Self::new(
+            d.color_primaries,
+            d.transfer_characteristics,
+            d.matrix_coefficients,
+            d.full_range,
+        )
     }
 }
 
@@ -1012,6 +1036,10 @@ fn write_sequence_header_inner(
         if ss_x == 1 && ss_y == 1 {
             wb.write_bits(u32::from(tools.chroma_sample_position & 3), 2);
         }
+    }
+    // C write_color_config (AV1 spec 5.5.2): separate_uv_delta_q follows BOTH
+    // non-monochrome branches, including sRGB identity.
+    if !monochrome {
         wb.write_bit(tools.separate_uv_delta_q); // separate_uv_delta_q (fork: 1)
     }
 

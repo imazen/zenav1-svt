@@ -15,12 +15,13 @@ name = "svtav1_types"
 # tracing (`At<EncodeError>`). Both no_std (this crate is no_std + alloc).
 enough = { workspace = true }
 whereat = { workspace = true }
+zenpixels = { workspace = true }
 
 [lints]
 workspace = true
 
 [features]
 default = []
-std = []
+std = ["zenpixels/std"]
 # Feature 3: switch `try_vec!` to fallible `try_reserve`-based allocation.
 fallible-alloc = []

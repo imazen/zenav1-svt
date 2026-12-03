@@ -549,6 +549,30 @@ pub struct EncodePipeline {
         Option<alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>>,
 }
 
+/// Two borrowed input chroma planes, each with its own row stride in samples.
+///
+/// Only image columns `[0..chroma_w]` per row are read; slack padding between
+/// rows is ignored.
+#[derive(Clone, Copy)]
+pub(super) struct StridedChroma<'a> {
+    pub(super) u: &'a [u8],
+    pub(super) u_stride: usize,
+    pub(super) v: &'a [u8],
+    pub(super) v_stride: usize,
+}
+
+impl<'a> StridedChroma<'a> {
+    #[inline]
+    pub(super) const fn tight(u: &'a [u8], v: &'a [u8], stride: usize) -> Self {
+        Self {
+            u,
+            u_stride: stride,
+            v,
+            v_stride: stride,
+        }
+    }
+}
+
 /// Tighten a strided plane to `w * h` contiguous bytes.
 ///
 /// The public entry points all take a LUMA STRIDE, and the TRUE != ALIGNED

@@ -48,11 +48,39 @@ pub enum ChromaSubsampling {
     Yuv444,
 }
 
+impl From<ChromaSubsampling> for zenpixels::ChromaSubsampling {
+    #[inline]
+    fn from(cs: ChromaSubsampling) -> Self {
+        match cs {
+            ChromaSubsampling::Yuv420 => Self::Yuv420,
+            ChromaSubsampling::Yuv444 => Self::Yuv444,
+        }
+    }
+}
+
+impl TryFrom<zenpixels::ChromaSubsampling> for ChromaSubsampling {
+    type Error = EncodeError;
+
+    fn try_from(sub: zenpixels::ChromaSubsampling) -> Result<Self, Self::Error> {
+        match sub {
+            zenpixels::ChromaSubsampling::Yuv420 => Ok(Self::Yuv420),
+            zenpixels::ChromaSubsampling::Yuv444 => Ok(Self::Yuv444),
+            _ => Err(EncodeError::UnsupportedConfig(
+                "only 4:2:0 and 4:4:4 ChromaSubsampling are supported on AvifEncoder \
+                 (pass PlaneRole::Y monochrome directly to encode_y8/encode_planar)",
+            )),
+        }
+    }
+}
+
 /// Actual raw-plane input path for allocation-free support queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StillInputFormat {
     Monochrome,
     Yuv420,
+    /// Full-resolution 4:4:4 color planes (8-bit Mainline/Ratchet; 10-bit Ratchet).
+    Yuv444,
 }
 
 /// Result of encoding a still image to AV1.
@@ -117,6 +145,8 @@ impl core::fmt::Display for EncodeError {
         }
     }
 }
+
+impl core::error::Error for EncodeError {}
 
 /// AVIF still-image encoder using zenav1-svt as the AV1 backend.
 ///
@@ -302,6 +332,27 @@ impl AvifEncoder {
     /// Set BT.2020 with HLG transfer.
     pub fn with_bt2020_hlg(self) -> Self {
         self.with_color_space(9, 18, 9, false)
+    }
+
+    /// Configure CICP color signaling from a [`zenpixels::Cicp`] tuple.
+    pub fn with_cicp(self, cicp: zenpixels::Cicp) -> Self {
+        self.with_color_space(
+            cicp.color_primaries,
+            cicp.transfer_characteristics,
+            cicp.matrix_coefficients,
+            cicp.full_range,
+        )
+    }
+
+    /// Return the configured CICP color signaling tuple.
+    #[must_use]
+    pub fn cicp(&self) -> zenpixels::Cicp {
+        zenpixels::Cicp::new(
+            self.color_primaries,
+            self.transfer_characteristics,
+            self.matrix_coefficients,
+            self.full_range,
+        )
     }
 
     /// Get the CICP color description.
@@ -672,14 +723,14 @@ impl AvifEncoder {
         // deterministic bytes per count, machine-independent — while `None`,
         // `Some(0)` and `Some(1)` leave the default grid so auto-detection
         // can never make output depend on the host's core count.
-        if let Some(n) = self.threads {
-            if n > 1 {
-                let total_log2 = (usize::BITS - (n - 1).leading_zeros()) as u8;
-                let cols_log2 = total_log2.div_ceil(2);
-                pipeline = pipeline
-                    .with_tile_cols_log2(cols_log2)
-                    .with_tile_rows_log2(total_log2 - cols_log2);
-            }
+        if let Some(n) = self.threads
+            && n > 1
+        {
+            let total_log2 = (usize::BITS - (n - 1).leading_zeros()) as u8;
+            let cols_log2 = total_log2.div_ceil(2);
+            pipeline = pipeline
+                .with_tile_cols_log2(cols_log2)
+                .with_tile_rows_log2(total_log2 - cols_log2);
         }
         if let Some(stop) = &self.stop {
             pipeline = pipeline.with_stop(stop.clone());
@@ -808,21 +859,16 @@ impl AvifEncoder {
         Ok(result.data)
     }
 
-    /// Encode a YUV 4:2:0 image into ONE real AV1 bitstream.
+    /// Encode a YUV 4:2:0 image into ONE real AV1 bitstream with tightly packed
+    /// chroma planes (`u_stride == v_stride == ceil(width / 2)`).
     ///
     /// Routes through `EncodePipeline::with_chroma_420(true)` +
-    /// `try_encode_frame_420` — the same 4:2:0 path every byte-identity gate
+    /// `try_encode_frame_420_strided` — the same 4:2:0 path every byte-identity gate
     /// in this repo exercises against the C encoder — so the output is a
     /// single `mono_chrome = 0` AV1 stream that any AV1 decoder accepts.
     ///
-    /// It used to return three concatenated MONOCHROME streams behind u32
-    /// length prefixes, which is not AV1 at all: `data` did not decode, and
-    /// nothing in the return type said so (issue #9 item 6). That output
-    /// contract is gone.
-    ///
-    /// `y` is read at `y_stride`; `u` and `v` are tightly packed at
-    /// `ceil(width / 2) x ceil(height / 2)`. The pipeline handles odd and
-    /// partial sizes by padding internally and signalling the true size.
+    /// For strided chroma planes, use [`Self::encode_yuv420_strided`] or
+    /// [`Self::encode_planar`].
     pub fn encode_yuv420(
         &self,
         y: &[u8],
@@ -832,30 +878,44 @@ impl AvifEncoder {
         height: u32,
         y_stride: u32,
     ) -> Result<EncodedAvif, EncodeError> {
+        let chroma_w = width.div_ceil(2);
+        self.encode_yuv420_strided(y, y_stride, u, chroma_w, v, chroma_w, width, height)
+    }
+
+    /// Encode a YUV 4:2:0 image where every plane carries its own row stride
+    /// in samples (`y` over `width x height`; `u` and `v` over
+    /// `ceil(width / 2) x ceil(height / 2)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_yuv420_strided(
+        &self,
+        y: &[u8],
+        y_stride: u32,
+        u: &[u8],
+        u_stride: u32,
+        v: &[u8],
+        v_stride: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<EncodedAvif, EncodeError> {
         self.validate_dimensions(y.len(), width, height, y_stride)?;
 
         let chroma_w = width.div_ceil(2);
         let chroma_h = height.div_ceil(2);
-        let chroma_len_needed = (chroma_w as usize).checked_mul(chroma_h as usize).ok_or(
-            EncodeError::InvalidDimensions {
-                width,
-                height,
-                reason: "chroma plane size overflows usize",
-            },
-        )?;
-        if u.len() < chroma_len_needed || v.len() < chroma_len_needed {
-            return Err(EncodeError::InvalidDimensions {
-                width,
-                height,
-                reason: "a chroma plane is shorter than ceil(height/2) * ceil(width/2)",
-            });
-        }
+        Self::validate_chroma_dimensions(u.len(), chroma_w, chroma_h, u_stride)?;
+        Self::validate_chroma_dimensions(v.len(), chroma_w, chroma_h, v_stride)?;
 
         self.validate_configuration_for_input(width, height, StillInputFormat::Yuv420)?;
 
         let mut pipeline = self.build_pipeline(width, height).with_chroma_420(true);
         let bitstream = pipeline
-            .try_encode_frame_420(y, u, v, y_stride as usize)
+            .try_encode_frame_420_strided(
+                y,
+                y_stride as usize,
+                u,
+                u_stride as usize,
+                v,
+                v_stride as usize,
+            )
             .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
 
         Ok(EncodedAvif {
@@ -864,6 +924,162 @@ impl AvifEncoder {
             height,
             bit_depth: self.bit_depth,
         })
+    }
+
+    /// Encode full-resolution 8-bit Y/U/V planes to a profile-1 AV1 still.
+    ///
+    /// Requires `with_chroma_subsampling(ChromaSubsampling::Yuv444)` and
+    /// 8-bit planes (for 10-bit Ratchet 4:4:4 stills, use
+    /// [`Self::encode_planar`] with [`zenpixels::BitPacking::U10_LSB`]).
+    /// Each plane carries its own row stride in bytes.
+    pub fn encode_yuv444(
+        &self,
+        planes: [&[u8]; 3],
+        width: u32,
+        height: u32,
+        strides: [u32; 3],
+    ) -> Result<EncodedAvif, EncodeError> {
+        for (plane, stride) in planes.iter().zip(strides) {
+            self.validate_dimensions(plane.len(), width, height, stride)?;
+        }
+        self.validate_configuration_for_input(width, height, StillInputFormat::Yuv444)?;
+        if self.bit_depth != 8 {
+            return Err(EncodeError::UnsupportedConfig(
+                "encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB for 10-bit 4:4:4",
+            ));
+        }
+        let mut pipeline = self
+            .build_pipeline(width, height)
+            .with_chroma_format(Some(svtav1_types::chroma::ChromaFormat::Yuv444));
+        let data = pipeline
+            .try_encode_frame_444_strided(
+                planes[0],
+                strides[0] as usize,
+                planes[1],
+                strides[1] as usize,
+                planes[2],
+                strides[2] as usize,
+            )
+            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+        Ok(EncodedAvif {
+            data,
+            width,
+            height,
+            bit_depth: self.bit_depth,
+        })
+    }
+
+    /// Encode a still image from a borrowed [`zenpixels::PlanarView`].
+    ///
+    /// Accepts:
+    /// - 1 plane (`PlaneRole::Y`) as monochrome;
+    /// - 3 planes (`Y`, `Cb`, `Cr`) matching `self.chroma_subsampling()` (`Yuv420` or `Yuv444`);
+    /// - 3 planes (`R`, `G`, `B`) when configured with [`ChromaSubsampling::Yuv444`]
+    ///   (requiring CICP matrix `0` Identity/RGB).
+    ///
+    /// Effective CICP precedence: starts from [`Self::cicp`], overrides
+    /// `(color_primaries, transfer_characteristics)` when `view.color()` projects
+    /// via `to_cicp_lossy()`, overrides `matrix_coefficients` when
+    /// `view.matrix_coefficients()` is `Some`, and overrides `full_range` when
+    /// `view.effective_range()` is `Some`.
+    ///
+    /// Alpha planes (`PlaneRole::Alpha`) are refused cleanly because this returns
+    /// a single raw AV1 OBU bitstream without a container (use
+    /// [`Self::encode_animation_planar`] when `avif-container` is enabled).
+    pub fn encode_planar(
+        &self,
+        view: &zenpixels::PlanarView<'_>,
+    ) -> Result<EncodedAvif, EncodeError> {
+        use svtav1_types::chroma::ChromaFormat;
+        use zenpixels::PlaneRole;
+
+        let planes = view.planes();
+        if planes.iter().any(|p| p.format().role() == PlaneRole::Alpha) {
+            return Err(EncodeError::UnsupportedConfig(
+                "encode_planar emits one raw AV1 bitstream and cannot carry PlaneRole::Alpha \
+                 (encode alpha separately with encode_y8/encode_planar or use encode_animation_planar)",
+            ));
+        }
+
+        let (input_format, chroma_format) = match planes.len() {
+            1 if view.plane_by_role(PlaneRole::Y).is_some() => {
+                (StillInputFormat::Monochrome, ChromaFormat::Yuv400)
+            }
+            3 if view.plane_by_role(PlaneRole::Y).is_some()
+                && view.plane_by_role(PlaneRole::Cb).is_some()
+                && view.plane_by_role(PlaneRole::Cr).is_some() =>
+            {
+                let cb = view.plane_by_role(PlaneRole::Cb).unwrap();
+                match cb.format().subsampling_divisors() {
+                    (2, 2) => (StillInputFormat::Yuv420, ChromaFormat::Yuv420),
+                    (1, 1) => (StillInputFormat::Yuv444, ChromaFormat::Yuv444),
+                    _ => {
+                        return Err(EncodeError::UnsupportedConfig(
+                            "AvifEncoder::encode_planar supports 4:2:0 or 4:4:4 chroma subsampling only",
+                        ));
+                    }
+                }
+            }
+            3 if view.plane_by_role(PlaneRole::R).is_some()
+                && view.plane_by_role(PlaneRole::G).is_some()
+                && view.plane_by_role(PlaneRole::B).is_some() =>
+            {
+                (StillInputFormat::Yuv444, ChromaFormat::Yuv444)
+            }
+            _ => {
+                return Err(EncodeError::UnsupportedConfig(
+                    "PlanarView must contain [Y], [Y, Cb, Cr], or [R, G, B]",
+                ));
+            }
+        };
+
+        let width = view.width();
+        let height = view.height();
+        self.validate_configuration_for_input(width, height, input_format)?;
+
+        let cicp = self.effective_cicp_for_planar(view);
+
+        let mut pipeline = self
+            .build_pipeline(width, height)
+            .with_cicp(cicp)
+            .with_chroma_format(match chroma_format {
+                ChromaFormat::Yuv400 => None,
+                fmt => Some(fmt),
+            });
+        let bitstream = pipeline
+            .try_encode_planar(view)
+            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+
+        Ok(EncodedAvif {
+            data: bitstream,
+            width,
+            height,
+            bit_depth: self.bit_depth,
+        })
+    }
+
+    pub(crate) fn effective_cicp_for_planar(
+        &self,
+        view: &zenpixels::PlanarView<'_>,
+    ) -> zenpixels::Cicp {
+        let mut cicp = self.cicp();
+        if let Some(color) = view.color() {
+            if let Some(projected) = color.to_cicp_lossy() {
+                cicp.color_primaries = projected.color_primaries;
+                cicp.transfer_characteristics = projected.transfer_characteristics;
+            } else if let zenpixels::ColorSpace::Gray { transfer, .. } = color
+                && let Some(tc) = transfer.to_cicp()
+            {
+                cicp.transfer_characteristics = tc;
+            }
+        }
+        if let Some(mc) = view.matrix_coefficients() {
+            cicp.matrix_coefficients = mc.code();
+        }
+        if let Some(range) = view.effective_range() {
+            cicp.full_range = range == zenpixels::SignalRange::Full;
+        }
+        cicp
     }
 
     /// Validate image dimensions against the pixel buffer.
@@ -901,6 +1117,37 @@ impl AvifEncoder {
                 width,
                 height,
                 reason: "pixel buffer is shorter than (height - 1) * stride + width",
+            });
+        }
+        Ok(())
+    }
+
+    fn validate_chroma_dimensions(
+        buf_len: usize,
+        chroma_w: u32,
+        chroma_h: u32,
+        stride: u32,
+    ) -> Result<(), EncodeError> {
+        if stride < chroma_w {
+            return Err(EncodeError::InvalidDimensions {
+                width: chroma_w,
+                height: chroma_h,
+                reason: "chroma stride is smaller than chroma plane width",
+            });
+        }
+        let needed = ((chroma_h - 1) as usize)
+            .checked_mul(stride as usize)
+            .and_then(|n| n.checked_add(chroma_w as usize))
+            .ok_or(EncodeError::InvalidDimensions {
+                width: chroma_w,
+                height: chroma_h,
+                reason: "strided chroma plane size overflows usize",
+            })?;
+        if buf_len < needed {
+            return Err(EncodeError::InvalidDimensions {
+                width: chroma_w,
+                height: chroma_h,
+                reason: "chroma plane is shorter than (chroma_h - 1) * stride + chroma_w",
             });
         }
         Ok(())
@@ -955,6 +1202,14 @@ impl AvifEncoder {
         self.validate_configuration()?;
         // The same overflow/geometry guard used by actual raw-plane entry points.
         self.validate_dimensions(usize::MAX, width, height, width)?;
+        if format != StillInputFormat::Monochrome
+            && (format == StillInputFormat::Yuv444)
+                != (self.chroma_subsampling == ChromaSubsampling::Yuv444)
+        {
+            return Err(EncodeError::UnsupportedConfig(
+                "raw input format must match the configured chroma subsampling",
+            ));
+        }
         if format == StillInputFormat::Monochrome {
             // Monochrome is a Rust extension with no C claim; the reference
             // still selects which C decisions its shared parts follow. Only
@@ -1072,22 +1327,37 @@ impl AvifEncoder {
     ///
     /// Format-independent checks; capability guards remain in the pipeline.
     fn validate_inert_knobs(&self, _chroma_420: bool) -> Result<(), EncodeError> {
-        if self.chroma_subsampling != ChromaSubsampling::Yuv420 {
-            return Err(EncodeError::UnsupportedConfig(
-                "only 4:2:0 chroma is implemented (Mainline C v4.3.1 ships 420 only)",
-            ));
-        }
-        // `with_bit_depth` accepts a u8 and was whitelisting 12, which the
-        // pipeline cannot encode: `deblock::pick_filter_levels_key_frame` hits
-        // `unreachable!()` at preset >= 6 (speeds 5-10, including the DEFAULT
-        // speed 6) and below that the sequence header would advertise
-        // seq_profile 2 without the subsampling bits that profile requires. C
-        // v4.3.1 rejects any depth but 8/10 at init as well
-        // (`svt_av1_verify_settings`, Globals/enc_settings.c:513).
         if !matches!(self.bit_depth, 8 | 10) {
             return Err(EncodeError::UnsupportedConfig(
                 "bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init)",
             ));
+        }
+        if self.chroma_subsampling == ChromaSubsampling::Yuv444 {
+            if matches!(
+                self.policy,
+                Some(EncodingPolicy::SvtParity(SvtReference::Mainline431))
+            ) {
+                return Err(EncodeError::UnsupportedConfig(
+                    "SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen",
+                ));
+            }
+            if self.bit_depth == 10 {
+                let hdr = self.resolved_hdr();
+                let preset = self.resolved_native_preset().value();
+                if self.reference != SvtReference::Ratchet
+                    || hdr.hbd_mds == 0
+                    || (preset > 8 && !self.lossless)
+                {
+                    return Err(EncodeError::UnsupportedConfig(
+                        "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless",
+                    ));
+                }
+            }
+            if self.film_grain.enabled() {
+                return Err(EncodeError::UnsupportedConfig(
+                    "C film grain requires 8/10-bit 4:2:0",
+                ));
+            }
         }
         Ok(())
     }

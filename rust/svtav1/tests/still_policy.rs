@@ -107,11 +107,17 @@ fn support_query_matches_real_grain_mono_and_reference_refusals() {
             .with_native_preset(NativePreset::RESEARCH)
             .with_enhancement(ZenEnhancement::DeepSearch),
     ] {
-        for format in [StillInputFormat::Monochrome, StillInputFormat::Yuv420] {
+        for format in [
+            StillInputFormat::Monochrome,
+            StillInputFormat::Yuv420,
+            StillInputFormat::Yuv444,
+        ] {
             let query = encoder.validate_configuration_for_input(17, 19, format);
             let actual = match format {
                 StillInputFormat::Monochrome => encoder.encode_y8(&y, 17, 19, 17),
                 StillInputFormat::Yuv420 => encoder.encode_yuv420(&y, &uv, &uv, 17, 19, 17),
+                StillInputFormat::Yuv444 => encoder.encode_yuv444([&y; 3], 17, 19, [17; 3]),
+                _ => unreachable!(),
             };
             assert_eq!(
                 query.is_ok(),

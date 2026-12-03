@@ -1771,7 +1771,7 @@ fn yuv444_10bit_refuses_outside_proven_ratchet_still_route() {
 
 #[test]
 fn strided_plane_validation_rejects_short_and_overflow_and_accepts_padded() {
-    use super::entry::{checked_strided_plane_len, validate_packed_plane, validate_strided_plane};
+    use super::entry::{checked_strided_plane_len, validate_strided_plane};
 
     assert_eq!(checked_strided_plane_len(0, 64, 64), None);
     assert_eq!(checked_strided_plane_len(64, 0, 64), None);
@@ -1792,10 +1792,15 @@ fn strided_plane_validation_rejects_short_and_overflow_and_accepts_padded() {
     assert!(!validate_strided_plane(68 * 68, 68, 68, 67));
     assert!(!validate_strided_plane(68 * 68, 68, 68, usize::MAX));
 
-    assert!(!validate_packed_plane(100, 0, 10));
-    assert!(!validate_packed_plane(usize::MAX, usize::MAX, 2));
-    assert!(!validate_packed_plane(68 * 68 - 1, 68, 68));
-    assert!(validate_packed_plane(68 * 68, 68, 68));
+    assert!(!validate_strided_plane(100, 0, 10, 0));
+    assert!(!validate_strided_plane(
+        usize::MAX,
+        usize::MAX,
+        2,
+        usize::MAX
+    ));
+    assert!(!validate_strided_plane(68 * 68 - 1, 68, 68, 68));
+    assert!(validate_strided_plane(68 * 68, 68, 68, 68));
 }
 
 #[test]
@@ -2510,4 +2515,368 @@ fn yuv444_large_low_preset_still_clamps_derived_sb_to_64_without_vb() {
         parse_still_sh_use_128(&obu10),
         (1, true, true, 512, 384, false)
     );
+}
+
+#[test]
+fn encode_frame_420_uses_upscaled_chroma_stride_under_superres() {
+    let mut pipe = EncodePipeline::new(48, 32, 8, RcConfig::default(), 0, 1)
+        .with_chroma_420(true)
+        .with_superres(12);
+    let uw = pipe.upscaled_width as usize;
+    let uc = uw.div_ceil(2);
+    let y = vec![100u8; uw * 32];
+    let u = vec![128u8; uc * 16];
+    let v = vec![128u8; uc * 16];
+    let obu = pipe.encode_frame_420(&y, &u, &v, uw);
+    assert!(!obu.is_empty());
+}
+
+#[test]
+fn ra_submission_error_does_not_corrupt_ra_display_next() {
+    let stop = almost_enough::Stopper::new();
+    let mut ra_pipe = EncodePipeline::new(32, 32, 9, RcConfig::default(), 2, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(crate::port_picstruct::PredStructure::RandomAccess)
+        .with_stop(stop.clone());
+    assert!(ra_pipe.ra_config_error().is_none());
+    let y = vec![96u8; 32 * 32];
+    let uv = vec![128u8; 16 * 16];
+    stop.cancel();
+    let err = ra_pipe
+        .try_encode_frame_420(&y, &uv, &uv, 32)
+        .expect_err("cancelled RA frame must fail inside pack_ra_frame");
+    assert!(matches!(err.error(), EncodeError::Cancelled(_)));
+    assert_eq!(ra_pipe.ra_display_next, 0);
+    assert!(ra_pipe.ra_input.is_empty());
+
+    ra_pipe.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    ra_pipe
+        .try_encode_frame_420(&y, &uv, &uv, 32)
+        .expect("retrying after clearing stop must preserve display_order 0");
+    assert_eq!(ra_pipe.ra_display_next, 1);
+    assert_eq!(ra_pipe.ra_input.len(), 1);
+    assert_eq!(ra_pipe.ra_input[0].display_order, 0);
+    assert!(ra_pipe.ra_input[0].is_key);
+}
+
+#[test]
+fn yuv444_srgb_identity_pipeline_rejects_monochrome_entry() {
+    use svtav1_types::chroma::ChromaFormat;
+    let mut pipe = EncodePipeline::new(16, 16, 8, RcConfig::default(), 0, 1)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_cicp(zenpixels::Cicp::SRGB);
+    let y = vec![128u8; 16 * 16];
+    let err = pipe
+        .try_encode_frame(&y, 16)
+        .expect_err("mono entry on Yuv444 + Cicp::SRGB must reject MC_IDENTITY");
+    assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+}
+
+#[test]
+fn planar_view_validation_errors_and_422_envelope() {
+    use svtav1_types::chroma::ChromaFormat;
+    use zenpixels::{
+        BitPacking, Cicp, PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleStride, SampleType,
+    };
+
+    let (w, h) = (16usize, 16usize);
+    let y8 = vec![100u8; w * h];
+    let uv420 = vec![128u8; (w / 2) * (h / 2)];
+    let uv422 = vec![128u8; (w / 2) * h];
+    let u444 = vec![128u8; w * h];
+    let v444 = vec![128u8; w * h];
+
+    let y_pv = PlaneView::from_samples(
+        &y8,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
+    let cb_420 = PlaneView::from_samples(
+        &uv420,
+        (w / 2) as u32,
+        (h / 2) as u32,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+    )
+    .unwrap();
+    let cr_420 = PlaneView::from_samples(
+        &uv420,
+        (w / 2) as u32,
+        (h / 2) as u32,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+    )
+    .unwrap();
+    let cb_422 = PlaneView::from_samples(
+        &uv422,
+        (w / 2) as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 1),
+    )
+    .unwrap();
+    let cr_422 = PlaneView::from_samples(
+        &uv422,
+        (w / 2) as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 1),
+    )
+    .unwrap();
+    let cb_444 = PlaneView::from_samples(
+        &u444,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(1, 1),
+    )
+    .unwrap();
+    let cr_444 = PlaneView::from_samples(
+        &v444,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(1, 1),
+    )
+    .unwrap();
+    let r_pv = PlaneView::from_samples(
+        &y8,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::R, SampleType::U8),
+    )
+    .unwrap();
+    let g_pv = PlaneView::from_samples(
+        &u444,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::G, SampleType::U8),
+    )
+    .unwrap();
+    let b_pv = PlaneView::from_samples(
+        &v444,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::B, SampleType::U8),
+    )
+    .unwrap();
+    let a_pv = PlaneView::from_samples(
+        &y8,
+        w as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
+    )
+    .unwrap();
+
+    // Dimension mismatch: view vs pipeline, and plane vs view
+    let mut p420 = EncodePipeline::new(w as u32, h as u32, 8, RcConfig::default(), 0, 1)
+        .with_chroma_format(Some(ChromaFormat::Yuv420));
+    let mut p_big = EncodePipeline::new(32, 32, 8, RcConfig::default(), 0, 1);
+    let mono_view = PlanarView::new(w as u32, h as u32, &[y_pv]).unwrap();
+    assert!(matches!(
+        p_big.try_encode_planar(&mono_view).unwrap_err().error(),
+        EncodeError::InvalidDimensions { .. }
+    ));
+
+    // Alpha plane rejected on raw single-stream encode_planar
+    let alpha_view = PlanarView::new(w as u32, h as u32, &[y_pv, a_pv]).unwrap();
+    assert!(matches!(
+        p420.try_encode_planar(&alpha_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let _ = (cb_444, cr_444);
+
+    // Sample packing mismatches (10-bit pipeline given U8; 8-bit pipeline given U16)
+    let mut p10 =
+        EncodePipeline::new(w as u32, h as u32, 8, RcConfig::default(), 0, 1).with_bit_depth(10);
+    assert!(matches!(
+        p10.try_encode_planar(&mono_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let y10 = vec![512u16; w * h];
+    let y10_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
+    let y10_pv = PlaneView::from_samples(&y10, w as u32, h as u32, y10_fmt).unwrap();
+    let mono10_view = PlanarView::new(w as u32, h as u32, &[y10_pv]).unwrap();
+    let mut p8 = EncodePipeline::new(w as u32, h as u32, 8, RcConfig::default(), 0, 1);
+    assert!(matches!(
+        p8.try_encode_planar(&mono10_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+
+    // Mono view rejected on 4:2:0 pipeline; 4:2:0 view rejected on mono pipeline; wrong RGB pipeline/CICP
+    assert!(matches!(
+        p420.try_encode_planar(&mono_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let v420 = PlanarView::new(w as u32, h as u32, &[y_pv, cb_420, cr_420]).unwrap();
+    assert!(matches!(
+        p8.try_encode_planar(&v420).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let rgb_view = PlanarView::new(w as u32, h as u32, &[r_pv, g_pv, b_pv]).unwrap();
+    assert!(matches!(
+        p420.try_encode_planar(&rgb_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let mut p444_bt709 = EncodePipeline::new(w as u32, h as u32, 8, RcConfig::default(), 0, 1)
+        .with_chroma_format(Some(ChromaFormat::Yuv444))
+        .with_cicp(Cicp::new(1, 1, 1, false));
+    assert!(matches!(
+        p444_bt709.try_encode_planar(&rgb_view).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+
+    // 8-bit 4:2:2 routes to try_encode_frame_422_strided (refused by 4:2:2 guard);
+    // 10-bit 4:2:2 refuses explicitly at dispatch_3plane
+    let v422 = PlanarView::new(w as u32, h as u32, &[y_pv, cb_422, cr_422]).unwrap();
+    let mut p422 = EncodePipeline::new(w as u32, h as u32, 8, RcConfig::default(), 0, 1)
+        .with_chroma_format(Some(ChromaFormat::Yuv422));
+    assert!(matches!(
+        p422.try_encode_planar(&v422).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let uv10_422 = vec![512u16; (w / 2) * h];
+    let cb10_422 = PlaneView::from_samples(
+        &uv10_422,
+        (w / 2) as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
+            .try_with_packing(BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling(2, 1),
+    )
+    .unwrap();
+    let cr10_422 = PlaneView::from_samples(
+        &uv10_422,
+        (w / 2) as u32,
+        h as u32,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
+            .try_with_packing(BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling(2, 1),
+    )
+    .unwrap();
+    let v10_422 = PlanarView::new(w as u32, h as u32, &[y10_pv, cb10_422, cr10_422]).unwrap();
+    let mut p10_422 = p422.with_bit_depth(10);
+    assert!(matches!(
+        p10_422.try_encode_planar(&v10_422).unwrap_err().error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+
+    // Superres pipeline validates against upscaled_width in classify_planar_view
+    let mut p_sr = EncodePipeline::new(48, 32, 8, RcConfig::default(), 0, 1)
+        .with_chroma_420(true)
+        .with_superres(12);
+    let upscaled_w = p_sr.upscaled_width as usize;
+    let upscaled_cw = upscaled_w.div_ceil(2);
+    let y_sr = vec![100u8; upscaled_w * 32];
+    let uv_sr = vec![128u8; upscaled_cw * 16];
+    let y_sr_pv = PlaneView::from_samples(
+        &y_sr,
+        upscaled_w as u32,
+        32,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
+    let cb_sr_pv = PlaneView::from_samples(
+        &uv_sr,
+        upscaled_cw as u32,
+        16,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+    )
+    .unwrap();
+    let cr_sr_pv = PlaneView::from_samples(
+        &uv_sr,
+        upscaled_cw as u32,
+        16,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+    )
+    .unwrap();
+    let sr_view = PlanarView::new(upscaled_w as u32, 32, &[y_sr_pv, cb_sr_pv, cr_sr_pv]).unwrap();
+    assert!(!p_sr.try_encode_planar(&sr_view).unwrap().is_empty());
+
+    // 4:4:4 mono vs YCbCr sanity (avoid unused var warnings)
+    let _ = (cb_444, cr_444, SampleStride(w));
+}
+
+#[test]
+fn config_check_knob_and_sb_validation_boundaries() {
+    use svtav1_types::chroma::ChromaFormat;
+
+    let mk_base = || EncodePipeline::new(16, 16, 8, RcConfig::default(), 0, 1);
+    assert!(mk_base().sb_size_config_error().is_none());
+    let mut bad_sb = mk_base();
+    bad_sb.sb_size_override = Some(32);
+    assert!(bad_sb.sb_size_config_error().is_some());
+
+    let yuv400_pipe = mk_base().with_chroma_format(Some(ChromaFormat::Yuv400));
+    assert!(yuv400_pipe.chroma_format_support_error().is_some());
+    let yuv422_pipe = mk_base().with_chroma_format(Some(ChromaFormat::Yuv422));
+    assert!(yuv422_pipe.chroma_format_support_error().is_some());
+
+    // Research preset -2 on inter is refused
+    let mut inter_mrs = EncodePipeline::new(16, 16, 0, RcConfig::default(), 0, 8);
+    inter_mrs.speed_config.preset = -2;
+    assert!(inter_mrs.knob_config_error().is_some());
+
+    // max_tx_size, extended_crf_qindex_offset, chroma_sample_position, HDR knob bounds, aq_mode
+    let mut p = mk_base();
+    p.hdr.max_tx_size = 16;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.rc_config.qp = 30;
+    p.rc_config.extended_crf_qindex_offset = 4;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.rc_config.qp = 63;
+    p.rc_config.extended_crf_qindex_offset = 29;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.chroma_sample_position = 3;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.tf_strength = 5;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.noise_norm_strength = 5;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.kf_tf_strength = 5;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.sharp_tx = 2;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.tx_bias = 4;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.complex_hvs = 2;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.noise_adaptive_filtering = 5;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.hdr.cdef_scaling = 0;
+    assert!(p.knob_config_error().is_some());
+
+    p = mk_base();
+    p.rc_config.aq_mode = 1;
+    assert!(p.knob_config_error().is_some());
+
+    // Lossless config checks: 10-bit inter QP 0 refused, superres + QP 0 refused
+    let inter_10 = EncodePipeline::new(16, 16, 8, RcConfig::default(), 0, 8)
+        .with_bit_depth(10)
+        .with_chroma_420(true);
+    assert!(inter_10.lossless_config_error(false).is_some());
+    let sr_qp0 = mk_base().with_superres(12);
+    assert!(sr_qp0.lossless_config_error(true).is_some());
 }

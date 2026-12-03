@@ -384,6 +384,18 @@ impl EncodePipeline {
         self
     }
 
+    /// Set color signaling from a lossless [`zenpixels::Cicp`] tuple.
+    pub fn with_cicp(mut self, cicp: zenpixels::Cicp) -> Self {
+        self.color_description = cicp.into();
+        self
+    }
+
+    /// Return the configured [`zenpixels::Cicp`] color signaling tuple.
+    #[must_use]
+    pub fn cicp(&self) -> zenpixels::Cicp {
+        self.color_description.into()
+    }
+
     /// Set the SH `chroma_sample_position` (0 unknown, 1 vertical, 2
     /// colocated) — see [`Self::chroma_sample_position`]. Values > 2 are
     /// refused at encode time.
