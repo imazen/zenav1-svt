@@ -1204,7 +1204,7 @@ jobs:
             || { echo "FATAL: CID22 3571065.png not fetched" >&2; exit 1; }
 
       - name: Install toolchain deps (C oracle for zenav1-svt-cref)
-        run: sudo apt-get update && sudo apt-get install -y cmake nasm ninja-build
+        run: sudo apt-get update && sudo apt-get install -y cmake nasm ninja-build dav1d
       # The recorded floor was measured on a host WITH a decoder, so this job
       # needs one too or the issue18_repro cells fail and the number is not
       # comparable. Same cache key as the gates job; actions/cache is
