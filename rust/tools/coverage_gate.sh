@@ -96,13 +96,13 @@ else
     AVX_LABEL="avx512=off (host cannot summon X64V4Token)"
 fi
 
+echo "coverage_gate: running [$AVX_LABEL]" >&2
 OUT="${TMPDIR:-$HOME/tmp}/coverage_gate.$$.log"
-cargo llvm-cov nextest --workspace "${COV_FEATURE_ARGS[@]}" --locked --no-fail-fast --summary-only \
-    --ignore-filename-regex '(tests?/|examples/|benches/)' >"$OUT" 2>&1 || {
+if ! cargo llvm-cov nextest --workspace "${COV_FEATURE_ARGS[@]}" --locked --no-fail-fast --summary-only \
+    --ignore-filename-regex '(tests?/|examples/|benches/)' 2>&1 | tee "$OUT"; then
     echo "coverage_gate: the instrumented test run FAILED — that is a test failure, not a coverage result" >&2
-    tail -30 "$OUT" >&2
     exit 1
-}
+fi
 
 read -r REGIONS MISSED PCT < <(
     awk '/^TOTAL/ { gsub(/%/,"",$4); print $2, $3, $4; exit }' "$OUT"

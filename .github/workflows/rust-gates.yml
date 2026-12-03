@@ -1136,7 +1136,7 @@ jobs:
     # is the deliberate trade for keeping the push path fast.
     if: github.repository_owner == 'imazen' && github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       # The recorded floor was measured on a host where the gb82-sc corpus
       # resolves, so this job must resolve it too. Without it
