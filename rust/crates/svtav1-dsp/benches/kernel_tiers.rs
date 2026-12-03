@@ -26,6 +26,8 @@ const TIER_NAME: &str = if cfg!(target_arch = "aarch64") {
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn set_simd(enabled: bool) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    let _ = archmage::Arm64V2Token::dangerously_disable_token_process_wide(!enabled);
     TierToken::dangerously_disable_token_process_wide(!enabled).is_ok()
 }
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -573,12 +575,10 @@ fn bench_dsp(suite: &mut Suite) {
 // Same-binary comparison with the frozen pre-change ARM implementation.
 #[cfg(target_arch = "aarch64")]
 fn bench_arm_pairwise(suite: &mut Suite) {
-    use archmage::{NeonToken, SimdToken};
+    use archmage::{Arm64V2Token, NeonToken, SimdToken};
     use svtav1_dsp::me_sad;
     let token = NeonToken::summon().expect("ARM benchmark requires NEON");
     type Sse = fn(&[u8], usize, &[u8], usize, usize, usize) -> u64;
-    type Sad = fn(NeonToken, &[u8], usize, &[u8], usize, usize, usize) -> u32;
-    type SumSse = fn(NeonToken, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32);
     for (w, h) in [
         (4, 4),
         (8, 8),
@@ -594,6 +594,7 @@ fn bench_arm_pairwise(suite: &mut Suite) {
             let src: &'static [u8] = Box::leak(plane8(ss * h, 3).into_boxed_slice());
             let rf: &'static [u8] = Box::leak(plane8(rs * h, 7).into_boxed_slice());
             let tag = format!("{w}x{h}_pad{padding}");
+            assert!(set_simd(true));
             assert_eq!(
                 arm_pairwise_reference::sse(src, ss, rf, rs, w, h),
                 variance::sse(src, ss, rf, rs, w, h)
@@ -615,7 +616,8 @@ fn bench_arm_pairwise(suite: &mut Suite) {
                         ("rowpack", arm_pairwise_reference::sse_rowpack as Sse),
                     ] {
                         g.bench(name, move |b| {
-                            b.with_input(|| ()).run(|_| f(src, ss, rf, rs, w, h))
+                            b.with_input(|| assert!(set_simd(true)))
+                                .run(|_| f(src, ss, rf, rs, w, h))
                         });
                     }
                 });
@@ -626,40 +628,55 @@ fn bench_arm_pairwise(suite: &mut Suite) {
                     ("magetypes", variance::sse as Sse),
                 ] {
                     g.bench(name, move |b| {
-                        b.with_input(|| ()).run(|_| f(src, ss, rf, rs, w, h))
+                        b.with_input(|| assert!(set_simd(true)))
+                            .run(|_| f(src, ss, rf, rs, w, h))
                     });
                 }
             });
+            // Exercise the NEON pairwise arm inside `me_sad::block_sad` rather than `arm_v2` dotprod.
+            assert!(set_simd(true));
+            let _ = Arm64V2Token::dangerously_disable_token_process_wide(true);
+            assert!(
+                Arm64V2Token::summon().is_none() && NeonToken::summon().is_some(),
+                "arm_pairwise_sad setup requires NEON without dotprod"
+            );
             assert_eq!(
                 arm_pairwise_reference::block_sad_neon(token, src, ss, rf, rs, w, h),
-                me_sad::block_sad_neon(token, src, ss, rf, rs, w, h)
+                me_sad::block_sad(src, ss, rf, rs, w, h)
             );
             suite.compare(format!("arm_pairwise_sad_{tag}"), |g| {
-                for (name, f) in [
-                    ("hand_neon", arm_pairwise_reference::block_sad_neon as Sad),
-                    ("magetypes", me_sad::block_sad_neon as Sad),
-                ] {
-                    g.bench(name, move |b| {
-                        b.with_input(|| ()).run(|_| f(token, src, ss, rf, rs, w, h))
-                    });
-                }
+                g.bench("hand_neon", move |b| {
+                    b.with_input(|| ()).run(|_| {
+                        arm_pairwise_reference::block_sad_neon(token, src, ss, rf, rs, w, h)
+                    })
+                });
+                g.bench("magetypes", move |b| {
+                    b.with_input(|| {
+                        assert!(set_simd(true));
+                        let _ = Arm64V2Token::dangerously_disable_token_process_wide(true);
+                        assert!(
+                            Arm64V2Token::summon().is_none() && NeonToken::summon().is_some(),
+                            "arm_pairwise_sad must run NEON pairwise, not dotprod"
+                        );
+                    })
+                    .run(|_| me_sad::block_sad(src, ss, rf, rs, w, h))
+                });
             });
+            assert!(set_simd(true));
             assert_eq!(
                 arm_pairwise_reference::block_sum_sse_neon(token, src, ss, rf, rs, w, h),
-                me_sad::block_sum_sse_neon(token, src, ss, rf, rs, w, h)
+                me_sad::block_sum_sse(src, ss, rf, rs, w, h)
             );
             suite.compare(format!("arm_pairwise_sum_sse_{tag}"), |g| {
-                for (name, f) in [
-                    (
-                        "hand_neon",
-                        arm_pairwise_reference::block_sum_sse_neon as SumSse,
-                    ),
-                    ("magetypes", me_sad::block_sum_sse_neon as SumSse),
-                ] {
-                    g.bench(name, move |b| {
-                        b.with_input(|| ()).run(|_| f(token, src, ss, rf, rs, w, h))
-                    });
-                }
+                g.bench("hand_neon", move |b| {
+                    b.with_input(|| ()).run(|_| {
+                        arm_pairwise_reference::block_sum_sse_neon(token, src, ss, rf, rs, w, h)
+                    })
+                });
+                g.bench("magetypes", move |b| {
+                    b.with_input(|| assert!(set_simd(true)))
+                        .run(|_| me_sad::block_sum_sse(src, ss, rf, rs, w, h))
+                });
             });
         }
     }

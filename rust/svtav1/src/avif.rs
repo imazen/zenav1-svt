@@ -985,7 +985,7 @@ impl AvifEncoder {
     ///
     /// Alpha planes (`PlaneRole::Alpha`) are refused cleanly because this returns
     /// a single raw AV1 OBU bitstream without a container (use
-    /// [`Self::encode_animation_planar`] when `avif-container` is enabled).
+    /// `AvifEncoder::encode_animation_planar` when `avif-container` is enabled).
     pub fn encode_planar(
         &self,
         view: &zenpixels::PlanarView<'_>,

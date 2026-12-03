@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["av1", "avif", "svt-av1", "encoder", "codec"]
+categories = ["multimedia::encoding", "multimedia::images", "multimedia::video"]
+exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!README.md"]
 
 [lib]
 name = "svtav1"
@@ -125,3 +129,6 @@ required-features = ["__expert"]
 [[bench]]
 name = "iai_encode"
 harness = false
+
+[package.metadata.docs.rs]
+features = ["std", "avx512", "avif-container", "fallible-alloc"]

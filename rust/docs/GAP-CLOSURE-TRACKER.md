@@ -3,28 +3,28 @@
 Live tracker for closing every remaining C parity, capability, and SIMD gap in `zenav1-svt`.
 **Priority order:** **Phase 1: Stills first (`S1`–`S7`)**, followed by **Phase 2: Video/Inter & Rate Control (`V1`–`V6`)**, followed by **Phase 3: SIMD `incant!` tiers (`P1`)**.
 
-IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///home/lilith/work/zen/zenmetrics/README.md) `master` (`afcf16efa20838c914bb46977ff5d8ff47517320`, `zenmetrics-cli 0.6.0 --features nr`, built in `$HOME/tmp/zenmetrics-main-snap` via `scripts/ci/export-snapshot.py` + `ci/sibling-pins.tsv` without mutating any dev checkout). Harnesses invoke scalar score-only `zenmetrics compare --display-model standard_fhd` outputs (`vmaf`, `vmaf-neg`, `vmaf-4k`, `vmaf-v1`, `cambi`, `ssim2`, `zensim`, `butteraugli`, `dssim`, `cvvdp`, `ciede2000`, `flip`, `psnrhvs`, `psnrhvs-daala`, `msssim`, `msssim-libvmaf`, `fsim`, `vif`, `gmsd`, `haarpsi`, `mdctpsnr`, `psnr-ycbcr611`, `psnr-cb`, `psnr-cr`) — spatial maps remain off by default.
+IQA evaluations across still tunes and bit depths use [`zenmetrics`](https://github.com/imazen/zenmetrics) (`zenmetrics-cli 0.6.0 --features nr`, pinned in `rust/benchmarks/`). Harnesses invoke scalar score-only `zenmetrics compare --display-model standard_fhd` outputs (`vmaf`, `vmaf-neg`, `vmaf-4k`, `vmaf-v1`, `cambi`, `ssim2`, `zensim`, `butteraugli`, `dssim`, `cvvdp`, `ciede2000`, `flip`, `psnrhvs`, `psnrhvs-daala`, `msssim`, `msssim-libvmaf`, `fsim`, `vif`, `gmsd`, `haarpsi`, `mdctpsnr`, `psnr-ycbcr611`, `psnr-cb`, `psnr-cr`) — spatial maps remain off by default.
 
 ---
 
 ## Live Wave & Lane Status
 
-| ID | Gap | Scope | Target / Gate | Owner Lane | Workspace / Tab | Current Status |
-|---|---|---|---|---|---|---|
-| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `bd8 144/144`, `bd10 144/144` on private `main` | `tools/still_grid_gate.sh ratchet` | `svt-s1-sol-1202` | `zenav1-svt--ratchet-stills` | **LANDED (`288/288` on private `main`)** |
-| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, video winner spatial recompute, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `cparity_ratchet` | `svt-ratchet-stills-v2` | `zenav1-svt--ratchet-stills` | **LANDED (`3/3 PASS` byte-identical: `490B`, `499B`, `813B`)** |
-| **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | `svt-ratchet-stills` | `zenav1-svt--ratchet-stills` | **LANDED** (`40/40 PASS`, tune-6 CDEF decode OK) |
-| **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`presets` 2/2, `288/288` mainline) |
-| **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU/hbd_mds tests | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`luminance_qp_bias`, raw `OBU_METADATA`, & explicit `hbd_mds` `0/1/2` control/validation wired; Ratchet 10-bit `luma-hbd` strict parity gated on `S1` `30e2e5efe`/`8dd708449` in `svt-ratchet-stills`) |
-| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED** (`--leg vmaf` `1/1` byte-identical `8571B`; `--leg iqa` `iqa_fail=0` across 24 `zenmetrics` metrics) |
-| **S7** | Ratchet High Profile `YUV444` 8/10-bit stills (`87c311a86`, `eb4354d81`) | 4:4:4 chroma geometry, DLF/CDEF/LR, 10b 4:4:4, IQ/MS-SSIM 4:4:4 | `tools/ratchet_444_still_gate.sh --iqa` | `svt-still-knobs-444` | `zenav1-svt--still-knobs-444` | **LANDED (`14/14` C-exact + 3-way recon + `<=16.353 ms` cancel on private `main`)** |
-| **V1** | Ratchet `c_parity_setup_ref_mv_list_inter` & `calc_qindex_rc` | `temporal_mv.h` / `6b9bc0b94` MV reuse + RC pin (`871 -> 874/874`) | `tools/cparity_ratchet.sh ratchet` | `wip/neon-integration` | `zenav1-svt--still-knobs-444` | **LANDED (`874/874` passed, `0` failing, `0` pinned divergent on Ratchet via `tools/cparity_ratchet.sh ratchet`)** |
-| **V2** | Mainline inter video parity (`298/540 -> 540/540`) | `TU1..TU7` inter signalling/residual + p-1 video IFS (`mds_do_ifs`) | `tools/video_census_gate.sh` | Wave 2 | `—` | Planned |
-| **V3** | 2-pass VBR (`firstpass.c` + `pass2_strategy.c`), AQ `1`/`3`, `max_hierarchical_levels` | First-pass stats collection, variance/complexity AQ, RTC MG resizing | `tools/rc_tpl_gate.sh` + VBR/AQ gates | Wave 2 | `—` | Planned |
-| **V4** | Scene-change / adaptive GOP (`port_picstruct.rs`), S-frames, ROI, resize, overlays | ~85/119 `picstruct` items + `frame_scale_evts` + `resize.c` | New video/GOP feature gates | Wave 2 | `—` | Planned |
-| **V5** | Inter superres, SB128 non-split root, 10-bit OBMC, QP0 10b/444/mono inter | `sb128_geom` wiring, HBD OBMC, ref-geometry rescaled inter | `superres` / `sb128` / `qp0` inter gates | Wave 3 | `—` | Planned |
-| **V6** | TPL `mfmv_level >= 2` (`r0` header), Low-delay CBR (`0/34`), RA TPL (`5/8`) | `rc_tpl_gate.sh` C-parity closure + Dolby Vision/HDR10+ metadata helper | `tools/rc_tpl_gate.sh` | Wave 3 | `—` | Planned |
-| **P1** | SIMD `incant!` tier parity (`23` post-S7 sites -> `0` left in `INCANT-TIER-GAPS.tsv`) | `21` x86 AVX2/AVX-512 tiers + `2` NEON tiers (`23/23` landed) | `python3 tools/review/incant_tiers.py --check` + `just pins` | `wip/neon-integration` | `zenav1-svt--still-knobs-444` | **LANDED (`0` gaps remaining in `INCANT-TIER-GAPS.tsv`; all 23 post-S7 sites closed on private `main`: 21 x86 + 2 NEON)** |
+| ID | Gap | Scope | Target / Gate | Phase | Current Status |
+|---|---|---|---|---|---|
+| **S1** | Ratchet 4:2:0 still grid (`70/288 -> 288/288`) | `bd8 144/144`, `bd10 144/144` on private `main` | `tools/still_grid_gate.sh ratchet` | Phase 1 Stills | **LANDED (`288/288` on `main`)** |
+| **S2** | Ratchet QM-PSNR (`aee5bd370`) + `dist_facade` | Transform search, video winner spatial recompute, RDOQ, `full_distortion32` | `tools/still_knobs_iqa_gate.sh --leg qmpsnr` + `cparity_ratchet` | Phase 1 Stills | **LANDED (`3/3 PASS` byte-identical: `490B`, `499B`, `813B`)** |
+| **S3** | Ratchet `QP 0` coded-lossless stills (`47b7f021c`) | Safe `delta_q=0`, `md_skip_blk=0`, `lpd1=0` at qp0 | `tools/ratchet_lossless_still_gate.sh` | Phase 1 Stills | **LANDED** (`40/40 PASS`, tune-6 CDEF decode OK) |
+| **S4** | Research presets `-3` (`ENC_MRS`) & `-2` (`ENC_MRP`) | Widen `NativePreset` `-3..=13`, per-ref bounds | `tools/still_knobs_iqa_gate.sh --leg presets` | Phase 1 Stills | **LANDED** (`presets` 2/2, `288/288` mainline) |
+| **S5** | `luminance_qp_bias`, explicit `hbd_mds`, raw `OBU_METADATA` | `rc_crf_cqp.c:515-522`, `hbd_mds 0/1/2`, `metadata.rs` | `tools/still_knobs_iqa_gate.sh --leg luma-hbd` + OBU/hbd_mds tests | Phase 1 Stills | **LANDED** (`luminance_qp_bias`, raw `OBU_METADATA`, & explicit `hbd_mds` `0/1/2` control/validation wired; Ratchet 10-bit `luma-hbd` strict parity landed with S1 `288/288`) |
+| **S6** | `--tune 5` (`TUNE_VMAF`) + `SvtTune::FilmGrain` + `zenmetrics` VMAF suite | Wire `port_tune_vmaf.rs`, `rc_crf_cqp.c:556-592`, RA/still policy | `tools/still_knobs_iqa_gate.sh --leg vmaf` & `--leg iqa` | Phase 1 Stills | **LANDED** (`--leg vmaf` `1/1` byte-identical `8571B`; `--leg iqa` `iqa_fail=0` across 24 `zenmetrics` metrics) |
+| **S7** | Ratchet High Profile `YUV444` 8/10-bit stills (`87c311a86`, `eb4354d81`) | 4:4:4 chroma geometry, DLF/CDEF/LR, 10b 4:4:4, IQ/MS-SSIM 4:4:4 | `tools/ratchet_444_still_gate.sh --iqa` | Phase 1 Stills | **LANDED (`14/14` C-exact + 3-way recon + `<=16.353 ms` cancel on `main`)** |
+| **V1** | Ratchet `c_parity_setup_ref_mv_list_inter` & `calc_qindex_rc` | `temporal_mv.h` / `6b9bc0b94` MV reuse + RC pin (`871 -> 874/874`) | `tools/cparity_ratchet.sh ratchet` | Phase 2 Video | **LANDED (`874/874` passed, `0` failing, `0` pinned divergent on Ratchet via `tools/cparity_ratchet.sh ratchet`)** |
+| **V2** | Mainline inter video parity (`298/540 -> 540/540`) | `TU1..TU7` inter signalling/residual + p-1 video IFS (`mds_do_ifs`) | `tools/video_census_gate.sh` | Phase 2 Video | **Deferred (post-v0.1 roadmap)** |
+| **V3** | 2-pass VBR (`firstpass.c` + `pass2_strategy.c`), AQ `1`/`3`, `max_hierarchical_levels` | First-pass stats collection, variance/complexity AQ, RTC MG resizing | `tools/rc_tpl_gate.sh` + VBR/AQ gates | Phase 2 Video | **Deferred (post-v0.1 roadmap)** |
+| **V4** | Scene-change / adaptive GOP (`port_picstruct.rs`), S-frames, ROI, resize, overlays | ~85/119 `picstruct` items + `frame_scale_evts` + `resize.c` | New video/GOP feature gates | Phase 2 Video | **Deferred (post-v0.1 roadmap)** |
+| **V5** | Inter superres, SB128 non-split root, 10-bit OBMC, QP0 10b/444/mono inter | `sb128_geom` wiring, HBD OBMC, ref-geometry rescaled inter | `superres` / `sb128` / `qp0` inter gates | Phase 2 Video | **Deferred (post-v0.1 roadmap)** |
+| **V6** | TPL `mfmv_level >= 2` (`r0` header), Low-delay CBR (`0/34`), RA TPL (`5/8`) | `rc_tpl_gate.sh` C-parity closure + Dolby Vision/HDR10+ metadata helper | `tools/rc_tpl_gate.sh` | Phase 2 Video | **Deferred (post-v0.1 roadmap)** |
+| **P1** | SIMD `incant!` tier parity (`23` post-S7 sites -> `0` left in `INCANT-TIER-GAPS.tsv`) | `21` x86 AVX2/AVX-512 tiers + `2` NEON tiers (`23/23` landed) | `python3 tools/review/incant_tiers.py --check` + `just pins` | Phase 3 SIMD | **LANDED (`0` gaps remaining in `INCANT-TIER-GAPS.tsv`; all 23 post-S7 sites closed on `main`: 21 x86 + 2 NEON)** |
 
 ---
 
@@ -116,11 +116,11 @@ IQA evaluations across still tunes and bit depths use [`zenmetrics`](file:///hom
 
 ---
 
-## Phase 2 & Phase 3 Backlog (Queued After Phase 1 Stills)
+## Phase 2 & Phase 3 Backlog (v0.1 Landed + Post-v0.1 Roadmap)
 - **V1 (LANDED):** `874/874` Ratchet function parity (`0` pinned divergent in `rust/oracles/divergent/ratchet.txt`), plus `c_parity_generate_av1_mvp_table_symmetric_multi_ref` covering multi-ref symmetric parity on both Mainline and Ratchet (`calc_qindex_rate_control_matches_c` fixed in `rc_vbr_cbr_shims.c`).
-- **V2:** Close remaining `242/540` mainline real-video inter `TU1..TU7` divergences in `tools/video_census_gate.sh` (`298/540 -> 540/540`) + preset `-1` video `mds_do_ifs`.
-- **V3:** Port `firstpass.c` + `pass2_strategy.c` (2-pass VBR), AQ modes `1`/`3`, and `rc_rtc_cbr.c` (`max_hierarchical_levels > 0`).
-- **V4:** Wire `port_picstruct.rs` scene-change/adaptive GOP (~85/119 items), S-frames, ROI maps, `resize.c`, and overlays.
-- **V5:** Inter superres, SB128 non-split root (`sb128_geom`), 10-bit OBMC, and QP0 10-bit/mono/444 inter.
-- **V6:** TPL `mfmv_level >= 2` (`r0`), Low-delay CBR (`0/34 -> 34/34`), RA TPL (`5/8 -> 8/8`).
-- **P1:** Closed all `23` post-S7 `incant!` scalar fallbacks in `rust/docs/INCANT-TIER-GAPS.tsv` (`21` x86 + `2` NEON; `incant_tiers.py --check` = `0 gaps`, `tier_invariance` + native Neoverse-N1 AArch64 `zenbench` verified).
+- **V2 (Deferred, post-v0.1):** Close remaining `242/540` mainline real-video inter `TU1..TU7` divergences in `tools/video_census_gate.sh` (`298/540 -> 540/540`) + preset `-1` video `mds_do_ifs`.
+- **V3 (Deferred, post-v0.1):** Port `firstpass.c` + `pass2_strategy.c` (2-pass VBR), AQ modes `1`/`3`, and `rc_rtc_cbr.c` (`max_hierarchical_levels > 0`).
+- **V4 (Deferred, post-v0.1):** Wire `port_picstruct.rs` scene-change/adaptive GOP (~85/119 items), S-frames, ROI maps, `resize.c`, and overlays.
+- **V5 (Deferred, post-v0.1):** Inter superres, SB128 non-split root (`sb128_geom`), 10-bit OBMC, and QP0 10-bit/mono/444 inter.
+- **V6 (Deferred, post-v0.1):** TPL `mfmv_level >= 2` (`r0`), Low-delay CBR (`0/34 -> 34/34`), RA TPL (`5/8 -> 8/8`).
+- **P1 (LANDED):** Closed all `23` post-S7 `incant!` scalar fallbacks in `rust/docs/INCANT-TIER-GAPS.tsv` (`21` x86 + `2` NEON; `incant_tiers.py --check` = `0 gaps`, `tier_invariance` verified).

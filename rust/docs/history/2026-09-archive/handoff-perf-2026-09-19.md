@@ -115,7 +115,7 @@ dr_predictor z1/z2/z3 rewrite, skip-arm double-clone fix.
 ## Video BD-rate recipe (just used; reproduce/widen as needed)
 
 ```
-ASSETS=/home/lilith/work/zen/video/pd-derf-720p
+ASSETS="${ZENAV1_VIDEO_ASSETS:-.../pd-derf-720p}"
 # port (dumps own recon via SVTAV1_FINAL_RECON):
 env -u SVTAV1_FRAME_SHIFT SVTAV1_FRAMES=8 SVTAV1_INTRA_PERIOD=64 \
   SVTAV1_HIER_LEVELS=0 SVTAV1_FINAL_RECON=$out/rs_rec \

@@ -1,6 +1,7 @@
 //! Animated AVIF encoding.
 //!
-//! The colour track is inter-coded by default: [`AnimationOptions::keyframes`]
+//! The colour track is inter-coded by default:
+//! [`crate::avif::animation::AnimationOptions::keyframes`]
 //! sets how often a key frame (a sync sample) appears, and every other picture
 //! is coded against the one before it. Inter coding is what makes an animation
 //! smaller than the same frames as separate stills -- MEASURED on an 8-frame
@@ -514,7 +515,7 @@ impl AvifEncoder {
     /// Effective CICP metadata (`color()`, `matrix_coefficients()`,
     /// `effective_range()`) must agree across frames; when an alpha plane is
     /// present, [`zenpixels::PlanarView::effective_alpha`] must agree across
-    /// frames, [`AlphaMode::Opaque`] omits the alpha track without reading
+    /// frames, [`zenpixels::AlphaMode::Opaque`] omits the alpha track without reading
     /// stored alpha samples, and non-opaque alpha must match
     /// [`AnimationOptions::premultiplied_alpha`].
     pub fn encode_animation_planar(

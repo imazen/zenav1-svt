@@ -1,5 +1,7 @@
 # Plan — bit-match mainline and Ghost Robot, then factor and speed up
 
+> **Status note (2026-12-03):** Both live C targets have moved to **SVT-AV1 v4.3.1** (`mainline-4.3.1` + `ratchet`; see [ORACLES.md](ORACLES.md)). Phase 1 stills (`S1`–`S7`: `288/288` on both `mainline-4.3.1` and `ratchet`, `14/14` Ratchet 4:4:4, `40/40` Ratchet QP 0 lossless), `V1` (`874/874` Ratchet C-parity), and `P1` (`0` SIMD tier gaps) are landed; remaining video parity/features (`V2`–`V6`) are tracked in [GAP-CLOSURE-TRACKER.md](GAP-CLOSURE-TRACKER.md) for post-v0.1.
+
 **Live plan.** Tick items in the same change that lands them, with the
 commit hash. Findings and evidence live in
 [CODE-REVIEW-2026-09-25.md](CODE-REVIEW-2026-09-25.md) (items S1–S9,

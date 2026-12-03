@@ -3,6 +3,9 @@
 //! Uses archmage for all SIMD dispatch.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
+// Internal C-port comments preserve C array indexing notation (`[i]`, `[r]`, `[c]`)
+// and references to `pub(crate)` C-port helpers.
+#![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links)]
 
 extern crate alloc;
 

@@ -21,14 +21,7 @@
 //! rather than four independent pointers. That is the only shape change; the
 //! arithmetic is transcribed verbatim.
 
-use archmage::prelude::*;
-use svtav1_dsp::me_sad::block_sad_scalar;
-#[cfg(target_arch = "x86_64")]
-use svtav1_dsp::me_sad::block_sad_v3;
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use svtav1_dsp::me_sad::block_sad_v4;
-#[cfg(target_arch = "aarch64")]
-use svtav1_dsp::me_sad::{block_sad_arm_v2, block_sad_neon};
+use svtav1_dsp::me_sad::{BlockSadVisitor, with_block_sad};
 
 /// C `_MVXT` (definitions.h:2052).
 #[inline]
@@ -103,117 +96,95 @@ pub struct SadLoopResult {
 /// `block_width == 16 && block_height <= 16` in C; the `(void)skip_search_line`
 /// above it is dead in the shipping build (the parameter is read two lines
 /// later) and is not a reason to drop the branch.
-/// The body of [`sad_loop_kernel`], stamped once per archmage tier so the
-/// token is summoned ONCE outside the search loop rather than per search
-/// position. `$kernel` is the matching `svtav1_dsp::me_sad` helper.
-///
-/// Every tier computes the same integer SAD, so the `best_sad` sequence — and
-/// therefore the first-wins tie-break — is identical on every arm.
-macro_rules! sad_loop_body {
-    ($token:ident, $kernel:ident, $src:ident, $src_stride:ident, $rf:ident,
-     $ref_base:ident, $ref_stride:ident, $block_height:ident, $block_width:ident,
-     $src_stride_raw:ident, $skip_search_line:ident, $search_area_width:ident,
-     $search_area_height:ident) => {{
-        let mut out = SadLoopResult {
-            best_sad: 0xffffff,
-            x_search_center: 0,
-            y_search_center: 0,
-        };
-        let mut rbase = $ref_base;
-        for y in 0..$search_area_height {
-            if $block_width == 16 && $block_height <= 16 && $skip_search_line != 0 && (y & 1) == 0 {
-                rbase += $src_stride_raw as i64;
-                continue;
-            }
-            for x in 0..$search_area_width {
-                let off = rbase + i64::from(x);
-                let sad = u64::from($kernel(
-                    $token,
-                    $src,
-                    $src_stride,
-                    &$rf[off as usize..],
-                    $ref_stride,
-                    $block_width,
-                    $block_height,
-                ));
-                if sad < out.best_sad {
-                    out.best_sad = sad;
-                    out.x_search_center = x;
-                    out.y_search_center = y;
-                }
-            }
-            rbase += $src_stride_raw as i64;
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn sad_loop_kernel_generic<F>(
+    sad_fn: &F,
+    src: &[u8],
+    src_stride: usize,
+    rf: &[u8],
+    ref_base: i64,
+    ref_stride: usize,
+    block_height: usize,
+    block_width: usize,
+    src_stride_raw: usize,
+    skip_search_line: u8,
+    search_area_width: i16,
+    search_area_height: i16,
+) -> SadLoopResult
+where
+    F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+{
+    let mut out = SadLoopResult {
+        best_sad: 0xffffff,
+        x_search_center: 0,
+        y_search_center: 0,
+    };
+    let mut rbase = ref_base;
+    for y in 0..search_area_height {
+        if block_width == 16 && block_height <= 16 && skip_search_line != 0 && (y & 1) == 0 {
+            rbase += src_stride_raw as i64;
+            continue;
         }
-        out
-    }};
-}
-
-macro_rules! sad_loop_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $kernel:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            src: &[u8],
-            src_stride: usize,
-            rf: &[u8],
-            ref_base: i64,
-            ref_stride: usize,
-            block_height: usize,
-            block_width: usize,
-            src_stride_raw: usize,
-            skip_search_line: u8,
-            search_area_width: i16,
-            search_area_height: i16,
-        ) -> SadLoopResult {
-            sad_loop_body!(
-                token,
-                $kernel,
+        for x in 0..search_area_width {
+            let off = rbase + i64::from(x);
+            let sad = u64::from(sad_fn(
                 src,
                 src_stride,
-                rf,
-                ref_base,
+                &rf[off as usize..],
                 ref_stride,
-                block_height,
                 block_width,
-                src_stride_raw,
-                skip_search_line,
-                search_area_width,
-                search_area_height
-            )
+                block_height,
+            ));
+            if sad < out.best_sad {
+                out.best_sad = sad;
+                out.x_search_center = x;
+                out.y_search_center = y;
+            }
         }
-    };
+        rbase += src_stride_raw as i64;
+    }
+    out
 }
 
-sad_loop_variant!(sad_loop_dispatch_scalar, ScalarToken, block_sad_scalar);
-#[cfg(target_arch = "aarch64")]
-sad_loop_variant!(
-    #[arcane]
-    sad_loop_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-sad_loop_variant!(
-    #[arcane]
-    sad_loop_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-sad_loop_variant!(
-    #[arcane]
-    sad_loop_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-sad_loop_variant!(
-    #[arcane]
-    sad_loop_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+struct SadLoopVisitor<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    rf: &'a [u8],
+    ref_base: i64,
+    ref_stride: usize,
+    block_height: usize,
+    block_width: usize,
+    src_stride_raw: usize,
+    skip_search_line: u8,
+    search_area_width: i16,
+    search_area_height: i16,
+}
+
+impl BlockSadVisitor for SadLoopVisitor<'_> {
+    type Output = SadLoopResult;
+
+    #[inline(always)]
+    fn visit<F>(self, sad: F) -> SadLoopResult
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        sad_loop_kernel_generic(
+            &sad,
+            self.src,
+            self.src_stride,
+            self.rf,
+            self.ref_base,
+            self.ref_stride,
+            self.block_height,
+            self.block_width,
+            self.src_stride_raw,
+            self.skip_search_line,
+            self.search_area_width,
+            self.search_area_height,
+        )
+    }
+}
 
 /// C `svt_sad_loop_kernel_c` (C_DEFAULT/compute_sad_c.c:63).
 ///
@@ -227,8 +198,9 @@ sad_loop_variant!(
 /// above it is dead in the shipping build (the parameter is read two lines
 /// later) and is not a reason to drop the branch.
 ///
-/// The whole search loop lives inside the dispatched variant, so the token is
-/// summoned once per CALL, not once per search position.
+/// The whole search loop executes inside [`with_block_sad`]'s dispatched
+/// SIMD tier so the target-feature boundary is crossed once per call, not once
+/// per search position.
 #[allow(clippy::too_many_arguments)]
 pub fn sad_loop_kernel(
     src: &[u8],
@@ -243,22 +215,19 @@ pub fn sad_loop_kernel(
     search_area_width: i16,
     search_area_height: i16,
 ) -> SadLoopResult {
-    incant!(
-        sad_loop_dispatch(
-            src,
-            src_stride,
-            rf,
-            ref_base,
-            ref_stride,
-            block_height,
-            block_width,
-            src_stride_raw,
-            skip_search_line,
-            search_area_width,
-            search_area_height
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(SadLoopVisitor {
+        src,
+        src_stride,
+        rf,
+        ref_base,
+        ref_stride,
+        block_height,
+        block_width,
+        src_stride_raw,
+        skip_search_line,
+        search_area_width,
+        search_area_height,
+    })
 }
 
 /// C `svt_ext_sad_calculation_8x8_16x16_c` (motion_estimation.c:100).
@@ -532,197 +501,152 @@ pub fn ext_eight_sad_calculation_32x32_64x64(
 }
 
 // ---------------------------------------------------------------------------
-// Tier wrappers for the three 8x8/16x16 SAD-accumulation kernels.
+// Visitor wrappers for the three 8x8/16x16 SAD-accumulation kernels.
 //
-// The `*_generic` bodies above are `#[inline(always)]` and take the 8x4 / 8x8
-// block SAD as closures. A closure defined inside an `#[arcane]` body inherits
-// that body's `#[target_feature]`s, so the SIMD helper is called WITHOUT
-// crossing a target-feature boundary — and the boundary is crossed once per
-// public call rather than once per 8x8 block. `ext_all_sad_calculation_8x8_16x16`
-// evaluates 512 8x8 SADs per call, so the amortisation there is 512:1.
+// The `*_generic` bodies above are `#[inline(always)]` and run inside
+// `svtav1_dsp::me_sad::with_block_sad`, so the target-feature boundary is
+// crossed once per public call rather than once per 8x8 block.
+// `ext_all_sad_calculation_8x8_16x16` evaluates 512 8x8 SADs per call, so the
+// amortisation there is 512:1.
 //
 // Every tier computes the same integer SAD (see `svtav1_dsp::me_sad`), so the
 // comparison sequence, the tie-break and the written arrays are identical on
 // every arm.
 // ---------------------------------------------------------------------------
 
-macro_rules! ext_sad_8x8_16x16_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $k:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            src: &[u8],
-            src_stride: usize,
-            rf: &[u8],
-            ref_stride: usize,
-            best_sad: &mut [u32],
-            best_mv: &mut [u32],
-            off8: usize,
-            off16: usize,
-            mv: u32,
-            p_sad16x16: &mut [u32],
-            i16x16: usize,
-            p_sad8x8: &mut [u32],
-            i8x8: usize,
-            sub_sad: bool,
-        ) {
-            let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 4);
-            let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 8);
-            ext_sad_calculation_8x8_16x16_generic(
-                &s4, &s8, src, src_stride, rf, ref_stride, best_sad, best_mv, off8, off16, mv,
-                p_sad16x16, i16x16, p_sad8x8, i8x8, sub_sad,
-            );
-        }
-    };
+struct ExtSad8Visitor<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    rf: &'a [u8],
+    ref_stride: usize,
+    best_sad: &'a mut [u32],
+    best_mv: &'a mut [u32],
+    off8: usize,
+    off16: usize,
+    mv: u32,
+    p_sad16x16: &'a mut [u32],
+    i16x16: usize,
+    p_sad8x8: &'a mut [u32],
+    i8x8: usize,
+    sub_sad: bool,
 }
 
-macro_rules! ext_eight_sad_8x8_16x16_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $k:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            src: &[u8],
-            src_stride: usize,
-            rf: &[u8],
-            ref_stride: usize,
-            mv: u32,
-            start_16x16_pos: usize,
-            best_sad: &mut [u32],
-            best_mv: &mut [u32],
-            base8: usize,
-            base16: usize,
-            p_eight_sad16x16: &mut [[u32; 8]; 16],
-            sub_sad: bool,
-        ) {
-            let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 4);
-            let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 8);
-            ext_eight_sad_calculation_8x8_16x16_generic(
-                &s4, &s8, src, src_stride, rf, ref_stride, mv, start_16x16_pos, best_sad, best_mv,
-                base8, base16, p_eight_sad16x16, sub_sad,
-            );
-        }
-    };
+impl BlockSadVisitor for ExtSad8Visitor<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn visit<F>(self, sad: F)
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 4);
+        let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 8);
+        ext_sad_calculation_8x8_16x16_generic(
+            &s4,
+            &s8,
+            self.src,
+            self.src_stride,
+            self.rf,
+            self.ref_stride,
+            self.best_sad,
+            self.best_mv,
+            self.off8,
+            self.off16,
+            self.mv,
+            self.p_sad16x16,
+            self.i16x16,
+            self.p_sad8x8,
+            self.i8x8,
+            self.sub_sad,
+        );
+    }
 }
 
-macro_rules! ext_all_sad_8x8_16x16_variant {
-    ($(#[$m:meta])* $name:ident, $tok:ident, $k:ident) => {
-        $(#[$m])*
-        #[allow(clippy::too_many_arguments)]
-        fn $name(
-            token: $tok,
-            src: &[u8],
-            src_stride: usize,
-            rf: &[u8],
-            ref_stride: usize,
-            mv: u32,
-            best_sad: &mut [u32],
-            best_mv: &mut [u32],
-            base8: usize,
-            base16: usize,
-            p_eight_sad16x16: &mut [[u32; 8]; 16],
-            sub_sad: bool,
-        ) {
-            let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 4);
-            let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| $k(token, a, sa, b, sb, 8, 8);
-            ext_all_sad_calculation_8x8_16x16_generic(
-                &s4, &s8, src, src_stride, rf, ref_stride, mv, best_sad, best_mv, base8, base16,
-                p_eight_sad16x16, sub_sad,
-            );
-        }
-    };
+struct ExtEightSad8Visitor<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    rf: &'a [u8],
+    ref_stride: usize,
+    mv: u32,
+    start_16x16_pos: usize,
+    best_sad: &'a mut [u32],
+    best_mv: &'a mut [u32],
+    base8: usize,
+    base16: usize,
+    p_eight_sad16x16: &'a mut [[u32; 8]; 16],
+    sub_sad: bool,
 }
 
-ext_sad_8x8_16x16_variant!(ext_sad8_dispatch_scalar, ScalarToken, block_sad_scalar);
-#[cfg(target_arch = "aarch64")]
-ext_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_sad8_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-ext_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_sad8_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-ext_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_sad8_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-ext_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_sad8_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+impl BlockSadVisitor for ExtEightSad8Visitor<'_> {
+    type Output = ();
 
-ext_eight_sad_8x8_16x16_variant!(ext_eight8_dispatch_scalar, ScalarToken, block_sad_scalar);
-#[cfg(target_arch = "aarch64")]
-ext_eight_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_eight8_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-ext_eight_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_eight8_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-ext_eight_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_eight8_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-ext_eight_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_eight8_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+    #[inline(always)]
+    fn visit<F>(self, sad: F)
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 4);
+        let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 8);
+        ext_eight_sad_calculation_8x8_16x16_generic(
+            &s4,
+            &s8,
+            self.src,
+            self.src_stride,
+            self.rf,
+            self.ref_stride,
+            self.mv,
+            self.start_16x16_pos,
+            self.best_sad,
+            self.best_mv,
+            self.base8,
+            self.base16,
+            self.p_eight_sad16x16,
+            self.sub_sad,
+        );
+    }
+}
 
-ext_all_sad_8x8_16x16_variant!(ext_all8_dispatch_scalar, ScalarToken, block_sad_scalar);
-#[cfg(target_arch = "aarch64")]
-ext_all_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_all8_dispatch_neon,
-    NeonToken,
-    block_sad_neon
-);
-#[cfg(target_arch = "aarch64")]
-ext_all_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_all8_dispatch_arm_v2,
-    Arm64V2Token,
-    block_sad_arm_v2
-);
-#[cfg(target_arch = "x86_64")]
-ext_all_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_all8_dispatch_v3,
-    Desktop64,
-    block_sad_v3
-);
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-ext_all_sad_8x8_16x16_variant!(
-    #[arcane]
-    ext_all8_dispatch_v4,
-    X64V4Token,
-    block_sad_v4
-);
+struct ExtAllSad8Visitor<'a> {
+    src: &'a [u8],
+    src_stride: usize,
+    rf: &'a [u8],
+    ref_stride: usize,
+    mv: u32,
+    best_sad: &'a mut [u32],
+    best_mv: &'a mut [u32],
+    base8: usize,
+    base16: usize,
+    p_eight_sad16x16: &'a mut [[u32; 8]; 16],
+    sub_sad: bool,
+}
+
+impl BlockSadVisitor for ExtAllSad8Visitor<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn visit<F>(self, sad: F)
+    where
+        F: Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32,
+    {
+        let s4 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 4);
+        let s8 = |a: &[u8], sa: usize, b: &[u8], sb: usize| sad(a, sa, b, sb, 8, 8);
+        ext_all_sad_calculation_8x8_16x16_generic(
+            &s4,
+            &s8,
+            self.src,
+            self.src_stride,
+            self.rf,
+            self.ref_stride,
+            self.mv,
+            self.best_sad,
+            self.best_mv,
+            self.base8,
+            self.base16,
+            self.p_eight_sad16x16,
+            self.sub_sad,
+        );
+    }
+}
 
 /// C `svt_ext_sad_calculation_8x8_16x16_c` (motion_estimation.c:100).
 ///
@@ -745,13 +669,22 @@ pub fn ext_sad_calculation_8x8_16x16(
     i8x8: usize,
     sub_sad: bool,
 ) {
-    incant!(
-        ext_sad8_dispatch(
-            src, src_stride, rf, ref_stride, best_sad, best_mv, off8, off16, mv, p_sad16x16,
-            i16x16, p_sad8x8, i8x8, sub_sad
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(ExtSad8Visitor {
+        src,
+        src_stride,
+        rf,
+        ref_stride,
+        best_sad,
+        best_mv,
+        off8,
+        off16,
+        mv,
+        p_sad16x16,
+        i16x16,
+        p_sad8x8,
+        i8x8,
+        sub_sad,
+    })
 }
 
 /// C `svt_ext_eight_sad_calculation_8x8_16x16` (motion_estimation.c:202,
@@ -775,23 +708,20 @@ pub fn ext_eight_sad_calculation_8x8_16x16(
     p_eight_sad16x16: &mut [[u32; 8]; 16],
     sub_sad: bool,
 ) {
-    incant!(
-        ext_eight8_dispatch(
-            src,
-            src_stride,
-            rf,
-            ref_stride,
-            mv,
-            start_16x16_pos,
-            best_sad,
-            best_mv,
-            base8,
-            base16,
-            p_eight_sad16x16,
-            sub_sad
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(ExtEightSad8Visitor {
+        src,
+        src_stride,
+        rf,
+        ref_stride,
+        mv,
+        start_16x16_pos,
+        best_sad,
+        best_mv,
+        base8,
+        base16,
+        p_eight_sad16x16,
+        sub_sad,
+    })
 }
 
 /// C `svt_ext_all_sad_calculation_8x8_16x16_c` (motion_estimation.c:318).
@@ -809,20 +739,17 @@ pub fn ext_all_sad_calculation_8x8_16x16(
     p_eight_sad16x16: &mut [[u32; 8]; 16],
     sub_sad: bool,
 ) {
-    incant!(
-        ext_all8_dispatch(
-            src,
-            src_stride,
-            rf,
-            ref_stride,
-            mv,
-            best_sad,
-            best_mv,
-            base8,
-            base16,
-            p_eight_sad16x16,
-            sub_sad
-        ),
-        [v4, arm_v2, v3, neon, scalar]
-    )
+    with_block_sad(ExtAllSad8Visitor {
+        src,
+        src_stride,
+        rf,
+        ref_stride,
+        mv,
+        best_sad,
+        best_mv,
+        base8,
+        base16,
+        p_eight_sad16x16,
+        sub_sad,
+    })
 }

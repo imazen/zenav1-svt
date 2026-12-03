@@ -1,6 +1,9 @@
 //! Mode decision, rate control, encoding loop, and pipeline.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+// Internal C-port comments preserve C array indexing notation (`[i]`, `[2+1]`, etc.)
+// and references to `pub(crate)` C-port helpers.
+#![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links)]
 // Without `std`, the diagnostics are dead: `dbgenv` flags read `false`, and
 // the dumps gated on `feature = "std"` leave their inputs and helpers unused.
 // The std build — the one CI lints with `-D warnings` — keeps these lints.

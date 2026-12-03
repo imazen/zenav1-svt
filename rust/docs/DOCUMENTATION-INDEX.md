@@ -8,10 +8,10 @@ need in the first place, use the router in
 [CONTEXT-HANDOFF.md](../../CONTEXT-HANDOFF.md) or the read order in
 [AGENTS.md](../../AGENTS.md).
 
-The roles below are stable, but individual rows date from 2026-09-08 and a
-document's role can have changed since. The first line of the document itself
-wins over this table. The C submodule owns its own upstream documentation and
-is outside this cleanup.
+The roles below are stable, but individual rows date from 2026-09-08 (with
+2026-12-03 updates for current parity, tracker, API snapshot, and archived
+documents). The first line of the document itself wins over this table. The C
+submodule owns its own upstream documentation and is outside this cleanup.
 
 - **Current**: source-reviewed API, handoff, support, workflow or remaining requirements.
 - **Historical reference**: old port maps, campaigns and superseded state. Their new
@@ -283,19 +283,16 @@ is outside this cleanup.
 | [rust/benchmarks/z2neon_ab_2026-09-03.meta](../benchmarks/z2neon_ab_2026-09-03.meta) | Measurement record |
 | [rust/docs/ACCEPTANCE-CRITERIA.md](ACCEPTANCE-CRITERIA.md) | Current |
 | [rust/docs/ANIMATED-AVIF-PLAN.md](ANIMATED-AVIF-PLAN.md) | Current |
-| [rust/docs/API-SUPPORT-AUDIT-2026-09-08.md](API-SUPPORT-AUDIT-2026-09-08.md) | Current |
 | [rust/docs/C-TEST-PORTING-AUDIT.md](C-TEST-PORTING-AUDIT.md) | Historical reference |
 | [rust/docs/CODE-REVIEW-2026-09-25-ledger.md](CODE-REVIEW-2026-09-25-ledger.md) | Historical reference |
 | [rust/docs/CODE-REVIEW-2026-09-25.md](CODE-REVIEW-2026-09-25.md) | Historical reference |
-| [rust/docs/C-VS-PORT-CODE-REVIEW-2026-08-13.md](C-VS-PORT-CODE-REVIEW-2026-08-13.md) | Historical reference |
 | [rust/docs/DOCUMENTATION-INDEX.md](DOCUMENTATION-INDEX.md) | Current |
 | [rust/docs/ENCODER-POLICY-API.md](ENCODER-POLICY-API.md) | Current |
-| [rust/docs/HANDOFF-2026-09-08-PARITY.md](HANDOFF-2026-09-08-PARITY.md) | Current |
+| [rust/docs/GAP-CLOSURE-TRACKER.md](GAP-CLOSURE-TRACKER.md) | Current |
 | [rust/docs/HDR-ON-4.2.md](HDR-ON-4.2.md) | Historical reference |
 | [rust/docs/IDENTITY-STATUS.md](IDENTITY-STATUS.md) | Current |
 | [rust/docs/INTER-ENCODE-PLAN.md](INTER-ENCODE-PLAN.md) | Historical reference |
-| [rust/docs/OPEN-ISSUES-AUDIT-2026-09-07.md](OPEN-ISSUES-AUDIT-2026-09-07.md) | Historical reference |
-| [rust/docs/OPEN-ISSUES-AUDIT-2026-09-08.md](OPEN-ISSUES-AUDIT-2026-09-08.md) | Current |
+| [rust/docs/ORACLES.md](ORACLES.md) | Current |
 | [rust/docs/PARITY-REFERENCE-AUDIT-2026-09-08.md](PARITY-REFERENCE-AUDIT-2026-09-08.md) | Historical reference |
 | [rust/docs/PORT-coeff-writer.md](PORT-coeff-writer.md) | Historical reference |
 | [rust/docs/REFUSED-CONFIGS.md](REFUSED-CONFIGS.md) | Generated/shape ledger |
@@ -309,6 +306,17 @@ is outside this cleanup.
 | [rust/docs/UNWIRED-PORTED-CODE-2026-09-04.md](UNWIRED-PORTED-CODE-2026-09-04.md) | Historical reference |
 | [rust/docs/V4.2-AUDIT-AND-HDR-PLAN.md](V4.2-AUDIT-AND-HDR-PLAN.md) | Historical reference |
 | [rust/docs/WORKING-ON-THIS.md](WORKING-ON-THIS.md) | Current |
+| [rust/docs/history/CHANGELOG-DEV-DIARY-2026.md](history/CHANGELOG-DEV-DIARY-2026.md) | Archived original |
+| [rust/docs/history/2026-09-archive/API-SUPPORT-AUDIT-2026-09-08.md](history/2026-09-archive/API-SUPPORT-AUDIT-2026-09-08.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/C-VS-PORT-CODE-REVIEW-2026-08-13.md](history/2026-09-archive/C-VS-PORT-CODE-REVIEW-2026-08-13.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/HANDOFF-2026-09-08-PARITY.md](history/2026-09-archive/HANDOFF-2026-09-08-PARITY.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/OPEN-ISSUES-AUDIT-2026-09-07.md](history/2026-09-archive/OPEN-ISSUES-AUDIT-2026-09-07.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/OPEN-ISSUES-AUDIT-2026-09-08.md](history/2026-09-archive/OPEN-ISSUES-AUDIT-2026-09-08.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/handoff-perf-2026-09-19.md](history/2026-09-archive/handoff-perf-2026-09-19.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/quality-program-audit-2026-09-07.md](history/2026-09-archive/quality-program-audit-2026-09-07.md) | Historical reference |
+| [rust/docs/history/2026-09-archive/scope-444-and-aom-features-2026-09-19.md](history/2026-09-archive/scope-444-and-aom-features-2026-09-19.md) | Historical reference |
+| [rust/docs/public-api/zenav1-svt.txt](public-api/zenav1-svt.txt) | Generated/shape ledger |
+| [rust/docs/public-api/zenav1-svt.features.txt](public-api/zenav1-svt.features.txt) | Generated/shape ledger |
 | [rust/docs/arbitrary-dims-port-map.md](arbitrary-dims-port-map.md) | Historical reference |
 | [rust/docs/bd10-port-map.md](bd10-port-map.md) | Historical reference |
 | [rust/docs/coverage-combos-map.md](coverage-combos-map.md) | Historical reference |
@@ -351,7 +359,6 @@ is outside this cleanup.
 | [rust/docs/perf-status.md](perf-status.md) | Historical reference |
 | [rust/docs/picstruct-port-map.md](picstruct-port-map.md) | Historical reference |
 | [rust/docs/practical-usage-plan.md](practical-usage-plan.md) | Historical reference |
-| [rust/docs/quality-program-audit-2026-09-07.md](quality-program-audit-2026-09-07.md) | Historical reference |
 | [rust/docs/rate-arm-port-map.md](rate-arm-port-map.md) | Historical reference |
 | [rust/docs/research-preset-port-map.md](research-preset-port-map.md) | Historical reference |
 | [rust/docs/sb128-port-map.md](sb128-port-map.md) | Historical reference |

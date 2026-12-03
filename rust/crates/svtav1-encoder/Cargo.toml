@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["av1", "svt-av1", "encoder", "codec", "no-std"]
+categories = ["multimedia::encoding", "multimedia::images", "multimedia::video"]
+exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "clippy.toml", "*.md", "!README.md"]
 
 [lib]
 name = "svtav1_encoder"
@@ -79,4 +83,7 @@ path = "tests/fp_determinism.rs"
 [[test]]
 name = "c_parity_tpl_neigh"
 path = "tests/c_parity_tpl_neigh.rs"
+
+[package.metadata.docs.rs]
+features = ["std", "avx512", "fallible-alloc"]
 

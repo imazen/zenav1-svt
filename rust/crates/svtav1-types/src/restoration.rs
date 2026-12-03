@@ -24,7 +24,7 @@ impl RestorationType {
 pub struct SgrParams {
     /// Radii for the two passes.
     pub r: [i32; 2],
-    /// Sgr parameters corresponding to r[0] and r[1].
+    /// Sgr parameters corresponding to `r[0]` and `r[1]`.
     pub s: [i32; 2],
 }
 

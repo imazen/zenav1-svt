@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["av1", "video", "image", "codec", "no-std"]
+categories = ["multimedia::encoding", "multimedia::images", "no-std"]
+exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!README.md"]
 
 [lib]
 name = "svtav1_types"
@@ -25,3 +29,6 @@ default = []
 std = ["zenpixels/std"]
 # Feature 3: switch `try_vec!` to fallible `try_reserve`-based allocation.
 fallible-alloc = []
+
+[package.metadata.docs.rs]
+features = ["std", "fallible-alloc"]

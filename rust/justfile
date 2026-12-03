@@ -128,6 +128,41 @@ semver:
 doc:
     cargo doc --workspace --no-deps --open
 
+# Regenerate public API snapshots for `zenav1-svt` (`< 30 KB` per file).
+api-doc:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p docs/public-api
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/api-doc.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    cargo +nightly public-api -p zenav1-svt --simplified > docs/public-api/zenav1-svt.txt
+    cargo +nightly public-api -p zenav1-svt --features avif-container --simplified > "$tmp/avif.txt"
+    python3 -c '
+    import sys
+    base = set(open(sys.argv[1]).read().splitlines())
+    avif = open(sys.argv[2]).read().splitlines()
+    diff = [line for line in avif if line not in base]
+    open(sys.argv[3], "w").write("\n".join(diff) + "\n")
+    ' docs/public-api/zenav1-svt.txt "$tmp/avif.txt" docs/public-api/zenav1-svt.features.txt
+
+# Verify committed public API snapshots match the current tree.
+api-doc-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/api-doc-check.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    cargo +nightly public-api -p zenav1-svt --simplified > "$tmp/zenav1-svt.txt"
+    cargo +nightly public-api -p zenav1-svt --features avif-container --simplified > "$tmp/avif.txt"
+    python3 -c '
+    import sys
+    base = set(open(sys.argv[1]).read().splitlines())
+    avif = open(sys.argv[2]).read().splitlines()
+    diff = [line for line in avif if line not in base]
+    open(sys.argv[3], "w").write("\n".join(diff) + "\n")
+    ' "$tmp/zenav1-svt.txt" "$tmp/avif.txt" "$tmp/zenav1-svt.features.txt"
+    diff -u docs/public-api/zenav1-svt.txt "$tmp/zenav1-svt.txt"
+    diff -u docs/public-api/zenav1-svt.features.txt "$tmp/zenav1-svt.features.txt"
+
 # Bitstream-identity harness vs C SVT-AV1 (report: docs/IDENTITY-STATUS.md)
 identity w="64" h="64" qp="40" preset="13" content="uniform":
     tools/identity_diff.sh {{w}} {{h}} {{qp}} {{preset}} {{content}}

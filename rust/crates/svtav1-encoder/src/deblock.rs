@@ -568,7 +568,7 @@ where
 ///   never fire: the luma search starts at level 0, so ss_err[0] is always
 ///   evaluated and zero_filt_sse != -1. Not ported (documented no-op).
 ///   SVTAV1_RECONDBG: dump SSE(source, UNFILTERED recon) per plane + the raw
-///   pre-DLF recon planes (SVTAV1_RECON_BIN=<prefix> → `<prefix>.p{0,1,2}`,
+///   pre-DLF recon planes (`SVTAV1_RECON_BIN=<prefix>` → `<prefix>.p{0,1,2}`,
 ///   tightly packed). Pure function of the recon — separates "the filter
 ///   searches diverge" from "the recon they read already diverges". C's
 ///   counterpart is the --wrap interposer in tools/capture_c_trace/
