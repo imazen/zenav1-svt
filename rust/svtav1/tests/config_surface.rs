@@ -38,7 +38,7 @@ use D::*;
 const SURFACE: &[(&str, D)] = &[
     (
         "enc_mode",
-        Api("EncodePipeline::new_with_preset(NativePreset); AvifEncoder::with_native_preset"),
+        Api("EncodePipeline::new_with_preset(NativePreset); AvifEncoder::with_speed(NativePreset)"),
     ),
     (
         "intra_period_length",

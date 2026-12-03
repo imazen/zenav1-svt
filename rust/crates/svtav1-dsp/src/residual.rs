@@ -232,6 +232,7 @@ fn residual_i16_core(
 /// the last are full strides, so `chunks_exact` gives them a loop-invariant
 /// length and the per-row `[..W]` checks hoist out of the loop; the last row
 /// may be exactly `W` long. Strides must be nonzero.
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn rows_fixed<const W: usize>(
     src: &[u8],
@@ -264,6 +265,7 @@ fn rows_fixed<const W: usize>(
 
 /// [`rows_fixed`] two rows at a time: `f` gets both rows of each of `pairs`
 /// row pairs and the `2 * W` outputs they fill. Needs strides of at least `W`.
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn row_pairs<const W: usize>(
     src: &[u8],

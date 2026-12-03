@@ -12,7 +12,7 @@ fn oversized_stride_is_invalid_on_all_pointer_widths() {
 fn defaults() {
     let enc = AvifEncoder::new();
     assert!((enc.quality - 75.0).abs() < f32::EPSILON);
-    assert_eq!(enc.speed, 6);
+    assert_eq!(enc.speed, Speed::Avif(6));
     assert_eq!(enc.bit_depth, 8);
     assert_eq!(enc.chroma_subsampling, ChromaSubsampling::Yuv420);
     assert!(enc.threads.is_none());
@@ -33,7 +33,7 @@ fn builder_pattern() {
         .with_lossless(true);
 
     assert!((enc.quality - 90.0).abs() < f32::EPSILON);
-    assert_eq!(enc.speed, 3);
+    assert_eq!(enc.speed, Speed::Avif(3));
     assert_eq!(enc.bit_depth, 10);
     assert_eq!(enc.threads, Some(4));
     assert_eq!(enc.fork.enable_qm, Some(true));
@@ -199,7 +199,7 @@ fn encode_yuv420_is_the_mainline_420_path_byte_for_byte() {
     let mut direct = svtav1_encoder::pipeline::EncodePipeline::new(
         size as u32,
         size as u32,
-        AvifEncoder::speed_to_preset(6),
+        Speed::avif_speed_to_preset(6),
         rc,
         0,
         1,
@@ -479,7 +479,7 @@ fn quality_to_qp_boundaries() {
 fn speed_to_preset_monotonic() {
     let mut prev_preset = 0u8;
     for s in 1..=10 {
-        let preset = AvifEncoder::speed_to_preset(s);
+        let preset = Speed::avif_speed_to_preset(s);
         assert!(
             preset >= prev_preset,
             "speed_to_preset not monotonic: s={s}, preset={preset}, prev={prev_preset}"
@@ -491,7 +491,7 @@ fn speed_to_preset_monotonic() {
 #[test]
 fn speed_to_preset_boundaries() {
     // Speed 1 -> preset 0 (slowest)
-    assert_eq!(AvifEncoder::speed_to_preset(1), 0);
+    assert_eq!(Speed::avif_speed_to_preset(1), 0);
     // Speed 10 -> preset 9, NOT 13: C remaps every all-intra preset above
     // M9 down to M9 (enc_handle.c:4416-4419), so "preset 13" for a still
     // IS an M9 encode. Byte-neutral for this port — presets 9, 10 and 13
@@ -499,22 +499,62 @@ fn speed_to_preset_boundaries() {
     // 13/10, bd10_hbd_src_gate covers 9/10/13), hence identical to each
     // other; the clamp only stops the API advertising a distinction the
     // encoder it mirrors does not have.
-    assert_eq!(AvifEncoder::speed_to_preset(10), 9);
+    assert_eq!(Speed::avif_speed_to_preset(10), 9);
     // The slow half of the range is unaffected.
-    assert_eq!(AvifEncoder::speed_to_preset(5), 6);
+    assert_eq!(Speed::avif_speed_to_preset(5), 6);
 }
 
 #[test]
 fn native_preset_resolution_and_builder_precedence() {
-    let research = AvifEncoder::new().with_native_preset(NativePreset::RESEARCH);
+    let research = AvifEncoder::new().with_speed(NativePreset::RESEARCH);
     assert_eq!(research.resolved_native_preset().value(), -1);
     assert_eq!(research.with_speed(1).resolved_native_preset().value(), 0);
     for preset in -1..=13 {
         let enc = AvifEncoder::new()
             .with_speed(10)
-            .with_native_preset(NativePreset::new(preset).unwrap());
+            .with_speed(NativePreset::new(preset).unwrap());
         assert_eq!(enc.resolved_native_preset().value(), preset.min(9));
     }
+    // Replacing an out-of-range AVIF speed with a native preset clears the
+    // invalid range rather than retaining a stale check failure.
+    assert!(
+        AvifEncoder::new()
+            .with_speed(99)
+            .with_speed(NativePreset::RESEARCH)
+            .validate_configuration()
+            .is_ok()
+    );
+    // Speed constants, constructors, getters, color helpers, and clean re-exports.
+    assert_eq!(Speed::DEFAULT, Speed::Avif(6));
+    assert_eq!(Speed::FASTEST.resolved_native_preset().value(), 9);
+    assert_eq!(Speed::SLOWEST.resolved_native_preset().value(), 0);
+    assert_eq!(Speed::RESEARCH.resolved_native_preset().value(), -1);
+    assert_eq!(
+        Speed::preset(12),
+        Some(Speed::Preset(NativePreset::new(12).unwrap()))
+    );
+    assert_eq!(Speed::preset(14), None);
+    assert!(Speed::effort(0.5).is_ok());
+    assert_eq!(Speed::avif(10).resolved_native_preset().value(), 9);
+    let _stop: &dyn crate::enough::Stop = &crate::enough::Unstoppable;
+    let md_ty: MetadataType = MetadataType::HdrCll;
+    let enc = AvifEncoder::new()
+        .with_quality(82.5)
+        .with_bit_depth(10)
+        .with_lossless(true)
+        .with_speed(Speed::RESEARCH)
+        .with_srgb()
+        .with_bt709()
+        .with_metadata(md_ty, vec![1, 2, 3, 4]);
+    assert_eq!(enc.quality(), 82.5);
+    assert_eq!(enc.bit_depth(), 10);
+    assert!(enc.lossless());
+    assert_eq!(enc.speed(), Speed::RESEARCH);
+    assert_eq!(enc.cicp(), zenpixels::Cicp::new(1, 1, 1, false));
+    assert_eq!(
+        AvifEncoder::new().with_srgb().cicp(),
+        zenpixels::Cicp::new(1, 13, 1, false)
+    );
 }
 
 #[test]
@@ -524,7 +564,7 @@ fn research_wrapper_reaches_native_pipeline_and_changes_output() {
         let enc = AvifEncoder::new()
             .with_quality(40.0)
             .with_bit_depth(bit_depth)
-            .with_native_preset(NativePreset::RESEARCH);
+            .with_speed(NativePreset::RESEARCH);
         let wrapped = enc.encode_yuv420(&y, &u, &v, 64, 64, 64).unwrap();
         let rc = svtav1_encoder::rate_control::RcConfig {
             mode: svtav1_encoder::rate_control::RcMode::Cqp,

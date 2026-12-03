@@ -36,7 +36,9 @@
 
 use archmage::prelude::*;
 
-use super::intra_pred::{CFL_BUF_LINE, cfl_predict_lbd_core};
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use super::intra_pred::CFL_BUF_LINE;
+use super::intra_pred::cfl_predict_lbd_core;
 
 pub(crate) fn cfl_predict_lbd_dispatch(
     pred_buf_q3: &[i16],
@@ -309,6 +311,7 @@ fn cfl_predict_lbd_impl_neon(
 /// One element of [`cfl_predict_lbd_core`], for the SIMD arms' tails. Kept
 /// byte-identical to the loop body there — if you change one, change both;
 /// `cfl_simd_matches_scalar_over_the_reachable_domain` compares them.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 fn scalar_one(alpha_q3: i32, ac: i16, p: u8) -> u8 {
     let q6 = alpha_q3 * ac as i32;

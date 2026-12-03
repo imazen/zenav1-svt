@@ -38,6 +38,7 @@
 //! safe intrinsics API.
 #![forbid(unsafe_code)]
 
+pub use enough;
 pub use zenpixels;
 
 pub mod avif;

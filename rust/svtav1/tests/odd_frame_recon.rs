@@ -82,7 +82,7 @@ fn pristine_and_hybrid_chroma_reference_matches_c() {
         if depth == 8 {
             let encoder = AvifEncoder::new()
                 .with_quality(24.57)
-                .with_native_preset(NativePreset::new(preset).unwrap())
+                .with_speed(NativePreset::new(preset).unwrap())
                 .with_reference(reference)
                 .with_color_space(2, 2, 2, false);
             assert_eq!(AvifEncoder::quality_to_qp_static(24.57), 48);
@@ -575,7 +575,7 @@ fn research_wrapper_partial_frame_matches_decoder() {
         let enc = AvifEncoder::new()
             .with_quality(40.0)
             .with_bit_depth(depth)
-            .with_native_preset(NativePreset::RESEARCH);
+            .with_speed(NativePreset::RESEARCH);
         let obu = enc
             .encode_yuv420(&y, &u, &v, w as u32, h as u32, w as u32)
             .unwrap()

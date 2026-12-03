@@ -18,9 +18,11 @@
 
 use archmage::prelude::*;
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use crate::entropy::coeff_c::{TX_CLASS_2D, TX_CLASS_HORIZ};
 use crate::entropy::coeff_c::{
-    TX_CLASS_2D, TX_CLASS_HORIZ, TX_PAD_HOR, TX_SIZES_ALL, nz_map_ctx_offset_1d,
-    nz_map_ctx_offset_2d, txb_bwl, txb_high, txb_wide,
+    TX_PAD_HOR, TX_SIZES_ALL, nz_map_ctx_offset_1d, nz_map_ctx_offset_2d, txb_bwl, txb_high,
+    txb_wide,
 };
 
 /// Fill the coefficient level map. `levels_buf` is the body-anchored

@@ -20,6 +20,7 @@ pub mod error;
 pub mod frame;
 pub mod interp;
 pub mod math;
+pub mod metadata;
 pub mod motion;
 pub mod partition;
 pub mod prediction;
@@ -31,3 +32,4 @@ pub mod tables;
 pub mod transform;
 
 pub use error::{EncodeError, EncodeResult};
+pub use metadata::MetadataType;

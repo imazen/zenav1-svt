@@ -1,5 +1,5 @@
 use svtav1::avif::{
-    AvifEncoder, Effort, EncodingPolicy, NativePreset, SvtReference, ZenEnhancement,
+    AvifEncoder, Effort, EncodingPolicy, NativePreset, Speed, SvtReference, ZenEnhancement,
 };
 
 #[test]
@@ -12,12 +12,13 @@ fn effort_is_checked_and_reports_native_buckets() {
     for step in 0..=100 {
         let e = Effort::new(step as f32 / 100.0).unwrap();
         let plan = AvifEncoder::new()
-            .with_effort(e)
+            .with_speed(e)
             .resolve_still_policy()
             .unwrap();
         assert!(plan.native_preset.value() <= previous);
         previous = plan.native_preset.value();
         assert_eq!(plan.requested_effort, Some(e));
+        assert_eq!(plan.requested_speed, Speed::Effort(e));
     }
     assert_eq!(previous, -1);
 }
@@ -32,7 +33,7 @@ fn parity_refuses_conflicting_reference_extensions_and_mono_in_real_encoder() {
         encoder.clone().with_reference(SvtReference::Ratchet),
         encoder
             .clone()
-            .with_native_preset(NativePreset::RESEARCH)
+            .with_speed(NativePreset::RESEARCH)
             .with_enhancement(ZenEnhancement::DeepSearch),
     ] {
         assert!(bad.resolve_still_policy().is_err());
@@ -49,10 +50,10 @@ fn effort_resolution_reaches_the_actual_encoder_and_legacy_setters_replace_it() 
         let e = Effort::new(value).unwrap();
         let automatic = AvifEncoder::new()
             .with_policy(EncodingPolicy::svt_parity())
-            .with_effort(e);
+            .with_speed(e);
         let native = AvifEncoder::new()
             .with_reference(SvtReference::Mainline431)
-            .with_native_preset(e.native_preset());
+            .with_speed(e.native_preset());
         assert_eq!(
             automatic
                 .encode_yuv420(&y, &uv, &uv, 32, 32, 32)
@@ -70,7 +71,7 @@ fn effort_resolution_reaches_the_actual_encoder_and_legacy_setters_replace_it() 
         );
         assert_eq!(
             automatic
-                .with_native_preset(NativePreset::new(4).unwrap())
+                .with_speed(NativePreset::new(4).unwrap())
                 .resolved_native_preset()
                 .value(),
             4
@@ -104,7 +105,7 @@ fn support_query_matches_real_grain_mono_and_reference_refusals() {
                 ..Default::default()
             }),
         AvifEncoder::new()
-            .with_native_preset(NativePreset::RESEARCH)
+            .with_speed(NativePreset::RESEARCH)
             .with_enhancement(ZenEnhancement::DeepSearch),
     ] {
         for format in [

@@ -23,12 +23,16 @@ impl core::fmt::Display for NativePreset {
 }
 
 impl NativePreset {
+    /// M0 (0), slowest mainline preset.
+    pub const SLOWEST: Self = Self(0);
+    /// M9 (9), fastest still-image preset (all-intra remaps `10..=13` to `9`).
+    pub const FASTEST_STILL: Self = Self(9);
     /// `ENC_MR` (-1), mainline's research mode.
     pub const RESEARCH: Self = Self(-1);
     /// `ENC_MRP` (-2), Ratchet's v1.8-style research mode.
-    pub(crate) const RESEARCH_MRP: Self = Self(-2);
+    pub const RESEARCH_MRP: Self = Self(-2);
     /// `ENC_MRS` (-3), Ratchet's highest-quality research mode.
-    pub(crate) const RESEARCH_MRS: Self = Self(-3);
+    pub const RESEARCH_MRS: Self = Self(-3);
 
     /// Return `None` outside the widest reference range -3 through 13.
     pub const fn new(value: i8) -> Option<Self> {

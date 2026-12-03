@@ -17,13 +17,14 @@ The pre-v0.1 development diary is archived verbatim at
 - **`zenpixels 0.5` interop (`svtav1::avif::AvifEncoder`, `svtav1::pipeline::EncodePipeline`, `svtav1::rgba`):**
   - Borrowed `PlanarView` / `PixelView` encoding (`encode_planar`, `try_encode_planar`, `encode_animation_planar`, `encode_pixels_animation`) with `Cicp`, `ChromaSubsampling`, `SignalRange`, `BitPacking`, and `AlphaMode` validation.
   - Proper CICP handling including `ColorSpace::Gray` matching, `MC_IDENTITY` (sRGB) 4:4:4 enforcement, and omitting zeroed/unverified `AlphaMode::Opaque` tracks.
+  - Algebraic `Speed` selector via unified `AvifEncoder::with_speed(impl Into<Speed>)` (`u8`, `NativePreset`, `Effort`, `Speed::{FASTEST,BALANCED,SLOWEST,RESEARCH}`), `with_srgb()`/`with_bt709()` color presets, `speed()`/`quality()`/`bit_depth()`/`lossless()` getters, root `pub use enough`, and public `svtav1::avif::MetadataType`.
 - **Mainline & Ratchet still parity (`288/288` each):**
   - 8-bit and 10-bit 4:2:0 still grids (`still_grid_gate.sh mainline-4.3.1` `288/288`, `still_grid_gate.sh ratchet` `288/288`), HDR bd10 `64/64`, photo/non-flat/partial-SB/tiles/SB128/superres/screen gates green.
   - **Ratchet High Profile 4:4:4 stills:** 8-bit & native 10-bit `YUV444` support (`AvifEncoder::encode_yuv444`, `encode_planar`, `ratchet_444_still_gate.sh` `14/14` C-exact + 3-way recon).
   - **Ratchet QP 0 coded-lossless stills:** `ratchet_lossless_still_gate.sh` `40/40` C-exact + `aomdec`/`dav1d` verified.
   - **Research presets & quality knobs:** `NativePreset` widened to `-3..=13` (`-1..=13` Mainline, `-3..=13` Ratchet stills), QM-PSNR (`enable_qmpsnr`), `luminance_qp_bias`, explicit `hbd_mds` (`0/1/2`), raw `OBU_METADATA`, `SvtTune::Vmaf` (`--tune 5`), and `SvtTune::FilmGrain`.
 - **Animated AVIF (`avif-container` feature):**
-  - Inter-coded color tracks by default (`Keyframes::Every(120)`), including lossy 8-bit monochrome, falling back cleanly to all-intra for 10-bit, coded-lossless, and monochrome QP 0 inputs; alpha tracks stay all-intra. (Note: `avif-container` depends on `zenavif-serialize 0.2.0` from git until published to crates.io.)
+  - Animated AVIF (`avif-container` feature): inter-coded color tracks by default (`Keyframes::Every(120)`), including lossy 8-bit monochrome, falling back cleanly to all-intra for 10-bit, coded-lossless, and monochrome QP 0 inputs; alpha tracks stay all-intra. (Note: `avif-container` depends on `zenavif-serialize 0.2.0` from rewritten git rev until published to crates.io.)
 
 ### Video / Inter Envelope & Post-v0.1 Roadmap
 - Decoder-verified low-delay P inter coding (8/10-bit 4:2:0, monochrome, and 8-bit 4:4:4) and hierarchical random-access with temporal filtering (8-bit 4:2:0); Ratchet function-level C parity at **874/874** (`0` pinned divergent).
@@ -38,4 +39,5 @@ The pre-v0.1 development diary is archived verbatim at
 - Replaced `SvtReference::{Mainline420, GhostRobot, Hybrid3115}` with `SvtReference::{Mainline431, Ratchet}` (default `Mainline431`).
 - Upgraded pixel interop types to `zenpixels 0.5` (`Cicp`, `ChromaSubsampling`, `PlanarView`, `PixelView`, `SignalRange::Narrow`).
 - Gated internal subcrate re-exports (`svtav1::{dsp, encoder, entropy, types, tables}`) behind the `__expert` feature and tightened `pub(crate)` visibility on internal parity modules.
+- Replaced separate `with_speed` / `with_native_preset` / `with_effort` builders on `AvifEncoder` with one algebraic `with_speed(impl Into<Speed>)` setter (and marked `Speed`, `EncodingPolicy`, `StillSuitability`, `ResolvedStillPolicy` `#[non_exhaustive]`).
 - Replaced public archmage-token `svtav1_dsp::me_sad` functions with `BlockSadVisitor` and `with_block_sad` so no SIMD tokens are exposed publicly.

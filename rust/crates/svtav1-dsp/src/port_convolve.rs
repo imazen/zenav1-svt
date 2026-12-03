@@ -36,6 +36,7 @@
 //!   (note: `fo_vert`, from the *vertical* filter) and runs for
 //!   `im_h = h + taps - 1` rows.
 
+#[cfg(target_arch = "x86_64")]
 use archmage::prelude::*;
 use svtav1_types::tables::interp::{
     BILINEAR_FILTERS, InterpKernel, SUB_PEL_FILTERS_8, SUB_PEL_FILTERS_8SHARP,
@@ -352,6 +353,7 @@ pub fn convolve_2d_sr(
 }
 
 /// One horizontal-pass intermediate pixel of [`convolve_2d_sr`].
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn convolve_2d_sr_hpx(
     src: SrcView<'_>,
@@ -370,6 +372,7 @@ fn convolve_2d_sr_hpx(
 }
 
 /// One output pixel of [`convolve_2d_sr`]'s vertical pass.
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn convolve_2d_sr_vpx(
