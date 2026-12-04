@@ -4,4 +4,4 @@ name="eob-probe"
 version="0.0.0"
 edition="2024"
 [dependencies]
-zenbench="0.1.9"
+zenbench="0.1.12"

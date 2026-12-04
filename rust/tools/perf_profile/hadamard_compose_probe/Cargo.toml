@@ -6,5 +6,5 @@ edition="2024"
 [dependencies]
 archmage="0.9.33"
 magetypes="0.9.33"
-zenbench="0.1.9"
+zenbench="0.1.12"
 svtav1-cref={package="zenav1-svt-cref",path="../../../crates/svtav1-cref"}

@@ -22,7 +22,7 @@ magetypes = { workspace = true }
 
 [dev-dependencies]
 archmage = { workspace = true, features = ["testable_dispatch"] }
-zenbench = "0.1.7"
+zenbench = "0.1.12"
 zenav1-svt-cref = { path = "../svtav1-cref" }
 
 [lints]
