@@ -191,6 +191,60 @@ fn decode_eq(name: &str, obu: &[u8], expected: &[u8]) {
 }
 
 #[test]
+fn ratchet_random_access_recon_preserves_directional_edges() {
+    // The overwritten left-neighbour mode at (88, 8) left 827 luma
+    // differences in the keyframe and drifted through all five displays.
+    use svtav1::avif::{NativePreset, SvtReference};
+    use svtav1_encoder::{
+        hdr_mode::{HdrForkConfig, SvtHdrMode},
+        port_picstruct::{HIERARCHICAL_LEVELS_AUTO, PredStructure},
+    };
+
+    const SIDE: usize = 128;
+    const FRAMES: usize = 5;
+    let y: Vec<u8> = (0..SIDE * SIDE)
+        .map(|i| ((i / SIDE * 255 / SIDE) ^ ((i % SIDE * 3) & 0x3f)) as u8)
+        .collect();
+    let uv = [128; SIDE * SIDE / 4];
+    let mut pipeline = EncodePipeline::new_with_preset(
+        SIDE as u32,
+        SIDE as u32,
+        NativePreset::new(2).unwrap(),
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 20,
+            ..RcConfig::default()
+        },
+        HIERARCHICAL_LEVELS_AUTO,
+        64,
+    )
+    .with_chroma_420(true)
+    .with_pred_structure(PredStructure::RandomAccess)
+    .with_recon_output(true);
+    pipeline.reference = SvtReference::Ratchet;
+    pipeline.hdr = HdrForkConfig::defaults_for(pipeline.reference, SvtHdrMode::HdrFork);
+
+    let mut stream = Vec::new();
+    for _ in 0..FRAMES {
+        stream.extend(pipeline.try_encode_frame_420(&y, &uv, &uv, SIDE).unwrap());
+    }
+    stream.extend(pipeline.try_flush().unwrap());
+
+    let mut recon: Vec<_> = pipeline.recon_frames.drain(..).collect();
+    recon.sort_by_key(|(display_order, _)| *display_order);
+    assert_eq!(recon.len(), FRAMES);
+    let expected: Vec<_> = recon
+        .iter()
+        .enumerate()
+        .flat_map(|(display, (order, planes))| {
+            assert_eq!(*order, display as u64);
+            crop(planes, SIDE, SIDE, SIDE)
+        })
+        .collect();
+    decode_eq("ratchet-ra-directional", &stream, &expected);
+}
+
+#[test]
 fn cached_chroma_at_partial_right_edge() {
     // Before the clipped copy: 656 unfiltered chroma bytes differed from dav1d.
     let (w, h) = (65usize, 67usize);

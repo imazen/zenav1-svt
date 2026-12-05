@@ -459,8 +459,17 @@ pub(super) fn encode_one_tile_body(
     // `reset_encode_pass_neighbor_arrays`. Live only for the funnel's
     // post-decision encode pass (Ghost Robot noise-norm); see
     // `leaf_funnel/enc_pass.rs`.
+    let track_enc_pass_modes = use_funnel
+        && bit_depth == 8
+        && hdr_noise_norm > 0
+        && !funnel_cfg.bypass_encdec
+        && funnel_cfg.edge_filter;
     let mut enc_cul = if use_funnel || coded_lossless {
-        Some(crate::leaf_funnel::EncPassCul::new(w, h))
+        Some(crate::leaf_funnel::EncPassCul::new(
+            w,
+            h,
+            track_enc_pass_modes,
+        )?)
     } else {
         None
     };
@@ -471,11 +480,13 @@ pub(super) fn encode_one_tile_body(
             crate::leaf_funnel::EncPassCul::new(
                 chroma_format.chroma_width(w),
                 chroma_format.chroma_height(h),
-            ),
+                track_enc_pass_modes,
+            )?,
             crate::leaf_funnel::EncPassCul::new(
                 chroma_format.chroma_width(w),
                 chroma_format.chroma_height(h),
-            ),
+                false,
+            )?,
         ))
     } else {
         None
