@@ -1,7 +1,7 @@
 //! The 10-bit level re-encode pass, kept beside its pipeline caller.
 
 use super::{Bd10CoeffNeighbors, Bd10ModeNeighbors, EntropyCtx};
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 
 pub(super) mod native444;
 
@@ -256,8 +256,7 @@ pub(super) struct Bd10LiveLuma<'a> {
     coeff_neighbors: Bd10CoeffNeighbors,
     mode_neighbors: Bd10ModeNeighbors,
     frame_rates: Box<crate::leaf_funnel::MdRates>,
-    pub(super) entropy: EntropyCtx,
-    pub(super) chroma_scratch: [Vec<u8>; 2],
+    pub(super) tile_mi: crate::intra_edge::TileMi,
 }
 
 impl<'a> Bd10LiveLuma<'a> {
@@ -267,7 +266,7 @@ impl<'a> Bd10LiveLuma<'a> {
         h: usize,
         qindex: u8,
         frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
-        entropy: EntropyCtx,
+        tile_mi: crate::intra_edge::TileMi,
         source: &'a [u16],
         stride: usize,
     ) -> crate::EncodeResult<Self> {
@@ -285,11 +284,7 @@ impl<'a> Bd10LiveLuma<'a> {
             coeff_neighbors: Bd10CoeffNeighbors::new(w, h)?,
             mode_neighbors: Bd10ModeNeighbors::new(w, h)?,
             frame_rates,
-            entropy,
-            chroma_scratch: [
-                svtav1_types::try_vec![128u8; w * h / 4]?,
-                svtav1_types::try_vec![128u8; w * h / 4]?,
-            ],
+            tile_mi,
         })
     }
 
@@ -303,13 +298,20 @@ impl<'a> Bd10LiveLuma<'a> {
         qindex: u8,
         lambda: u64,
         rdoq_enabled: bool,
-    ) {
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
+        #[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+        luma::LIVE_PREDICTION_FAILURE.with(|state| {
+            if state.get() == luma::LivePredictionProbe::Armed {
+                state.set(luma::LivePredictionProbe::InLiveWalk);
+            }
+        });
         let mut qt = crate::quant::build_quant_table_bd_sharp(qindex, 10, frame.sharpness);
         qt.qm_level = frame.qm_levels[0];
         qt.qmpsnr = frame.qmpsnr;
         qt.allintra = true;
         let size = frame.sb_mi_size * 4;
-        let tile_mi = self.entropy.tile_mi;
+        let tile_mi = self.tile_mi;
         self.coeff_neighbors.enter_sb(x, y, size, tile_mi);
         self.mode_neighbors.enter_sb(x, y, size, tile_mi);
         let cfg = Bd10LumaFrame {
@@ -334,6 +336,7 @@ impl<'a> Bd10LiveLuma<'a> {
             inter_refs: None,
             mi_grid: &[],
             mi_stride: frame.frame_w_px / 4,
+            stop,
         };
         let sb = Bd10Sb {
             lambda,
@@ -351,7 +354,7 @@ impl<'a> Bd10LiveLuma<'a> {
             &mut self.mode_neighbors,
             &mut alloc::collections::BTreeSet::new(),
             svtav1_types::partition::PartitionType::None,
-        );
+        )
     }
 }
 

@@ -375,6 +375,7 @@ impl EncodePipeline {
                         // level 0). Uniform `rdoq_level != 0` on key frames, so
                         // the stills gates are byte-inert.
                         Some(&sb_enc_rdoq),
+                        stop,
                     )?
                 };
                 // bd10 CHROMA re-encode (task #94): recompute chroma levels at
