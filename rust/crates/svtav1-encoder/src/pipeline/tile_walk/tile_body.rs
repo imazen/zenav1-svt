@@ -1006,7 +1006,7 @@ pub(super) fn encode_one_tile_body(
     // Reuse the native EncDec canvas directly for complete-SB stills. The
     // single-tile gate avoids allocating a frame-sized EncDec canvas per tile.
     // PD0 has already gathered the same padded native or lifted input.
-    let mut live_luma = if reference == crate::reference::SvtReference::Ratchet
+    let live_luma = if reference == crate::reference::SvtReference::Ratchet
         && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
         && chroma_format == svtav1_types::chroma::ChromaFormat::Yuv420
         && bd10_full_rd
@@ -1025,7 +1025,7 @@ pub(super) fn encode_one_tile_body(
             h,
             base_qindex,
             md_frame_cdfs,
-            entropy.clone(),
+            entropy.tile_mi,
             source,
             stride,
         )?)
@@ -1058,8 +1058,7 @@ pub(super) fn encode_one_tile_body(
     } else {
         None
     };
-    let mut live_chroma = live_luma
-        .as_ref()
+    let mut live_encdec = live_luma
         .map(|luma| {
             let mut entropy = EntropyCtx::try_new(
                 w / 4,
@@ -1070,18 +1069,19 @@ pub(super) fn encode_one_tile_body(
                 bit_depth,
                 chroma_format,
             )?;
-            entropy.tile_mi = luma.entropy.tile_mi;
-            super::super::bd10_reencode::Bd10LiveChroma::new(
+            entropy.tile_mi = luma.tile_mi;
+            let chroma = super::super::bd10_reencode::Bd10LiveChroma::new(
                 w,
                 h,
                 cwid,
                 chroma_src.unwrap(),
                 hbd_src,
                 entropy,
-            )
+            )?;
+            Ok::<_, whereat::At<crate::EncodeError>>((luma, chroma))
         })
         .transpose()?;
-    let mut uv_trellis_rates = live_chroma
+    let mut uv_trellis_rates = live_encdec
         .as_ref()
         .map(|_| {
             svtav1_types::try_with_capacity!((tile_sb_row_end - tile_sb_row_start) * tile_sb_cols)
@@ -2059,7 +2059,7 @@ pub(super) fn encode_one_tile_body(
                 ..b
             });
             let sb_pd0_max_min: Option<(usize, usize)> = None;
-            let encdec_seed = live_luma.as_ref().map(|_| {
+            let encdec_seed = live_encdec.as_ref().map(|_| {
                 chain_base.clone().unwrap_or_else(|| match md_frame_cdfs {
                     Some(cdfs) => (cdfs.fc.clone(), cdfs.coeff.clone()),
                     None => (
@@ -2196,8 +2196,8 @@ pub(super) fn encode_one_tile_body(
                 let (intra, skip) = tree.sb_intra_skip();
                 sb_intra_acc[sb_index] = u8::from(intra);
                 sb_skip_acc[sb_index] = u8::from(skip);
-                if let (Some(live), Some((mut syntax, mut coeff))) =
-                    (live_luma.as_mut(), encdec_seed)
+                if let (Some((live, uv)), Some((mut syntax, mut coeff))) =
+                    (live_encdec.as_mut(), encdec_seed)
                 {
                     // The ordinary chain and PD0 neighbor stats above used
                     // the MD tree. Feed the selected EncDec CDFs into the
@@ -2228,77 +2228,30 @@ pub(super) fn encode_one_tile_body(
                         sb_enc_rdoq,
                         stop,
                     )?;
-                    if let Some(uv) = live_chroma.as_mut() {
-                        crate::stop_check(stop)?;
-                        let plane_q = if fh_delta_q_present {
-                            [frame.qindex_u, frame.qindex_v]
-                        } else {
-                            [qindex_u, qindex_v]
-                        };
-                        uv.encode_sb(
-                            &mut tree,
-                            live,
-                            &uv_trellis_rates.as_ref().expect("live UV rates")[local_sb_index],
-                            frame,
-                            sb_x0,
-                            sb_y0,
-                            plane_q,
-                            lambda,
-                            sb_enc_rdoq,
-                            stop,
-                        )?;
-                        crate::stop_check(stop)?;
-                        if sb_col == tile_sb_col_start {
-                            uv.entropy.reset_left_for_sb_row();
-                        }
-                        let (u_src, v_src) = chroma_src.unwrap();
-                        let [u_recon, v_recon] = &mut uv.walk_scratch;
-                        let mut chroma = Some(ChromaPass {
-                            u_src,
-                            v_src,
-                            u_recon,
-                            v_recon,
-                            stride: cwid,
-                            qindex_u,
-                            qindex_v,
-                            qm_u: qm_levels[1],
-                            qm_v: qm_levels[2],
-                            c_quant: None,
-                            ref_uv: None,
-                            sb_size,
-                            frame_w: w,
-                            frame_h: h,
-                        });
-                        let mut writer = crate::entropy::writer::AomWriter::new(0);
-                        writer.cdf_only = true;
-                        let mut uv_syntax = syntax.clone();
-                        let mut uv_coeff = (*coeff).clone();
-                        encode_partition_tree(
-                            &tree,
-                            &mut writer,
-                            &mut uv_syntax,
-                            &mut uv_coeff,
-                            base_qindex,
-                            &mut uv.entropy,
-                            true,
-                            sb_x0,
-                            sb_y0,
-                            &mut chroma,
-                            &mut sim_geom,
-                            false,
-                        );
-                        uv.restore_sb(&mut tree);
-                        crate::stop_check(stop)?;
-                        next_coeff.copy_chroma_coefficients_from(&uv_coeff);
-                        // Block skip depends on the selected Y, U and V together.
-                        // This walk had all three EncDec planes selected.
-                        next_syntax.skip_cdf = uv_syntax.skip_cdf;
-                    }
+                    crate::stop_check(stop)?;
+                    let plane_q = if fh_delta_q_present {
+                        [frame.qindex_u, frame.qindex_v]
+                    } else {
+                        [qindex_u, qindex_v]
+                    };
+                    uv.encode_sb(
+                        &mut tree,
+                        live,
+                        &uv_trellis_rates.as_ref().expect("live UV rates")[local_sb_index],
+                        frame,
+                        sb_x0,
+                        sb_y0,
+                        plane_q,
+                        lambda,
+                        sb_enc_rdoq,
+                        stop,
+                    )?;
+                    crate::stop_check(stop)?;
                     if sb_col == tile_sb_col_start {
-                        live.entropy.reset_left_for_sb_row();
+                        uv.entropy.reset_left_for_sb_row();
                     }
                     let (u_src, v_src) = chroma_src.unwrap();
-                    let [u_recon, v_recon] = &mut live.chroma_scratch;
+                    let [u_recon, v_recon] = &mut uv.walk_scratch;
                     let mut chroma = Some(ChromaPass {
                         u_src,
                         v_src,
@@ -2323,7 +2276,7 @@ pub(super) fn encode_one_tile_body(
                         &mut syntax,
                         &mut coeff,
                         base_qindex,
-                        &mut live.entropy,
+                        &mut uv.entropy,
                         true,
                         sb_x0,
                         sb_y0,
@@ -2331,9 +2284,13 @@ pub(super) fn encode_one_tile_body(
                         &mut sim_geom,
                         false,
                     );
+                    uv.restore_sb(&mut tree);
+                    crate::stop_check(stop)?;
+                    next_coeff.copy_chroma_coefficients_from(&coeff);
+                    // Both the block skip and the presence of plane TXB skip
+                    // symbols depend on the full EncDec Y/U/V decision.
+                    next_syntax.skip_cdf = syntax.skip_cdf;
                     next_coeff.copy_luma_coefficients_from(&coeff);
-                    // EncDec updates intra transform-type probabilities with
-                    // the same selected luma coefficients.
                     next_coeff
                         .intra_ext_tx_cdf
                         .copy_from_slice(&coeff.intra_ext_tx_cdf);
@@ -2380,9 +2337,9 @@ pub(super) fn encode_one_tile_body(
                 }
             }
         }
-        let encdec_luma = live_luma.is_some();
+        let encdec_luma = live_encdec.is_some();
         Some(TileCanvas10 {
-            y: live_luma.map_or(tile_frame_recon10, |live| live.recon),
+            y: live_encdec.map_or(tile_frame_recon10, |(live, _)| live.recon),
             u: tile_frame_u_recon10,
             v: tile_frame_v_recon10,
             encdec_luma,

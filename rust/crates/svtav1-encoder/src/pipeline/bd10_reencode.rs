@@ -256,8 +256,7 @@ pub(super) struct Bd10LiveLuma<'a> {
     coeff_neighbors: Bd10CoeffNeighbors,
     mode_neighbors: Bd10ModeNeighbors,
     frame_rates: Box<crate::leaf_funnel::MdRates>,
-    pub(super) entropy: EntropyCtx,
-    pub(super) chroma_scratch: [Vec<u8>; 2],
+    pub(super) tile_mi: crate::intra_edge::TileMi,
 }
 
 impl<'a> Bd10LiveLuma<'a> {
@@ -267,7 +266,7 @@ impl<'a> Bd10LiveLuma<'a> {
         h: usize,
         qindex: u8,
         frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
-        entropy: EntropyCtx,
+        tile_mi: crate::intra_edge::TileMi,
         source: &'a [u16],
         stride: usize,
     ) -> crate::EncodeResult<Self> {
@@ -285,11 +284,7 @@ impl<'a> Bd10LiveLuma<'a> {
             coeff_neighbors: Bd10CoeffNeighbors::new(w, h)?,
             mode_neighbors: Bd10ModeNeighbors::new(w, h)?,
             frame_rates,
-            entropy,
-            chroma_scratch: [
-                svtav1_types::try_vec![128u8; w * h / 4]?,
-                svtav1_types::try_vec![128u8; w * h / 4]?,
-            ],
+            tile_mi,
         })
     }
 
@@ -316,7 +311,7 @@ impl<'a> Bd10LiveLuma<'a> {
         qt.qmpsnr = frame.qmpsnr;
         qt.allintra = true;
         let size = frame.sb_mi_size * 4;
-        let tile_mi = self.entropy.tile_mi;
+        let tile_mi = self.tile_mi;
         self.coeff_neighbors.enter_sb(x, y, size, tile_mi);
         self.mode_neighbors.enter_sb(x, y, size, tile_mi);
         let cfg = Bd10LumaFrame {
