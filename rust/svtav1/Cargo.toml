@@ -26,6 +26,8 @@ zenav1-svt-encoder = { workspace = true, features = ["std"] }
 enough = { workspace = true }
 almost-enough = { workspace = true }
 zenpixels = { workspace = true }
+# The shared operating-point API is on zencodec main ahead of its 0.2 release.
+zencodec = { version = "0.2.0", git = "https://github.com/imazen/zencodec", rev = "57620c6a3f2667e0194813f37dc0e6672321712b", default-features = false, optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
@@ -72,6 +74,7 @@ workspace = true
 default = ["std", "avx512"]
 avx512 = ["zenav1-svt-dsp/avx512", "zenav1-svt-encoder/avx512"]
 avif-container = ["dep:zenavif-serialize"]
+zencodec = ["dep:zencodec"]
 std = ["zenpixels/std"]
 unsafe_encoding = ["zenav1-svt-encoder/unsafe_encoding"]
 # Per-symbol arithmetic-coder trace on stderr (identity harness:

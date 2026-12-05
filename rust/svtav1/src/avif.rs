@@ -638,6 +638,14 @@ impl AvifEncoder {
         (qp.round() as u8).min(63)
     }
 
+    fn resolved_qp(&self) -> u8 {
+        if self.lossless {
+            0
+        } else {
+            Self::quality_to_qp(self.quality)
+        }
+    }
+
     /// Build the `EncodePipeline` every entry point shares, at the image's
     /// TRUE dimensions.
     ///
@@ -677,11 +685,7 @@ impl AvifEncoder {
             // `with_lossless(true)` IS QP 0 in AV1 (spec 5.9.12
             // `CodedLossless`). Both 8/10-bit color and monochrome paths use
             // WHT transforms and bypass the in-loop filters at this index.
-            qp: if self.lossless {
-                0
-            } else {
-                Self::quality_to_qp(self.quality)
-            },
+            qp: self.resolved_qp(),
             ..svtav1_encoder::rate_control::RcConfig::default()
         };
         let mut pipeline = svtav1_encoder::pipeline::EncodePipeline::new_with_preset(
@@ -1348,6 +1352,11 @@ impl AvifEncoder {
         Ok(())
     }
 }
+
+#[cfg(feature = "zencodec")]
+mod params;
+#[cfg(feature = "zencodec")]
+pub use params::SvtEncodeParams;
 
 #[cfg(test)]
 mod tests;

@@ -40,6 +40,28 @@ impl Default for ColorDescription {
 }
 
 impl ColorDescription {
+    /// Check AV1 sequence-header color signaling for the declared chroma layout.
+    ///
+    /// Identity requires 4:4:4 (AV1 §6.4.2). The sRGB Identity triplet
+    /// also implies full range (AV1 §5.5.2).
+    pub fn av1_config_error(&self, is_444: bool) -> Option<&'static str> {
+        if !is_444 && self.matrix_coefficients == 0 {
+            return Some(
+                "Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) [C: accepts]",
+            );
+        }
+        if self.color_primaries == 1
+            && self.transfer_characteristics == 13
+            && self.matrix_coefficients == 0
+            && !self.full_range
+        {
+            return Some(
+                "AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range",
+            );
+        }
+        None
+    }
+
     /// CICP "unspecified": cp/tc/mc = 2/2/2, studio (limited) range.
     ///
     /// These are the C encoder's defaults (`svt_av1_set_default_params`,
