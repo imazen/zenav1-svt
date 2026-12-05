@@ -1813,7 +1813,7 @@ pub(super) fn encode_coding_unit(
                     frame,
                     fun_rates.as_deref().unwrap(),
                     ep_rdoq,
-                    fun_ectx.as_ref().unwrap(),
+                    fun_ectx.as_ref().unwrap().tile_mi,
                     cul,
                     chroma,
                     sb_x0,
