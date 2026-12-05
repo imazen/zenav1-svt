@@ -1,7 +1,7 @@
 //! The 10-bit level re-encode pass, kept beside its pipeline caller.
 
 use super::{Bd10CoeffNeighbors, Bd10ModeNeighbors, EntropyCtx};
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 
 pub(super) mod native444;
 
