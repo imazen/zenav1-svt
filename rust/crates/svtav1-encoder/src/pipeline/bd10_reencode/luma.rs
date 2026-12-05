@@ -59,6 +59,7 @@ pub(in super::super) struct Bd10LumaFrame<'a> {
     /// (`stamp_inter_mi_grid`); `mi_stride` is `frame_w / 4`.
     pub(in super::super) mi_grid: &'a [crate::intrabc_mvp::MvpMiEntry],
     pub(in super::super) mi_stride: usize,
+    pub(in super::super) stop: &'a dyn enough::Stop,
 }
 
 pub(in super::super) fn bd10_reencode_luma(
@@ -141,6 +142,7 @@ pub(in super::super) fn bd10_reencode_luma(
     // where `pcs->rdoq_level` kept it. `None` keeps the frame-level
     // `rdoq_level` for every SB (key frames, where light-PD1 never fires).
     sb_enc_rdoq: Option<&[bool]>,
+    stop: &dyn enough::Stop,
 ) -> crate::EncodeResult<alloc::vec::Vec<u16>> {
     let default_fc;
     let default_cfc;
@@ -252,6 +254,7 @@ pub(in super::super) fn bd10_reencode_luma(
             inter_refs,
             mi_grid: &mi_grid,
             mi_stride,
+            stop,
         };
         // C's encode-pass lambda is per-SB (mode_decision_configure_sb
         // recomputes `full_lambda_md` for every superblock) — resolve it
@@ -281,7 +284,7 @@ pub(in super::super) fn bd10_reencode_luma(
             &mut mode_neighbors,
             committed_skip,
             svtav1_types::partition::PartitionType::None,
-        );
+        )?;
     }
     Ok(recon10)
 }
@@ -302,7 +305,7 @@ pub(in super::super) fn bd10_reencode_node(
     // The leaf's parent partition type, selecting the has_top_right /
     // has_bottom_left availability table row.
     parent_partition: svtav1_types::partition::PartitionType,
-) {
+) -> crate::EncodeResult<()> {
     let Bd10LumaFrame {
         coded_lossless,
         sb_mi_size,
@@ -325,6 +328,7 @@ pub(in super::super) fn bd10_reencode_node(
         inter_refs,
         mi_grid,
         mi_stride,
+        stop,
     } = *cfg;
     let Bd10Sb {
         rdoq_level,
@@ -337,6 +341,7 @@ pub(in super::super) fn bd10_reencode_node(
     use crate::partition::PartitionType as PT;
     match tree {
         Tr::Leaf(d) => {
+            crate::stop_check(stop)?;
             let bw = d.width as usize;
             let bh = d.height as usize;
             let lambda = bd10_block_lambda10(ssim_rdmult, x, y, bw, bh, lambda);
@@ -354,13 +359,17 @@ pub(in super::super) fn bd10_reencode_node(
                     frame_h,
                     tile: tile_mi,
                 };
-                let mut local = vec![0u16; 64];
+                let mut local = [0u16; 64];
                 d.eob = 0;
                 d.qcoeffs.clear();
                 d.txb_qcoeffs.clear();
                 d.txb_eobs.clear();
-                d.txb_tx_types = vec![0; 4];
+                crate::vecpool::try_reserve_vec(&mut d.txb_qcoeffs, 4)?;
+                crate::vecpool::try_reserve_vec(&mut d.txb_eobs, 4)?;
+                d.txb_tx_types.clear();
+                crate::vecpool::try_grow_vec(&mut d.txb_tx_types, 4)?;
                 for tx in 0..4 {
+                    crate::stop_check(stop)?;
                     let (dx, dy) = ((tx & 1) * 4, (tx >> 1) * 4);
                     let mut pred = [0u16; 16];
                     crate::leaf_funnel::predict_unit_overlay_hbd(
@@ -421,8 +430,7 @@ pub(in super::super) fn bd10_reencode_node(
                             noise_norm_strength,
                             ..crate::leaf_funnel::TxGate::default()
                         },
-                    )
-                    .expect("high-bit-depth transform allocation");
+                    )?;
                     coeff_neighbors.record(x + dx, y + dy, 4, 4, out.cul);
                     d.eob += out.eob;
                     d.txb_eobs.push(out.eob);
@@ -437,7 +445,7 @@ pub(in super::super) fn bd10_reencode_node(
                         .copy_from_slice(&local[r * 8..r * 8 + 8]);
                 }
                 mode_neighbors.record(x, y, bw, bh, d.intra_mode, d.uv_mode);
-                return;
+                return Ok(());
             }
             if d.tx_depth > 0 {
                 bd10_reencode_leaf_txs(
@@ -451,7 +459,7 @@ pub(in super::super) fn bd10_reencode_node(
                     mode_neighbors,
                     committed_skip,
                     parent_partition,
-                );
+                )?;
                 mode_neighbors.record(
                     x,
                     y,
@@ -460,10 +468,10 @@ pub(in super::super) fn bd10_reencode_node(
                     if d.inter.is_some() { 0 } else { d.intra_mode },
                     if d.inter.is_some() { 0 } else { d.uv_mode },
                 );
-                return;
+                return Ok(());
             }
             // Predict luma at 10-bit from the running 10-bit recon plane.
-            let mut pred = alloc::vec![0u16; bw * bh];
+            let mut pred = prediction_buffer(bw * bh)?;
             // Luma geom for directional prediction (ss=0; tx_depth 0 ⇒ tx==block,
             // row_off=col_off=0). filt_type is consulted only when edge_filter is
             // set, and the gate (`bd10_tree_supported`) admits directional leaves
@@ -619,7 +627,7 @@ pub(in super::super) fn bd10_reencode_node(
                 && (d.inter.as_deref().is_some_and(|ic| ic.skip_mode) || committed_no_coeffs)
             {
                 committed_skip.insert((x as u32, y as u32));
-                d.qcoeffs = alloc::vec![0i32; bw * bh];
+                d.qcoeffs = svtav1_types::try_vec![0i32; bw * bh]?;
                 d.eob = 0;
                 coeff_neighbors.record(x, y, bw, bh, 0);
                 let wr = bw.min(stride.saturating_sub(x));
@@ -627,7 +635,7 @@ pub(in super::super) fn bd10_reencode_node(
                     let drow = (y + r) * stride + x;
                     recon10[drow..drow + wr].copy_from_slice(&pred[r * bw..r * bw + wr]);
                 }
-                return;
+                return Ok(());
             }
             let src_off = y * src_stride + x;
             // C disables context updates at the faster presets. Otherwise
@@ -669,8 +677,7 @@ pub(in super::super) fn bd10_reencode_node(
                     noise_norm_strength,
                     ..crate::leaf_funnel::TxGate::default()
                 },
-            )
-            .expect("high-bit-depth transform allocation");
+            )?;
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass dump joining C's
             // QLEV `co=` — the pre-quant coefficients recomputed from the same
             // (src10, pred, tx_type) triple tx_unit_hbd consumed.
@@ -753,7 +760,7 @@ pub(in super::super) fn bd10_reencode_node(
             // the tight buffer (was: a 64x64 DC leaf at high qindex panicked in
             // the walk's stride-w pack).
             let (pw, ph) = (bw.min(32), bh.min(32));
-            let mut full = alloc::vec![0i32; bw * bh];
+            let mut full = svtav1_types::try_vec![0i32; bw * bh]?;
             for r in 0..ph {
                 full[r * bw..r * bw + pw].copy_from_slice(&out.qcoeff[r * pw..r * pw + pw]);
             }
@@ -823,7 +830,7 @@ pub(in super::super) fn bd10_reencode_node(
                         PT::VertB => svtav1_types::partition::PartitionType::VertB,
                         _ => svtav1_types::partition::PartitionType::None,
                     },
-                );
+                )
             };
             match *partition_type {
                 PT::Split => {
@@ -834,7 +841,7 @@ pub(in super::super) fn bd10_reencode_node(
                         if cx >= frame_w || cy >= frame_h {
                             continue;
                         }
-                        recurse(&mut children[ci], cx, cy);
+                        recurse(&mut children[ci], cx, cy)?;
                         ci += 1;
                     }
                     debug_assert_eq!(
@@ -845,16 +852,16 @@ pub(in super::super) fn bd10_reencode_node(
                 }
                 PT::Horz => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(bot) = rest.first_mut() {
-                        recurse(bot, x, y + hh);
+                        recurse(bot, x, y + hh)?;
                     }
                 }
                 PT::Vert => {
                     let (first, rest) = children.split_at_mut(1);
-                    recurse(&mut first[0], x, y);
+                    recurse(&mut first[0], x, y)?;
                     if let Some(right) = rest.first_mut() {
-                        recurse(right, x + hw, y);
+                        recurse(right, x + hw, y)?;
                     }
                 }
                 ext => {
@@ -868,12 +875,13 @@ pub(in super::super) fn bd10_reencode_node(
                         other => panic!("bd10 reencode: unsupported partition {other:?}"),
                     };
                     for (child, &(dx, dy)) in children.iter_mut().zip(offs) {
-                        recurse(child, x + dx, y + dy);
+                        recurse(child, x + dx, y + dy)?;
                     }
                 }
             }
         }
     }
+    Ok(())
 }
 
 /// The `tx_depth > 0` arm of the luma re-encode — C `perform_tx_partitioning`
@@ -907,7 +915,7 @@ fn bd10_reencode_leaf_txs(
     // OUT — see `bd10_reencode_luma`'s `committed_skip`.
     committed_skip: &mut alloc::collections::BTreeSet<(u32, u32)>,
     parent_partition: svtav1_types::partition::PartitionType,
-) {
+) -> crate::EncodeResult<()> {
     let Bd10LumaFrame {
         sb_mi_size,
         src10,
@@ -929,6 +937,7 @@ fn bd10_reencode_leaf_txs(
         mi_grid,
         mi_stride,
         ssim_rdmult,
+        stop,
         coded_lossless: _,
     } = *cfg;
     let Bd10Sb {
@@ -958,8 +967,8 @@ fn bd10_reencode_leaf_txs(
     };
     let filt_type = mode_neighbors.filt_type_y(x, y);
     // The INTER whole-block prediction, built once (C does the same).
-    let inter_pred: Option<alloc::vec::Vec<u16>> = d.inter.as_deref().map(|ic| {
-        let mut p = alloc::vec![0u16; bw * bh];
+    let inter_pred = if let Some(ic) = d.inter.as_deref() {
+        let mut p = svtav1_types::try_vec![0u16; bw * bh]?;
         let refs = inter_refs
             .expect("an inter leaf reached the bd10 TXS re-encode on a frame with no DPB");
         predict_inter_leaf_hbd_any(
@@ -1001,9 +1010,11 @@ fn bd10_reencode_leaf_txs(
             &mut [],
             0,
         );
-        p
-    });
-    let mut dep_recon = alloc::vec![0u16; bw * bh];
+        Some(p)
+    } else {
+        None
+    };
+    let mut dep_recon = svtav1_types::try_vec![0u16; bw * bh]?;
     // `ed_ctx->md_skip_blk` (coding_loop.c:387): C's encode pass forces every
     // TU's eob to 0 WITHOUT quantizing when MD committed the block as skip —
     // i.e. the funnel's decision carried no coefficients at all. Capture the
@@ -1018,8 +1029,6 @@ fn bd10_reencode_leaf_txs(
     d.qcoeffs.clear();
     d.txb_qcoeffs.clear();
     d.txb_eobs.clear();
-    let committed_types = core::mem::take(&mut d.txb_tx_types);
-    d.txb_tx_types = committed_types.clone();
     // The `skip_mode`/`md_skip_blk` contract of the depth-0 arm, one level
     // down: the decoder reads no txbs for the leaf, so no per-txb levels may
     // be re-quantized into existence. Reconstruct the block as its (inter)
@@ -1033,9 +1042,12 @@ fn bd10_reencode_leaf_txs(
             .copy_from_slice(&inter_pred.as_deref().expect("a skip_mode leaf is inter")[..bw * bh]);
         coeff_neighbors.record(x, y, bw, bh, 0);
     } else {
+        crate::vecpool::try_reserve_vec(&mut d.txb_qcoeffs, txbs)?;
+        crate::vecpool::try_reserve_vec(&mut d.txb_eobs, txbs)?;
         for txb in 0..txbs {
+            crate::stop_check(stop)?;
             let (tx_x, tx_y) = ((txb % cols) * txw, (txb / cols) * txh);
-            let mut pred = alloc::vec![0u16; txw * txh];
+            let mut pred = prediction_buffer(txw * txh)?;
             match inter_pred.as_ref() {
                 Some(p) => {
                     for r in 0..txh {
@@ -1070,7 +1082,7 @@ fn bd10_reencode_leaf_txs(
             } else {
                 (0, 0)
             };
-            let tt = committed_types.get(txb).copied().unwrap_or(0) as usize;
+            let tt = d.txb_tx_types.get(txb).copied().unwrap_or(0) as usize;
             let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
                 false,
                 src10,
@@ -1103,8 +1115,7 @@ fn bd10_reencode_leaf_txs(
                     noise_norm_strength,
                     ..crate::leaf_funnel::TxGate::default()
                 },
-            )
-            .expect("high-bit-depth transform allocation");
+            )?;
             // SVTAV1_QLEV_XY="x,y" (pixel org): post-pass per-txb dump
             // joining C's QLEV `co=` — the pre-quant coefficients recomputed
             // from the same (src10, pred, tt) triple tx_unit_hbd consumed.
@@ -1189,4 +1200,37 @@ fn bd10_reencode_leaf_txs(
             recon10[drow..drow + bwr].copy_from_slice(&dep_recon[r * bw..r * bw + bwr]);
         }
     }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LivePredictionProbe {
+    Idle,
+    Armed,
+    InLiveWalk,
+}
+
+#[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+std::thread_local! {
+    pub(super) static LIVE_PREDICTION_FAILURE: core::cell::Cell<LivePredictionProbe> =
+        const { core::cell::Cell::new(LivePredictionProbe::Idle) };
+}
+
+fn prediction_buffer(len: usize) -> Result<Vec<u16>, crate::EncodeError> {
+    #[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+    if LIVE_PREDICTION_FAILURE.with(|state| {
+        if state.get() == LivePredictionProbe::InLiveWalk {
+            state.set(LivePredictionProbe::Idle);
+            true
+        } else {
+            false
+        }
+    }) {
+        return Err(crate::EncodeError::AllocFailed {
+            requested_bytes: (len * core::mem::size_of::<u16>()) as u64,
+            context: "live bd10 luma prediction",
+        });
+    }
+    svtav1_types::try_vec![0u16; len]
 }

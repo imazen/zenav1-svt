@@ -151,6 +151,7 @@ impl Native444EncDec {
             inter_refs: None,
             mi_grid: &[],
             mi_stride: 0,
+            stop,
         };
         let chroma_qt = core::array::from_fn(|plane| {
             let mut qt = frame.chroma_quant_table_bd_sharp(plane + 1, 10, frame.sharpness);
@@ -295,7 +296,7 @@ impl Superblock<'_, '_> {
             &mut self.state.modes,
             &mut alloc::collections::BTreeSet::new(),
             parent,
-        );
+        )?;
 
         let PartitionTree::Leaf(d) = tree else {
             unreachable!()

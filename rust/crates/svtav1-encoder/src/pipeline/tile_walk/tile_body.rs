@@ -2218,7 +2218,16 @@ pub(super) fn encode_one_tile_body(
                             speed_config.preset,
                         ))
                     };
-                    live.encode_sb(&mut tree, frame, sb_x0, sb_y0, qindex, lambda, sb_enc_rdoq);
+                    live.encode_sb(
+                        &mut tree,
+                        frame,
+                        sb_x0,
+                        sb_y0,
+                        qindex,
+                        lambda,
+                        sb_enc_rdoq,
+                        stop,
+                    )?;
                     if let Some(uv) = live_chroma.as_mut() {
                         crate::stop_check(stop)?;
                         let plane_q = if fh_delta_q_present {

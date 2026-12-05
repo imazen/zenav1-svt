@@ -106,6 +106,7 @@ fn run_leaf(skip_mode: bool, committed: bool) -> (BlockDecision, alloc::vec::Vec
         inter_refs: Some(&refs),
         mi_grid: &mi_grid,
         mi_stride: W / 4,
+        stop: &enough::Unstoppable,
     };
     let sb = super::Bd10Sb {
         rdoq_level: 0,
@@ -123,7 +124,8 @@ fn run_leaf(skip_mode: bool, committed: bool) -> (BlockDecision, alloc::vec::Vec
         &mut mn,
         &mut alloc::collections::BTreeSet::new(),
         svtav1_types::partition::PartitionType::None,
-    );
+    )
+    .unwrap();
     let PartitionTree::Leaf(d) = tree else {
         panic!("a leaf in, a leaf out")
     };
@@ -450,4 +452,94 @@ fn native444_snapshot_reservation_reports_allocation_failure() {
         error.error(),
         svtav1_types::EncodeError::AllocFailed { .. }
     ));
+}
+
+#[cfg(all(feature = "std", feature = "fallible-alloc"))]
+#[test]
+fn live_luma_failures_leave_a_native_still_retryable() {
+    use crate::pipeline::EncodePipeline;
+    use crate::rate_control::{RcConfig, RcMode};
+    use crate::reference::SvtReference;
+    use crate::speed_config::NativePreset;
+    use luma::{LIVE_PREDICTION_FAILURE, LivePredictionProbe};
+
+    struct CancelDuringLiveLuma;
+
+    impl enough::Stop for CancelDuringLiveLuma {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            if LIVE_PREDICTION_FAILURE.with(|probe| probe.get() == LivePredictionProbe::InLiveWalk)
+            {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    const W: usize = 128;
+    let y: Vec<u16> = (0..W * W)
+        .map(|i| ((i / W) * 7 + (i % W) * 3) as u16 & 1023)
+        .collect();
+    let u = vec![512u16; W * W / 4];
+    let v = vec![513u16; W * W / 4];
+    let pipeline = || {
+        let mut p = EncodePipeline::new_with_preset(
+            W as u32,
+            W as u32,
+            NativePreset::new(2).unwrap(),
+            RcConfig {
+                mode: RcMode::Cqp,
+                qp: 32,
+                ..RcConfig::default()
+            },
+            0,
+            1,
+        )
+        .with_bit_depth(10)
+        .with_recon_output(true)
+        .with_reference(SvtReference::Ratchet)
+        .with_chroma_420(true);
+        p.hdr.screen_content_mode = Some(0);
+        p
+    };
+    let assert_unpublished = |p: &EncodePipeline| {
+        assert_eq!(p.frame_count, 0);
+        assert!(p.last_recon_display_order.is_none() && p.recon_frames.is_empty());
+        assert!(p.last_recon10_final.is_none() && p.last_recon.is_none());
+        assert!(p.last_recon_unfiltered.is_none() && p.last_recon_pre_cdef.is_none());
+        assert_eq!(p.dpb.occupied_slots(), 0);
+    };
+
+    let mut p = pipeline();
+    LIVE_PREDICTION_FAILURE.with(|probe| probe.set(LivePredictionProbe::Armed));
+    let error = p.try_encode_frame_420_hbd(&y, &u, &v, W).unwrap_err();
+    assert!(matches!(
+        error.error(),
+        crate::EncodeError::AllocFailed {
+            context: "live bd10 luma prediction",
+            ..
+        }
+    ));
+    assert_unpublished(&p);
+
+    p.stop = almost_enough::StopToken::new(CancelDuringLiveLuma);
+    LIVE_PREDICTION_FAILURE.with(|probe| probe.set(LivePredictionProbe::Armed));
+    let error = p.try_encode_frame_420_hbd(&y, &u, &v, W).unwrap_err();
+    LIVE_PREDICTION_FAILURE.with(|probe| {
+        assert!(probe.replace(LivePredictionProbe::Idle) == LivePredictionProbe::InLiveWalk);
+    });
+    assert!(matches!(
+        error.error(),
+        crate::EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_unpublished(&p);
+
+    p.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let mut control = pipeline();
+    assert_eq!(
+        p.try_encode_frame_420_hbd(&y, &u, &v, W).unwrap(),
+        control.try_encode_frame_420_hbd(&y, &u, &v, W).unwrap(),
+    );
+    assert_eq!(p.last_recon10_final, control.last_recon10_final);
+    assert_eq!(p.recon_frames, control.recon_frames);
 }

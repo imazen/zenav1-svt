@@ -303,7 +303,14 @@ impl<'a> Bd10LiveLuma<'a> {
         qindex: u8,
         lambda: u64,
         rdoq_enabled: bool,
-    ) {
+        stop: &dyn enough::Stop,
+    ) -> crate::EncodeResult<()> {
+        #[cfg(all(test, feature = "std", feature = "fallible-alloc"))]
+        luma::LIVE_PREDICTION_FAILURE.with(|state| {
+            if state.get() == luma::LivePredictionProbe::Armed {
+                state.set(luma::LivePredictionProbe::InLiveWalk);
+            }
+        });
         let mut qt = crate::quant::build_quant_table_bd_sharp(qindex, 10, frame.sharpness);
         qt.qm_level = frame.qm_levels[0];
         qt.qmpsnr = frame.qmpsnr;
@@ -334,6 +341,7 @@ impl<'a> Bd10LiveLuma<'a> {
             inter_refs: None,
             mi_grid: &[],
             mi_stride: frame.frame_w_px / 4,
+            stop,
         };
         let sb = Bd10Sb {
             lambda,
@@ -351,7 +359,7 @@ impl<'a> Bd10LiveLuma<'a> {
             &mut self.mode_neighbors,
             &mut alloc::collections::BTreeSet::new(),
             svtav1_types::partition::PartitionType::None,
-        );
+        )
     }
 }
 
