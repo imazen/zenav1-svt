@@ -39,6 +39,8 @@
 #![forbid(unsafe_code)]
 
 pub use enough;
+#[cfg(feature = "zencodec")]
+pub use zencodec;
 pub use zenpixels;
 
 pub mod avif;

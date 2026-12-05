@@ -1,3 +1,4 @@
+pub use svtav1::zencodec
 pub mod svtav1::avif::animation
 pub use svtav1::avif::animation::AmveBox
 pub use svtav1::avif::animation::CclvBox
@@ -128,6 +129,41 @@ pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420_hbd_with_options(&self
 pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420_with_options(&self, &[svtav1::avif::animation::AnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_pixels_animation(&self, &[svtav1::rgba::PixelAnimationFrame<'_>]) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_rgba_animation(&self, &[svtav1::rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, svtav1::avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), zencodec::operating_point::EncodeParamsError>
+#[non_exhaustive] pub struct svtav1::avif::SvtEncodeParams
+impl svtav1::avif::SvtEncodeParams
+pub const fn svtav1::avif::SvtEncodeParams::bit_depth(&self) -> core::option::Option<u8>
+pub const fn svtav1::avif::SvtEncodeParams::chroma_subsampling(&self) -> core::option::Option<svtav1::avif::ChromaSubsampling>
+pub const fn svtav1::avif::SvtEncodeParams::new() -> Self
+pub const fn svtav1::avif::SvtEncodeParams::preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
+pub const fn svtav1::avif::SvtEncodeParams::reference(&self) -> core::option::Option<svtav1_encoder::reference::SvtReference>
+pub const fn svtav1::avif::SvtEncodeParams::tune(&self) -> core::option::Option<svtav1_encoder::tune::SvtTune>
+pub const fn svtav1::avif::SvtEncodeParams::with_bit_depth(self, u8) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_chroma_subsampling(self, svtav1::avif::ChromaSubsampling) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
+impl core::clone::Clone for svtav1::avif::SvtEncodeParams
+pub fn svtav1::avif::SvtEncodeParams::clone(&self) -> Self
+impl core::cmp::Eq for svtav1::avif::SvtEncodeParams
+impl core::cmp::PartialEq for svtav1::avif::SvtEncodeParams
+pub fn svtav1::avif::SvtEncodeParams::eq(&self, &Self) -> bool
+impl core::default::Default for svtav1::avif::SvtEncodeParams
+pub fn svtav1::avif::SvtEncodeParams::default() -> Self
+impl core::fmt::Debug for svtav1::avif::SvtEncodeParams
+pub fn svtav1::avif::SvtEncodeParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for svtav1::avif::SvtEncodeParams
+impl core::marker::StructuralPartialEq for svtav1::avif::SvtEncodeParams
+impl zencodec::operating_point::CustomCodecParams for svtav1::avif::SvtEncodeParams
+pub fn svtav1::avif::SvtEncodeParams::dyn_eq(&self, &dyn zencodec::operating_point::CustomCodecParams) -> bool
+pub fn svtav1::avif::SvtEncodeParams::format(&self) -> zencodec::format::ImageFormat
+impl core::marker::Freeze for svtav1::avif::SvtEncodeParams
+impl core::marker::Send for svtav1::avif::SvtEncodeParams
+impl core::marker::Sync for svtav1::avif::SvtEncodeParams
+impl core::marker::Unpin for svtav1::avif::SvtEncodeParams
+impl core::marker::UnsafeUnpin for svtav1::avif::SvtEncodeParams
+impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::SvtEncodeParams
+impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::SvtEncodeParams
 pub mod svtav1::rgba
 pub struct svtav1::rgba::PixelAnimationFrame<'a>
 pub svtav1::rgba::PixelAnimationFrame::duration_ms: u32

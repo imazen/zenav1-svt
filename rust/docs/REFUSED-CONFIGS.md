@@ -56,8 +56,10 @@ itself and verified by `tools/c_envelope_probe.sh`:
 |---|---|
 | `crates/svtav1-encoder/src/enhancements.rs` | aom-screen-tools-v1 is measured for all-intra 4:2:0 only |
 | `crates/svtav1-encoder/src/enhancements.rs` | deep-search-v1 is a Zen extension measured for 8-bit all-intra 4:2:0 |
+| `crates/svtav1-encoder/src/entropy/obu.rs` | AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | frame is too large to tile: MAX_TILE_AREA forces more tiles than MAX_TILE_ROWS (64) tile rows can supply at this width |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | frame is too wide to tile: AV1 caps a tile at MAX_TILE_WIDTH (4096 px) and a frame at MAX_TILE_COLS (64) tile columns, so the widest encodable frame is 64 * 4096 = 262144 px |
+| `crates/svtav1-encoder/src/entropy/obu.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | a minimum QM level must not exceed its maximum |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | ac_bias must be between 0.0 and 8.0 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | cdef_scaling must be between 1 and 30 |
@@ -89,7 +91,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline.rs` | alt_ssim_tuning on inter frames is not ported (the tune-SSIM full cost has no inter skip arm) |
 | `crates/svtav1-encoder/src/pipeline.rs` | chroma_q_override is set but this frame is monochrome: there is no U/V quantizer to override; clear the override for mono frames |
 | `crates/svtav1-encoder/src/pipeline/cbr.rs` | CBR rate control could not resolve this frame's qindex bounds: `rc_pick_q_and_bounds_no_stats_cbr` reads the LAST reference unconditionally and its DPB slot is empty |
-| `crates/svtav1-encoder/src/pipeline/config_check.rs` | AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | cdef_scaling must be 1..=30 (C verify_settings, enc_settings.c:975) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | chroma_sample_position must be 0 (unknown), 1 (vertical) or 2 (colocated); 3 is reserved (C verify_settings, enc_settings.c:762) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | complex_hvs must be 0 or 1 (C verify_settings, enc_settings.c:965) |
@@ -103,7 +104,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | superblock size override must be 64 or 128 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tf_strength must be 0..=4 (C verify_settings, enc_settings.c:894) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tx_bias must be 0..=3 (C verify_settings, enc_settings.c:960) |
-| `crates/svtav1-encoder/src/pipeline/config_check.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | aq_mode must be 0 or 2: 2 is C's default TPL-gated per-SB deltaq (rc_aq.c:899), ported and live under random access; 1 (variance AQ) and 3 (complexity AQ) are different C derivations that are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | native research presets -3/-2 (ENC_MRS/ENC_MRP) are verified only for still/all-intra encodes; inter-video research presets are not ported |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |

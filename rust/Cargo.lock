@@ -254,9 +254,9 @@ dependencies = [
 
 [[package]]
 name = "enough"
-version = "0.4.4"
+version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8e1bd41ecce82c300d0c84fa35b080fa6db50a5398b18f1abf0357bb067549e"
+checksum = "877362cb7b70d1c617f0cd3c67708bd58d894a86af5104018e2c10ebaee3c02f"
 
 [[package]]
 name = "equivalent"
@@ -352,6 +352,15 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "how-far"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "090dfeab9752b8574ff7b6fcfc96af46f4e4fc5b2cd0a3462e6d419b076eb7d1"
+dependencies = [
+ "enough",
+]
 
 [[package]]
 name = "hybrid-array"
@@ -887,6 +896,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9be42f50aa861c555654aa3a37f52f4b1074bacf4e48fe0ef7fa584e80f1f0f"
 
 [[package]]
+name = "spin"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
+
+[[package]]
 name = "svtav1-target"
 version = "0.1.0"
 dependencies = [
@@ -1396,6 +1411,7 @@ dependencies = [
  "zenav1-svt-types",
  "zenavif-parse",
  "zenavif-serialize",
+ "zencodec 0.2.0",
  "zengif",
  "zenpixels 0.5.0",
 ]
@@ -1457,7 +1473,7 @@ dependencies = [
  "fallible_collections",
  "leb128",
  "log",
- "zencodec",
+ "zencodec 0.1.26",
 ]
 
 [[package]]
@@ -1505,6 +1521,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "zencodec"
+version = "0.2.0"
+source = "git+https://github.com/imazen/zencodec?rev=57620c6a3f2667e0194813f37dc0e6672321712b#57620c6a3f2667e0194813f37dc0e6672321712b"
+dependencies = [
+ "bytemuck",
+ "enough",
+ "how-far",
+ "spin",
+ "whereat",
+ "zenpixels 0.5.0",
+]
+
+[[package]]
 name = "zengif"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1534,8 +1563,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5805966a788263fabc9324acc8512472b281959206770bb739b3f8da2426590"
+source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
 dependencies = [
  "bytemuck",
  "whereat",

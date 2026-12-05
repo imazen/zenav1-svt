@@ -136,7 +136,7 @@ api-doc:
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/api-doc.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     cargo +nightly public-api -p zenav1-svt --simplified > docs/public-api/zenav1-svt.txt
-    cargo +nightly public-api -p zenav1-svt --features avif-container --simplified > "$tmp/avif.txt"
+    cargo +nightly public-api -p zenav1-svt --features avif-container,zencodec --simplified > "$tmp/avif.txt"
     python3 -c '
     import sys
     base = set(open(sys.argv[1]).read().splitlines())
@@ -152,7 +152,7 @@ api-doc-check:
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/api-doc-check.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     cargo +nightly public-api -p zenav1-svt --simplified > "$tmp/zenav1-svt.txt"
-    cargo +nightly public-api -p zenav1-svt --features avif-container --simplified > "$tmp/avif.txt"
+    cargo +nightly public-api -p zenav1-svt --features avif-container,zencodec --simplified > "$tmp/avif.txt"
     python3 -c '
     import sys
     base = set(open(sys.argv[1]).read().splitlines())
