@@ -33,6 +33,13 @@ For `zenpixels::PlanarView` stills (monochrome, 8/10-bit 4:2:0, 8/10-bit Ratchet
 
 With the `zencodec` feature enabled, resolve quality and effort alongside native SVT options before encoding.
 
+| Input | How it resolves |
+|---|---|
+| Reference, tune, bit depth, subsampling | Use the encoder template unless the SVT custom options provide a value. |
+| Effort and native preset | Fixed and adaptive effort map to the existing still presets. Integer effort uses the native preset scale, capped at M9. If effort and an explicit preset resolve to different presets, the conflict policy decides which to use or rejects the request. |
+| Fidelity | Accept lossless or SVT quality. Lossless requires source-preserving settings. An explicit lossy quality that maps to QP 0 requires `SnapToSupported`. |
+| Decode complexity, alpha, streaming | Raw stills use normal decode complexity. Faster tiers require `SnapToSupported`. Raw stills carry one image without alpha and encode a complete frame. The operating point records accepted snaps and ignored hints. |
+
 ```rust,no_run
 use svtav1::{
     avif::{AvifEncoder, StillInputFormat, SvtEncodeParams, SvtReference},
