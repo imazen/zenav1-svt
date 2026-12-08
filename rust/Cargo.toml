@@ -87,7 +87,7 @@ unusual_byte_groupings = "allow"
 
 # Match zencodec's prerelease zenpixels cohort until its APIs reach crates.io.
 [patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "693964e95c08f8fa5599fb8691a64a7e550dbf51" }
 
 # SIMD primitives used by the port are published in archmage/magetypes 0.9.33.
