@@ -718,21 +718,11 @@ impl AvifEncoder {
                     let y_fmt = zenpixels::PlaneFormat::new(PlaneRole::Y, a.format().sample())
                         .try_with_packing(a.format().packing())
                         .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
-                    let owned_alpha;
-                    let (alpha_bytes, alpha_stride) = match a.as_strided() {
-                        Some((d, st)) => (d, st),
-                        None => {
-                            let rb = a.row_bytes();
-                            let mut buf = Vec::with_capacity(rb * a.height() as usize);
-                            for row in a.rows() {
-                                buf.extend_from_slice(row);
-                            }
-                            owned_alpha = buf;
-                            (owned_alpha.as_slice(), rb)
-                        }
-                    };
+                    let (alpha_bytes, alpha_stride) = a
+                        .to_strided_bytes()
+                        .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
                     let alpha_as_y = zenpixels::PlaneView::new(
-                        alpha_bytes,
+                        &alpha_bytes,
                         a.width(),
                         a.height(),
                         alpha_stride,
