@@ -27,7 +27,7 @@ enough = { workspace = true }
 almost-enough = { workspace = true }
 zenpixels = { workspace = true }
 # The shared operating-point API is on zencodec main ahead of its 0.2 release.
-zencodec = { version = "0.2.0", git = "https://github.com/imazen/zencodec", rev = "57620c6a3f2667e0194813f37dc0e6672321712b", default-features = false, optional = true }
+zencodec = { version = "0.2.0", git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a", default-features = false, optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.

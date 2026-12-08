@@ -1413,7 +1413,7 @@ dependencies = [
  "zenavif-serialize",
  "zencodec 0.2.0",
  "zengif",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -1448,7 +1448,7 @@ dependencies = [
  "zenav1-svt-cref",
  "zenav1-svt-dsp",
  "zenav1-svt-types",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -1457,7 +1457,7 @@ version = "0.1.0"
 dependencies = [
  "enough",
  "whereat",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -1523,14 +1523,14 @@ dependencies = [
 [[package]]
 name = "zencodec"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zencodec?rev=57620c6a3f2667e0194813f37dc0e6672321712b#57620c6a3f2667e0194813f37dc0e6672321712b"
+source = "git+https://github.com/imazen/zencodec?rev=ee51c5c1ee44f2aae41a028a19b66c11ccba872a#ee51c5c1ee44f2aae41a028a19b66c11ccba872a"
 dependencies = [
  "bytemuck",
  "enough",
  "how-far",
  "spin",
  "whereat",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -1562,8 +1562,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=d60e1abe71d6dbdab84b7872efc3214544797220#d60e1abe71d6dbdab84b7872efc3214544797220"
 dependencies = [
  "bytemuck",
  "whereat",

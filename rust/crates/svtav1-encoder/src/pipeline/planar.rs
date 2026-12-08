@@ -27,23 +27,52 @@ enum PlaneKind<'a> {
     },
 }
 
-fn plane_sample_stride_u16(plane: PlaneView<'_>) -> EncodeResult<(&[u16], usize)> {
-    let stride_bytes = plane.stride_bytes();
-    if !stride_bytes.is_multiple_of(2) {
-        return Err(whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "u16 plane stride_bytes must be a multiple of 2",
-        }));
+fn plane_bytes_stride(plane: PlaneView<'_>) -> (alloc::borrow::Cow<'_, [u8]>, usize) {
+    if let Some((data, stride)) = plane.as_strided() {
+        return (alloc::borrow::Cow::Borrowed(data), stride);
     }
-    let samples = bytemuck::try_cast_slice::<u8, u16>(plane.data()).map_err(|_| {
-        whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "u16 plane data is not 2-byte aligned or has an odd byte length",
-        })
-    })?;
-    Ok((samples, stride_bytes / 2))
+    let row_bytes = plane.row_bytes();
+    let mut buf = Vec::with_capacity(row_bytes * plane.height() as usize);
+    for row in plane.rows() {
+        buf.extend_from_slice(row);
+    }
+    (alloc::borrow::Cow::Owned(buf), row_bytes)
+}
+
+fn plane_sample_stride_u16(
+    plane: PlaneView<'_>,
+) -> EncodeResult<(alloc::borrow::Cow<'_, [u16]>, usize)> {
+    if let Some((data, stride_bytes)) = plane.as_strided() {
+        if !stride_bytes.is_multiple_of(2) {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
+                width: plane.width(),
+                height: plane.height(),
+                reason: "u16 plane stride_bytes must be a multiple of 2",
+            }));
+        }
+        let samples = bytemuck::try_cast_slice::<u8, u16>(data).map_err(|_| {
+            whereat::at!(EncodeError::InvalidDimensions {
+                width: plane.width(),
+                height: plane.height(),
+                reason: "u16 plane data is not 2-byte aligned or has an odd byte length",
+            })
+        })?;
+        return Ok((alloc::borrow::Cow::Borrowed(samples), stride_bytes / 2));
+    }
+    let w = plane.width() as usize;
+    let h = plane.height() as usize;
+    let mut out = Vec::with_capacity(w * h);
+    for row in plane.rows() {
+        let samples = bytemuck::try_cast_slice::<u8, u16>(row).map_err(|_| {
+            whereat::at!(EncodeError::InvalidDimensions {
+                width: plane.width(),
+                height: plane.height(),
+                reason: "u16 plane row is not 2-byte aligned or has an odd byte length",
+            })
+        })?;
+        out.extend_from_slice(&samples[..w]);
+    }
+    Ok((alloc::borrow::Cow::Owned(out), w))
 }
 
 fn check_sample_packing(plane: PlaneView<'_>, bit_depth: u8) -> EncodeResult<()> {
@@ -235,10 +264,13 @@ impl EncodePipeline {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
                 }
                 match self.bit_depth {
-                    8 => self.try_encode_frame(y.data(), y.stride_bytes()),
+                    8 => {
+                        let (yd, y_st) = plane_bytes_stride(y);
+                        self.try_encode_frame(&yd, y_st)
+                    }
                     10 => {
                         let (ys, y_st) = plane_sample_stride_u16(y)?;
-                        self.try_encode_frame_hbd(ys, y_st)
+                        self.try_encode_frame_hbd(&ys, y_st)
                     }
                     _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
                         "bit depth must be 8 or 10",
@@ -285,42 +317,36 @@ impl EncodePipeline {
         format: ChromaFormat,
     ) -> EncodeResult<Vec<u8>> {
         match (self.bit_depth, format) {
-            (8, ChromaFormat::Yuv420) => self.try_encode_frame_420_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv420) => {
+                let (d0, st0) = plane_bytes_stride(p0);
+                let (d1, st1) = plane_bytes_stride(p1);
+                let (d2, st2) = plane_bytes_stride(p2);
+                self.try_encode_frame_420_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv420) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_420_hbd_strided(y, ys, u, us, v, vs)
+                self.try_encode_frame_420_hbd_strided(&y, ys, &u, us, &v, vs)
             }
-            (8, ChromaFormat::Yuv444) => self.try_encode_frame_444_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv444) => {
+                let (d0, st0) = plane_bytes_stride(p0);
+                let (d1, st1) = plane_bytes_stride(p1);
+                let (d2, st2) = plane_bytes_stride(p2);
+                self.try_encode_frame_444_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv444) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_444_hbd_strided(y, ys, u, us, v, vs)
+                self.try_encode_frame_444_hbd_strided(&y, ys, &u, us, &v, vs)
             }
-            (8, ChromaFormat::Yuv422) => self.try_encode_frame_422_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv422) => {
+                let (d0, st0) = plane_bytes_stride(p0);
+                let (d1, st1) = plane_bytes_stride(p1);
+                let (d2, st2) = plane_bytes_stride(p2);
+                self.try_encode_frame_422_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv422) => Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) [C: rejects]",
             ))),
