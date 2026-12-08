@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **189
+**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **188
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -157,13 +157,12 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane dimensions do not match pipeline frame dimensions |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane subsampling divisors do not match the expected chroma layout |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | bit depth must be 8 or 10 |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | failed to materialize strided plane bytes |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | monochrome PlanarView requires a monochrome pipeline (no 4:2:0/4:4:4 chroma configured) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires CICP matrix_coefficients == 0 (Identity/RGB) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires ChromaFormat::Yuv444 on the pipeline |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | single-plane PlanarView must have PlaneRole::Y |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane data is not 2-byte aligned or has an odd byte length |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane row is not 2-byte aligned or has an odd byte length |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane stride_bytes must be a multiple of 2 |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane data could not be accessed as aligned u16 samples |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported bit depth / chroma format combination |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
