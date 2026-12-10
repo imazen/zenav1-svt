@@ -234,11 +234,11 @@ if they measured nothing.
 
 ## Use
 
-The workspace crates (`zenav1-svt`, `zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`) are being prepared for `crates.io` publication (note: optional `avif-container` currently pins `zenavif-serialize 0.2.0` from git until released on `crates.io`). Until published, depend directly from Git:
+Add `zenav1-svt` to your `Cargo.toml` (enable `avif-container` for AVIF container output or `zencodec` for codec-trait integration):
 
 ```toml
 [dependencies]
-zenav1-svt = { git = "https://github.com/imazen/zenav1-svt" }
+zenav1-svt = "0.1"
 ```
 
 ```rust

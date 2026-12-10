@@ -86,10 +86,7 @@ pub fn solve(a: &[f64], b: &[f64], x: &mut [f64]) -> bool {
         }
         x[i] = (b[i] - c) / a[i * n + i];
     }
-    if x.iter().any(|v| v.is_nan()) {
-        return false;
-    }
-    true
+    !x.iter().any(|v| v.is_nan())
 }
 impl NoiseStrengthSolver {
     pub fn clear(&mut self) {

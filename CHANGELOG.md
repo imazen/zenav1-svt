@@ -6,7 +6,7 @@ All notable changes for `zenav1-svt`, `zenav1-svt-types`, `zenav1-svt-dsp`, and
 The pre-v0.1 development diary is archived verbatim at
 [rust/docs/history/CHANGELOG-DEV-DIARY-2026.md](rust/docs/history/CHANGELOG-DEV-DIARY-2026.md).
 
-## [Unreleased] — v0.1.0 Preparation
+## [0.1.0] - 2026-12-10
 
 ### Highlights & Architecture
 - Pure safe Rust (`#![forbid(unsafe_code)]`) port of **SVT-AV1 v4.3.1** (`mainline-4.3.1`, default) with opt-in **SVT-AV1-HDR v4.3.1 ("Ratchet")** (`SvtReference::Ratchet`), MSRV 1.98, `no_std + alloc` core crates (`zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`), and no C dependency in any shipped library crate.
@@ -32,7 +32,7 @@ The pre-v0.1 development diary is archived verbatim at
   - **Ratchet QP 0 coded-lossless stills:** `ratchet_lossless_still_gate.sh` `40/40` C-exact + `aomdec`/`dav1d` verified.
   - **Research presets & quality knobs:** `NativePreset` widened to `-3..=13` (`-1..=13` Mainline, `-3..=13` Ratchet stills), QM-PSNR (`enable_qmpsnr`), `luminance_qp_bias`, explicit `hbd_mds` (`0/1/2`), raw `OBU_METADATA`, `SvtTune::Vmaf` (`--tune 5`), and `SvtTune::FilmGrain`.
 - **Animated AVIF (`avif-container` feature):**
-  - Animated AVIF (`avif-container` feature): inter-coded color tracks by default (`Keyframes::Every(120)`), including lossy 8-bit monochrome, falling back cleanly to all-intra for 10-bit, coded-lossless, and monochrome QP 0 inputs; alpha tracks stay all-intra. (Note: `avif-container` depends on `zenavif-serialize 0.2.0` from rewritten git rev until published to crates.io.)
+  - Animated AVIF (`avif-container` feature): inter-coded color tracks by default (`Keyframes::Every(120)`), including lossy 8-bit monochrome, falling back cleanly to all-intra for 10-bit, coded-lossless, and monochrome QP 0 inputs; alpha tracks stay all-intra. Uses published `zenavif-serialize 0.2.0`.
 
 ### Video / Inter Envelope & Post-v0.1 Roadmap
 - Decoder-verified low-delay P inter coding (8/10-bit 4:2:0, monochrome, and 8-bit 4:4:4) and hierarchical random-access with temporal filtering (8-bit 4:2:0); Ratchet function-level C parity at **874/874** (`0` pinned divergent).

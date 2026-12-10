@@ -31,7 +31,7 @@ zencodec = { version = "0.2.0", default-features = false, optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
-zenavif-serialize = { version = "0.2.0", git = "https://github.com/imazen/zenavif", rev = "b9b89fd49d7f3173cf4bc79b7172b17546adac6e", optional = true }
+zenavif-serialize = { version = "0.2.0", optional = true }
 
 [dev-dependencies]
 # PNG decode for the real-image identity harness (examples/identity_run/
@@ -44,7 +44,7 @@ zengif = { version = "0.7.3", default-features = false, features = ["std"] }
 # Container parser for `tests/animation_e2e.rs`: the animated-AVIF assertions
 # parse the file this crate just wrote with an INDEPENDENT parser rather than
 # inspecting the encoder's own state. Dev-only.
-zenavif-parse = { version = "0.6.2", features = ["eager"] }
+zenavif-parse = { version = "0.7.0", features = ["eager"] }
 # MP4 demux for the `mp4_to_avif` example. `re_mp4` carries exactly ONE
 # `unsafe` in the whole crate (`CStr::from_bytes_with_nul_unchecked` in
 # `emsg.rs`, a box this path never parses); no MP4 parser on crates.io is

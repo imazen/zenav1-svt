@@ -9,7 +9,7 @@ of the SVT-AV1 encoder.
 - **`std`**: compatibility flag. The facade uses the standard library even
   with default features disabled. The supporting encoder and DSP crates can
   build without it.
-- **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize` (currently pinned to `zenavif-serialize 0.2.0` via git until published to crates.io).
+- **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize`.
 - **`__expert`**: exposes the raw frame-by-frame pipeline without a semver stability guarantee.
 - **`zencodec`**: apply shared `EncodeParams` from zencodec 0.2 to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still.
 - **`fallible-alloc`**: returns `EncodeError` instead of aborting on large plane/frame OOM.
