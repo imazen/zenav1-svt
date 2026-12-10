@@ -898,7 +898,7 @@ pub fn update_neighbor_samples_open_loop_recon(
     } else {
         bheight as usize
     };
-    assert!(above.len() >= n_w + 1 && left.len() >= n_h + 1);
+    assert!(above.len() > n_w && left.len() > n_h);
     unsafe {
         ref_update_neighbor_samples_open_loop_recon(
             use_trbl as u8,

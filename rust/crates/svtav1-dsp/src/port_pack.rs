@@ -95,7 +95,7 @@ pub fn pack_block(
 /// The port has one implementation, so this changes nothing about its output;
 /// it exists so a test can SAY which C arm a cell drives instead of assuming.
 pub fn pack2d_takes_simd_arm(width: usize, height: usize) -> bool {
-    width % 4 == 0 && height % 2 == 0
+    width.is_multiple_of(4) && height.is_multiple_of(2)
 }
 
 #[cfg(test)]

@@ -1,9 +1,11 @@
 # zenav1-svt-types
 
+This is an internal implementation crate of `zenav1-svt` with no semver
+stability guarantee. Depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt)
+for the supported API.
+
 This crate defines the core AV1 data and error types used by
 [`zenav1-svt`](https://crates.io/crates/zenav1-svt).
-
-Most users should depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt) directly rather than this internal workspace crate.
 
 ## Features
 

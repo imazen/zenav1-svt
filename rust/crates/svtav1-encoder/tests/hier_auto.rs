@@ -14,7 +14,7 @@ use svtav1_encoder::pipeline::EncodePipeline;
 use svtav1_encoder::port_picstruct::{HIERARCHICAL_LEVELS_AUTO, PredStructure};
 use svtav1_encoder::rate_control::{RcConfig, RcMode};
 
-fn pipe(w: u32, h: u32, preset: u8, mode: RcMode, intra_period: u32) -> EncodePipeline {
+fn pipe(w: u32, h: u32, preset: u8, mode: RcMode, intra_period: u32) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode,
         qp: 40,

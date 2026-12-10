@@ -502,7 +502,7 @@ pub fn write_temporal_delimiter() -> Vec<u8> {
 }
 
 /// A `show_existing_frame` packet (spec 5.9.2; C `entropy_coding.c:3308-3334`
-/// + `:3849-3907`) — the OBU_FRAME_HEADER a random-access stream emits at a
+/// and `:3849-3907`) — the OBU_FRAME_HEADER a random-access stream emits at a
 /// hidden picture's display position.
 ///
 /// C writes ONLY `show_existing_frame = 1` and the 3-bit

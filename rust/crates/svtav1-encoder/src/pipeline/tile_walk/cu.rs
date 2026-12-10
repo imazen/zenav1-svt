@@ -226,7 +226,7 @@ pub(super) fn encode_coding_unit(
         // regular arm (`sig_deriv_enc_dec_default`); a light-PD1
         // superblock's funnel-ctx site below overrides it with
         // that arm's row (`sig.rdoq.enabled`).
-        let mut enc_rdoq_enabled = c_quant.as_ref().map_or(false, |q| q.rdoq_level != 0);
+        let mut enc_rdoq_enabled = c_quant.as_ref().is_some_and(|q| q.rdoq_level != 0);
         let sb_result = if coded_lossless && !use_funnel {
             let tree = crate::pd0::lossless_tree(x0, y0, unit_size, w, h);
             crate::lossless_mono::encode_tree(
@@ -1763,64 +1763,65 @@ pub(super) fn encode_coding_unit(
     // has to code the normed levels. `enc_cul` chains the encode-pass
     // `cul` values (`ep_luma_dc_sign_level_coeff_na`) that the
     // re-quantize's RDOQ contexts read.
-    if let (Some(frame), Some(cul)) = (fun_frame.as_ref(), enc_cul.as_mut()) {
-        if use_funnel && bit_depth == 8 && frame.noise_norm_strength > 0 && !frame.cfg.bypass_encdec
-        {
-            if let Some(tree) = sb_result.tree.as_mut() {
-                let mut ep_rdoq = frame.rdoq;
-                ep_rdoq.enabled = sb_enc_rdoq;
-                // `av1_encode_loop`'s chroma arm — absent only on mono
-                // (no chroma sources/canvases exist there anyway).
-                let chroma = match (chroma_src, enc_cul_uv.as_mut()) {
-                    (Some((u_src, v_src)), Some((cb_cul, cr_cul))) => {
-                        let (u_recon, v_recon) = if let Some((enc_u, enc_v)) = enc_uv_recon {
-                            // Seed this SB with MD samples. Earlier SBs retain
-                            // their EncDec samples for prediction on this pass.
-                            let ss = frame.chroma_ss;
-                            let sb_cur_w = sb_size.min(w - sb_x0) >> ss;
-                            let sb_cur_h = sb_size.min(h - sb_y0) >> ss;
-                            let cx0 = sb_x0 >> ss;
-                            let cy0 = sb_y0 >> ss;
-                            for row in 0..sb_cur_h {
-                                let off = (cy0 + row) * cwid + cx0;
-                                enc_u[off..off + sb_cur_w]
-                                    .copy_from_slice(&fun_u_recon[off..off + sb_cur_w]);
-                                enc_v[off..off + sb_cur_w]
-                                    .copy_from_slice(&fun_v_recon[off..off + sb_cur_w]);
-                            }
-                            (enc_u, enc_v)
-                        } else {
-                            (&mut fun_u_recon[..], &mut fun_v_recon[..])
-                        };
-                        Some(crate::leaf_funnel::ChromaEnc {
-                            u_recon,
-                            v_recon,
-                            u_src,
-                            v_src,
-                            c_stride: cwid,
-                            cb_cul,
-                            cr_cul,
-                        })
+    if let (Some(frame), Some(cul)) = (fun_frame.as_ref(), enc_cul.as_mut())
+        && use_funnel
+        && bit_depth == 8
+        && frame.noise_norm_strength > 0
+        && !frame.cfg.bypass_encdec
+        && let Some(tree) = sb_result.tree.as_mut()
+    {
+        let mut ep_rdoq = frame.rdoq;
+        ep_rdoq.enabled = sb_enc_rdoq;
+        // `av1_encode_loop`'s chroma arm — absent only on mono
+        // (no chroma sources/canvases exist there anyway).
+        let chroma = match (chroma_src, enc_cul_uv.as_mut()) {
+            (Some((u_src, v_src)), Some((cb_cul, cr_cul))) => {
+                let (u_recon, v_recon) = if let Some((enc_u, enc_v)) = enc_uv_recon {
+                    // Seed this SB with MD samples. Earlier SBs retain
+                    // their EncDec samples for prediction on this pass.
+                    let ss = frame.chroma_ss;
+                    let sb_cur_w = sb_size.min(w - sb_x0) >> ss;
+                    let sb_cur_h = sb_size.min(h - sb_y0) >> ss;
+                    let cx0 = sb_x0 >> ss;
+                    let cy0 = sb_y0 >> ss;
+                    for row in 0..sb_cur_h {
+                        let off = (cy0 + row) * cwid + cx0;
+                        enc_u[off..off + sb_cur_w]
+                            .copy_from_slice(&fun_u_recon[off..off + sb_cur_w]);
+                        enc_v[off..off + sb_cur_w]
+                            .copy_from_slice(&fun_v_recon[off..off + sb_cur_w]);
                     }
-                    _ => None,
+                    (enc_u, enc_v)
+                } else {
+                    (&mut fun_u_recon[..], &mut fun_v_recon[..])
                 };
-                crate::leaf_funnel::encode_pass_luma_sb(
-                    tree,
-                    enc_recon,
-                    w,
-                    sb_input,
-                    in_stride,
-                    frame,
-                    fun_rates.as_deref().unwrap(),
-                    ep_rdoq,
-                    fun_ectx.as_ref().unwrap().tile_mi,
-                    cul,
-                    chroma,
-                    sb_x0,
-                    sb_y0,
-                )?;
+                Some(crate::leaf_funnel::ChromaEnc {
+                    u_recon,
+                    v_recon,
+                    u_src,
+                    v_src,
+                    c_stride: cwid,
+                    cb_cul,
+                    cr_cul,
+                })
             }
-        }
+            _ => None,
+        };
+        crate::leaf_funnel::encode_pass_luma_sb(
+            tree,
+            enc_recon,
+            w,
+            sb_input,
+            in_stride,
+            frame,
+            fun_rates.as_deref().unwrap(),
+            ep_rdoq,
+            fun_ectx.as_ref().unwrap().tile_mi,
+            cul,
+            chroma,
+            sb_x0,
+            sb_y0,
+        )?;
     }
 
     // Chain: evolve this SB's contexts by re-coding the decided

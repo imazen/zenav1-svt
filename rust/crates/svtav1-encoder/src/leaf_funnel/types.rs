@@ -862,10 +862,10 @@ impl LeafEval {
         // coefficients"; C sets it even on candidates whose stage evals
         // never won the skip-mode cost comparison.
         let mut inter = cand.inter;
-        if let Some(i) = inter.as_deref_mut() {
-            if i.skip_mode_allowed {
-                i.skip_mode |= !cand.block_has_coeff;
-            }
+        if let Some(i) = inter.as_deref_mut()
+            && i.skip_mode_allowed
+        {
+            i.skip_mode |= !cand.block_has_coeff;
         }
         LeafChoice {
             mode: cand.mode,

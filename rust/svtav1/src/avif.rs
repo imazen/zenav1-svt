@@ -7,7 +7,7 @@
 //! # Usage
 //!
 //! ```
-//! use svtav1::avif::AvifEncoder;
+//! use zenav1_svt::avif::AvifEncoder;
 //!
 //! let encoder = AvifEncoder::new()
 //!     .with_quality(80.0)
@@ -16,7 +16,7 @@
 //! // Encode a 16x16 grayscale image
 //! let pixels = vec![128u8; 16 * 16];
 //! let result = encoder.encode_y8(&pixels, 16, 16, 16).unwrap();
-//! assert!(!result.data.is_empty());
+//! assert!(!result.data().is_empty());
 //! ```
 
 /// Animated AVIF container encoding (requires Rust 1.93).
@@ -24,7 +24,8 @@
 #[path = "animation.rs"]
 pub mod animation;
 
-pub use crate::policy::{Effort, EncodingPolicy, ResolvedStillPolicy, Speed, StillSuitability};
+use crate::At;
+pub use crate::policy::{Effort, EncodingPolicy, Speed, StillSuitability};
 /// `__expert`: fixed per-plane chroma delta-q; see
 /// [`AvifEncoder::with_chroma_q_override`].
 #[cfg(feature = "__expert")]
@@ -45,6 +46,7 @@ pub use svtav1_encoder::tune::SvtTune;
 
 /// Chroma subsampling format for AVIF encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChromaSubsampling {
     /// 4:2:0 subsampling (most common for AVIF).
     Yuv420,
@@ -63,16 +65,16 @@ impl From<ChromaSubsampling> for zenpixels::ChromaSubsampling {
 }
 
 impl TryFrom<zenpixels::ChromaSubsampling> for ChromaSubsampling {
-    type Error = EncodeError;
+    type Error = At<EncodeError>;
 
     fn try_from(sub: zenpixels::ChromaSubsampling) -> Result<Self, Self::Error> {
         match sub {
             zenpixels::ChromaSubsampling::Yuv420 => Ok(Self::Yuv420),
             zenpixels::ChromaSubsampling::Yuv444 => Ok(Self::Yuv444),
-            _ => Err(EncodeError::UnsupportedConfig(
+            _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "only 4:2:0 and 4:4:4 ChromaSubsampling are supported on AvifEncoder \
                  (pass PlaneRole::Y monochrome directly to encode_y8/encode_planar)",
-            )),
+            ))),
         }
     }
 }
@@ -87,21 +89,98 @@ pub enum StillInputFormat {
     Yuv444,
 }
 
-/// Result of encoding a still image to AV1.
+/// Encoded still image as raw AV1 OBUs.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct EncodedAvif {
     /// AV1 bitstream (OBU sequence).
-    pub data: Vec<u8>,
+    data: Vec<u8>,
     /// Image width in pixels.
-    pub width: u32,
+    width: u32,
     /// Image height in pixels.
-    pub height: u32,
+    height: u32,
     /// Bit depth of the encoded image.
-    pub bit_depth: u8,
+    bit_depth: u8,
+}
+
+impl EncodedAvif {
+    /// Borrow the raw AV1 OBU sequence.
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Consume the image and return the raw AV1 OBU sequence.
+    pub fn into_data(self) -> Vec<u8> {
+        self.data
+    }
+
+    /// Width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Encoded sample depth.
+    pub fn bit_depth(&self) -> u8 {
+        self.bit_depth
+    }
+}
+
+/// Resolved search policy. Full pixel/config identity is the wrapper's concern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ResolvedStillPolicy {
+    version: u32,
+    /// None preserves the legacy constructor contract.
+    policy: Option<EncodingPolicy>,
+    reference: SvtReference,
+    requested_speed: Speed,
+    requested_effort: Option<Effort>,
+    native_preset: NativePreset,
+    enhancements: ZenEnhancements,
+    suitability: StillSuitability,
+}
+
+impl ResolvedStillPolicy {
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    pub fn policy(&self) -> Option<EncodingPolicy> {
+        self.policy
+    }
+
+    pub fn reference(&self) -> SvtReference {
+        self.reference
+    }
+
+    pub fn requested_speed(&self) -> Speed {
+        self.requested_speed
+    }
+
+    pub fn requested_effort(&self) -> Option<Effort> {
+        self.requested_effort
+    }
+
+    pub fn native_preset(&self) -> NativePreset {
+        self.native_preset
+    }
+
+    pub fn enhancements(&self) -> ZenEnhancements {
+        self.enhancements
+    }
+
+    pub fn suitability(&self) -> StillSuitability {
+        self.suitability
+    }
 }
 
 /// Errors that can occur during AVIF encoding.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum EncodeError {
     /// Image dimensions are invalid (zero, too large, or not aligned).
@@ -118,14 +197,31 @@ pub enum EncodeError {
         /// Rejected quality value.
         quality: f32,
     },
-    /// Encoding failed with a description.
-    EncodeFailed(String),
+    /// Effort must be finite and between 0.0 and 1.0 inclusive.
+    InvalidEffort {
+        /// Rejected effort value.
+        value: f32,
+    },
+    /// An input pixel buffer or view is invalid.
+    Buffer(zenpixels::BufferError),
+    /// A pixel or plane layout is invalid.
+    Layout(zenpixels::LayoutError),
+    /// The AV1 pipeline failed.
+    Pipeline(svtav1_types::EncodeError),
+    /// AVIF container serialization failed.
+    #[cfg(feature = "avif-container")]
+    Mux(zenavif_serialize::SerializeError),
+    /// The AV1 encoder did not emit a sequence header.
+    #[cfg(feature = "avif-container")]
+    MissingSequenceHeader,
+    /// A shared encoder parameter is invalid or unsupported.
+    #[cfg(feature = "zencodec")]
+    Params(zencodec::encode::EncodeParamsError),
     /// A builder knob was set that this encoder records but does not consume,
     /// where ignoring it would silently emit output the caller did not ask for
     /// (see `AvifEncoder::validate_inert_knobs`).
     UnsupportedConfig(&'static str),
-    /// The cooperative stop token installed via [`AvifEncoder::with_stop`] /
-    /// [`AvifEncoder::with_timeout`] fired mid-encode. The payload keeps
+    /// A borrowed or owned cooperative stop fired during the call. The payload keeps
     /// `TimedOut` distinguishable from an explicit `Cancelled` — the
     /// difference between "the caller's budget expired" and "the caller
     /// aborted", which a watchdog needs to name a wedged encode.
@@ -145,12 +241,54 @@ impl core::fmt::Display for EncodeError {
             Self::InvalidQuality { quality } => {
                 write!(f, "Quality must be between 1.0 and 100.0; got {quality}")
             }
-            Self::EncodeFailed(msg) => write!(f, "Encode failed: {msg}"),
+            Self::InvalidEffort { value } => {
+                write!(f, "Effort must be finite and in 0..=1; got {value}")
+            }
+            Self::Buffer(error) => error.fmt(f),
+            Self::Layout(error) => error.fmt(f),
+            Self::Pipeline(error) => error.fmt(f),
+            #[cfg(feature = "avif-container")]
+            Self::Mux(error) => error.fmt(f),
+            #[cfg(feature = "avif-container")]
+            Self::MissingSequenceHeader => {
+                f.write_str("AV1 encoder did not emit a sequence header")
+            }
+            #[cfg(feature = "zencodec")]
+            Self::Params(error) => error.fmt(f),
         }
     }
 }
 
-impl core::error::Error for EncodeError {}
+impl core::error::Error for EncodeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Buffer(error) => Some(error),
+            Self::Layout(error) => Some(error),
+            Self::Pipeline(error) => Some(error),
+            #[cfg(feature = "avif-container")]
+            Self::Mux(error) => Some(error),
+            #[cfg(feature = "zencodec")]
+            Self::Params(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "avif-container")]
+pub(crate) fn buffer_error(error: At<zenpixels::BufferError>) -> At<EncodeError> {
+    error
+        .map_error(EncodeError::Buffer)
+        .at()
+        .at_crate(crate::at_crate_info())
+}
+
+#[cfg(feature = "avif-container")]
+pub(crate) fn mux_error(error: At<zenavif_serialize::SerializeError>) -> At<EncodeError> {
+    error
+        .map_error(EncodeError::Mux)
+        .at()
+        .at_crate(crate::at_crate_info())
+}
 
 /// AVIF still-image encoder using zenav1-svt as the AV1 backend.
 ///
@@ -397,7 +535,7 @@ impl AvifEncoder {
     ///   `Speed::RESEARCH`)
     ///
     /// ```
-    /// use svtav1::avif::{AvifEncoder, NativePreset, Speed};
+    /// use zenav1_svt::avif::{AvifEncoder, NativePreset, Speed};
     /// let enc = AvifEncoder::new().with_speed(NativePreset::RESEARCH);
     /// assert_eq!(enc.resolved_native_preset().value(), -1);
     /// assert_eq!(enc.with_speed(6).resolved_native_preset().value(), 7);
@@ -424,7 +562,7 @@ impl AvifEncoder {
     }
 
     /// Query effective policy and calibration availability without encoding.
-    pub fn resolve_still_policy(&self) -> Result<ResolvedStillPolicy, EncodeError> {
+    pub fn resolve_still_policy(&self) -> Result<ResolvedStillPolicy, At<EncodeError>> {
         self.validate_configuration()?;
         Ok(ResolvedStillPolicy {
             version: 1,
@@ -439,7 +577,7 @@ impl AvifEncoder {
     }
 
     /// Select a pinned C source. The default is Mainline431 (pristine v4.3.1).
-    /// Mainline431 uses pristine chroma ranking and refuses monochrome output.
+    /// Mainline431 uses pristine chroma ranking. SVT parity policy is limited to color.
     /// This selects decisions, not a certification of all-setting parity.
     pub fn with_reference(mut self, reference: SvtReference) -> Self {
         self.reference = reference;
@@ -666,7 +804,11 @@ impl AvifEncoder {
     ///
     /// Every live builder knob is applied here, once, so the mono and 4:2:0
     /// entry points cannot drift apart in what they honour.
-    fn build_pipeline(&self, width: u32, height: u32) -> svtav1_encoder::pipeline::EncodePipeline {
+    fn build_pipeline<'stop>(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> svtav1_encoder::pipeline::EncodePipeline<'stop> {
         // A still is its own key frame: intra_period 1 makes every submitted
         // picture a KEY frame, which is what a single image and an all-intra
         // sequence both want.
@@ -684,12 +826,12 @@ impl AvifEncoder {
     /// Hierarchical levels stay 0 — a flat low-delay-P GOP is the only
     /// structure this port's reference-buffer table fills, and
     /// `gop_config_error` refuses anything else rather than guessing.
-    fn build_pipeline_gop(
+    fn build_pipeline_gop<'stop>(
         &self,
         width: u32,
         height: u32,
         intra_period: u32,
-    ) -> svtav1_encoder::pipeline::EncodePipeline {
+    ) -> svtav1_encoder::pipeline::EncodePipeline<'stop> {
         let rc_config = svtav1_encoder::rate_control::RcConfig {
             mode: svtav1_encoder::rate_control::RcMode::Cqp,
             // `with_lossless(true)` IS QP 0 in AV1 (spec 5.9.12
@@ -794,7 +936,7 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         stride: u32,
-    ) -> Result<EncodedAvif, EncodeError> {
+    ) -> Result<EncodedAvif, At<EncodeError>> {
         self.validate_dimensions(pixels.len(), width, height, stride)?;
         self.validate_configuration_for_input(width, height, StillInputFormat::Monochrome)?;
 
@@ -831,7 +973,7 @@ impl AvifEncoder {
         // mistake into a process abort inside a Result-returning API.
         let bitstream = pipeline
             .try_encode_frame(&src, w)
-            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+            .map_err(Self::from_pipeline_error)?;
 
         Ok(EncodedAvif {
             data: bitstream,
@@ -852,9 +994,9 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         stride: u32,
-    ) -> Result<Vec<u8>, EncodeError> {
+    ) -> Result<Vec<u8>, At<EncodeError>> {
         let result = self.encode_y8(pixels, width, height, stride)?;
-        Ok(result.data)
+        Ok(result.into_data())
     }
 
     /// Encode a YUV 4:2:0 image into ONE real AV1 bitstream with tightly packed
@@ -875,7 +1017,7 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         y_stride: u32,
-    ) -> Result<EncodedAvif, EncodeError> {
+    ) -> Result<EncodedAvif, At<EncodeError>> {
         let chroma_w = width.div_ceil(2);
         self.encode_yuv420_strided(y, y_stride, u, chroma_w, v, chroma_w, width, height)
     }
@@ -894,7 +1036,7 @@ impl AvifEncoder {
         v_stride: u32,
         width: u32,
         height: u32,
-    ) -> Result<EncodedAvif, EncodeError> {
+    ) -> Result<EncodedAvif, At<EncodeError>> {
         self.validate_dimensions(y.len(), width, height, y_stride)?;
 
         let chroma_w = width.div_ceil(2);
@@ -914,7 +1056,7 @@ impl AvifEncoder {
                 v,
                 v_stride as usize,
             )
-            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+            .map_err(Self::from_pipeline_error)?;
 
         Ok(EncodedAvif {
             data: bitstream,
@@ -936,15 +1078,15 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         strides: [u32; 3],
-    ) -> Result<EncodedAvif, EncodeError> {
+    ) -> Result<EncodedAvif, At<EncodeError>> {
         for (plane, stride) in planes.iter().zip(strides) {
             self.validate_dimensions(plane.len(), width, height, stride)?;
         }
         self.validate_configuration_for_input(width, height, StillInputFormat::Yuv444)?;
         if self.bit_depth != 8 {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB for 10-bit 4:4:4",
-            ));
+            )));
         }
         let mut pipeline = self
             .build_pipeline(width, height)
@@ -958,13 +1100,18 @@ impl AvifEncoder {
                 planes[2],
                 strides[2] as usize,
             )
-            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+            .map_err(Self::from_pipeline_error)?;
         Ok(EncodedAvif {
             data,
             width,
             height,
             bit_depth: self.bit_depth,
         })
+    }
+
+    #[cfg(feature = "avif-container")]
+    pub(crate) fn packed_stop<'a>(&'a self, stop: &'a dyn enough::Stop) -> impl enough::Stop + 'a {
+        almost_enough::OrStop::new(self.stop.as_ref(), stop)
     }
 
     /// Encode a still image from a borrowed [`zenpixels::PlanarView`].
@@ -990,16 +1137,28 @@ impl AvifEncoder {
     pub fn encode_planar(
         &self,
         view: &zenpixels::PlanarView<'_>,
-    ) -> Result<EncodedAvif, EncodeError> {
+    ) -> Result<EncodedAvif, At<EncodeError>> {
+        self.encode_planar_with_stop(view, &enough::Unstoppable)
+    }
+
+    /// Encode borrowed planes to raw AV1 OBUs, polling a call-scoped stop.
+    ///
+    /// Either this stop or an owned stop installed with [`Self::with_stop`]
+    /// can end the encode. The stop need only live for this call.
+    pub fn encode_planar_with_stop(
+        &self,
+        view: &zenpixels::PlanarView<'_>,
+        stop: &dyn enough::Stop,
+    ) -> Result<EncodedAvif, At<EncodeError>> {
         use svtav1_types::chroma::ChromaFormat;
         use zenpixels::PlaneRole;
 
         let planes = view.planes();
         if planes.iter().any(|p| p.format().role() == PlaneRole::Alpha) {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "encode_planar emits one raw AV1 bitstream and cannot carry PlaneRole::Alpha \
                  (encode alpha separately with encode_y8/encode_planar or use encode_animation_planar)",
-            ));
+            )));
         }
 
         let (input_format, chroma_format) = match planes.len() {
@@ -1015,9 +1174,9 @@ impl AvifEncoder {
                     (2, 2) => (StillInputFormat::Yuv420, ChromaFormat::Yuv420),
                     (1, 1) => (StillInputFormat::Yuv444, ChromaFormat::Yuv444),
                     _ => {
-                        return Err(EncodeError::UnsupportedConfig(
+                        return Err(whereat::at!(EncodeError::UnsupportedConfig(
                             "AvifEncoder::encode_planar supports 4:2:0 or 4:4:4 chroma subsampling only",
-                        ));
+                        )));
                     }
                 }
             }
@@ -1028,9 +1187,9 @@ impl AvifEncoder {
                 (StillInputFormat::Yuv444, ChromaFormat::Yuv444)
             }
             _ => {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "PlanarView must contain [Y], [Y, Cb, Cr], or [R, G, B]",
-                ));
+                )));
             }
         };
 
@@ -1042,6 +1201,7 @@ impl AvifEncoder {
 
         let mut pipeline = self
             .build_pipeline(width, height)
+            .with_borrowed_stop(stop)
             .with_cicp(cicp)
             .with_chroma_format(match chroma_format {
                 ChromaFormat::Yuv400 => None,
@@ -1049,7 +1209,7 @@ impl AvifEncoder {
             });
         let bitstream = pipeline
             .try_encode_planar(view)
-            .map_err(|e| Self::from_pipeline_error(e.error(), || e.to_string()))?;
+            .map_err(Self::from_pipeline_error)?;
 
         Ok(EncodedAvif {
             data: bitstream,
@@ -1090,35 +1250,35 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         stride: u32,
-    ) -> Result<(), EncodeError> {
+    ) -> Result<(), At<EncodeError>> {
         if width == 0 || height == 0 {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "width and height must both be non-zero",
-            });
+            }));
         }
         if stride < width {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "stride is smaller than the width (rows would overlap)",
-            });
+            }));
         }
         let needed = ((height - 1) as usize)
             .checked_mul(stride as usize)
             .and_then(|n| n.checked_add(width as usize))
-            .ok_or(EncodeError::InvalidDimensions {
+            .ok_or(whereat::at!(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "strided pixel buffer size overflows usize",
-            })?;
+            }))?;
         if buf_len < needed {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "pixel buffer is shorter than (height - 1) * stride + width",
-            });
+            }));
         }
         Ok(())
     }
@@ -1128,65 +1288,54 @@ impl AvifEncoder {
         chroma_w: u32,
         chroma_h: u32,
         stride: u32,
-    ) -> Result<(), EncodeError> {
+    ) -> Result<(), At<EncodeError>> {
         if stride < chroma_w {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: chroma_w,
                 height: chroma_h,
                 reason: "chroma stride is smaller than chroma plane width",
-            });
+            }));
         }
         let needed = ((chroma_h - 1) as usize)
             .checked_mul(stride as usize)
             .and_then(|n| n.checked_add(chroma_w as usize))
-            .ok_or(EncodeError::InvalidDimensions {
+            .ok_or(whereat::at!(EncodeError::InvalidDimensions {
                 width: chroma_w,
                 height: chroma_h,
                 reason: "strided chroma plane size overflows usize",
-            })?;
+            }))?;
         if buf_len < needed {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: chroma_w,
                 height: chroma_h,
                 reason: "chroma plane is shorter than (chroma_h - 1) * stride + chroma_w",
-            });
+            }));
         }
         Ok(())
     }
 
     /// Map a pipeline error onto this crate's error enum, PRESERVING the
     /// category.
-    ///
-    /// The category is not cosmetic: the zenavif seam maps these onto
-    /// `zencodec::ErrorCategory`, where an unsupported *request* and an
-    /// internal *failure* mean different things to a caller (retry with other
-    /// parameters vs. report a bug). Flattening everything to `EncodeFailed`
-    /// would tell the seam every refusal was an internal fault.
-    /// Takes the error KIND plus its already-rendered display string, rather
-    /// than the `whereat::At<_>` wrapper, so this crate needs no `whereat`
-    /// dependency just to name a parameter type.
-    fn from_pipeline_error(
-        kind: &svtav1_encoder::EncodeError,
-        rendered: impl FnOnce() -> String,
-    ) -> EncodeError {
-        match kind {
-            svtav1_encoder::EncodeError::UnsupportedConfig(what) => {
-                EncodeError::UnsupportedConfig(what)
-            }
-            svtav1_encoder::EncodeError::InvalidDimensions {
-                width,
-                height,
-                reason,
-            } => EncodeError::InvalidDimensions {
-                width: *width,
-                height: *height,
-                reason,
-            },
-            svtav1_encoder::EncodeError::Cancelled(reason) => EncodeError::Cancelled(*reason),
-            // Allocation failure carries runtime detail worth surfacing
-            // verbatim; `#[non_exhaustive]` keeps this wildcard.
-            _ => EncodeError::EncodeFailed(rendered()),
-        }
+    fn from_pipeline_error(error: At<svtav1_types::EncodeError>) -> At<EncodeError> {
+        use svtav1_types::EncodeError as PipelineError;
+        error
+            .map_error(|kind| match kind {
+                PipelineError::UnsupportedConfig(why) => EncodeError::UnsupportedConfig(why),
+                PipelineError::InvalidDimensions {
+                    width,
+                    height,
+                    reason,
+                } => EncodeError::InvalidDimensions {
+                    width,
+                    height,
+                    reason,
+                },
+                PipelineError::Cancelled(reason) => EncodeError::Cancelled(reason),
+                PipelineError::Buffer(error) => EncodeError::Buffer(error),
+                other => EncodeError::Pipeline(other),
+            })
+            .at()
+            .at_crate(crate::at_crate_info())
     }
 
     /// Query still-image configuration support without encoding or allocating
@@ -1199,7 +1348,7 @@ impl AvifEncoder {
         width: u32,
         height: u32,
         format: StillInputFormat,
-    ) -> Result<(), EncodeError> {
+    ) -> Result<(), At<EncodeError>> {
         self.validate_configuration()?;
         // The same overflow/geometry guard used by actual raw-plane entry points.
         self.validate_dimensions(usize::MAX, width, height, width)?;
@@ -1207,29 +1356,29 @@ impl AvifEncoder {
             && (format == StillInputFormat::Yuv444)
                 != (self.chroma_subsampling == ChromaSubsampling::Yuv444)
         {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "raw input format must match the configured chroma subsampling",
-            ));
+            )));
         }
         if format == StillInputFormat::Monochrome {
             // Monochrome is a Rust extension with no C claim; the reference
             // still selects which C decisions its shared parts follow. Only
             // the parity policy, which promises C's envelope, refuses it.
             if matches!(self.policy, Some(EncodingPolicy::SvtParity(_))) {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension",
-                ));
+                )));
             }
             if self.tune == SvtTune::Vmaf {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "tune 5 (VMAF) still extension requires 8-bit color input (C refuses \
                      monochrome and all-intra tune 5, enc_settings.c:656) [C: rejects]",
-                ));
+                )));
             }
             if self.film_grain.enabled() {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "C film grain requires 8/10-bit 4:2:0",
-                ));
+                )));
             }
             self.enhancements
                 .validate(
@@ -1238,49 +1387,48 @@ impl AvifEncoder {
                     false,
                     self.bit_depth,
                 )
-                .map_err(EncodeError::UnsupportedConfig)?;
+                .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         }
         Ok(())
     }
 
-    pub fn validate_configuration(&self) -> Result<(), EncodeError> {
+    pub fn validate_configuration(&self) -> Result<(), At<EncodeError>> {
         if let Some(EncodingPolicy::SvtParity(reference)) = self.policy {
             if self.reference != reference {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "parity policy conflicts with selected reference",
-                ));
+                )));
             }
             if !self.enhancements.is_empty() {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity forbids Zen enhancements",
-                ));
+                )));
             }
             if self.tune == SvtTune::Vmaf {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656]",
-                ));
+                )));
             }
         }
         if self.tune == SvtTune::Vmaf && self.bit_depth != 8 {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "tune 5 (VMAF) still extension requires 8-bit input (C refuses \
                  all-intra tune 5 at every depth, enc_settings.c:656) [C: rejects]",
-            ));
+            )));
         }
         self.validate_quality()?;
-        self.film_grain
-            .validate()
-            .map_err(EncodeError::UnsupportedConfig)?;
+        svtav1_encoder::film_grain_config::validate_config(&self.film_grain)
+            .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         // The same resolved config the encode will use.
         self.reference
             .validate_hdr_config(&self.resolved_hdr())
-            .map_err(EncodeError::UnsupportedConfig)?;
+            .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         if self.reference == SvtReference::Mainline431 && self.resolved_native_preset().value() < -1
         {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "native preset is outside Mainline431's validated range -1..=13 \
                  [C: EncoderMode must be in -1..=13]",
-            ));
+            )));
         }
         self.enhancements
             .validate(
@@ -1289,25 +1437,25 @@ impl AvifEncoder {
                 self.chroma_subsampling == ChromaSubsampling::Yuv420,
                 self.bit_depth,
             )
-            .map_err(EncodeError::UnsupportedConfig)?;
+            .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         self.validate_inert_knobs(true)
     }
 
     /// Validate quality range.
     /// Quality and speed are range-checked here, not clamped by their
     /// setters, so an out-of-range value is an error the caller sees.
-    fn validate_quality(&self) -> Result<(), EncodeError> {
+    fn validate_quality(&self) -> Result<(), At<EncodeError>> {
         if !(1.0..=100.0).contains(&self.quality) {
-            return Err(EncodeError::InvalidQuality {
+            return Err(whereat::at!(EncodeError::InvalidQuality {
                 quality: self.quality,
-            });
+            }));
         }
         if let Speed::Avif(s) = self.speed
             && !(1..=10).contains(&s)
         {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "speed must be between 1 and 10 (use Speed::Preset for SVT-AV1's native preset scale)",
-            ));
+            )));
         }
         Ok(())
     }
@@ -1329,20 +1477,20 @@ impl AvifEncoder {
     /// affect execution solely where frame geometry already forces tiles.
     ///
     /// Format-independent checks; capability guards remain in the pipeline.
-    fn validate_inert_knobs(&self, _chroma_420: bool) -> Result<(), EncodeError> {
+    fn validate_inert_knobs(&self, _chroma_420: bool) -> Result<(), At<EncodeError>> {
         if !matches!(self.bit_depth, 8 | 10) {
-            return Err(EncodeError::UnsupportedConfig(
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init)",
-            ));
+            )));
         }
         if self.chroma_subsampling == ChromaSubsampling::Yuv444 {
             if matches!(
                 self.policy,
                 Some(EncodingPolicy::SvtParity(SvtReference::Mainline431))
             ) {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen",
-                ));
+                )));
             }
             if self.bit_depth == 10 {
                 let hdr = self.resolved_hdr();
@@ -1351,15 +1499,15 @@ impl AvifEncoder {
                     || hdr.hbd_mds == 0
                     || (preset > 8 && !self.lossless)
                 {
-                    return Err(EncodeError::UnsupportedConfig(
+                    return Err(whereat::at!(EncodeError::UnsupportedConfig(
                         "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless",
-                    ));
+                    )));
                 }
             }
             if self.film_grain.enabled() {
-                return Err(EncodeError::UnsupportedConfig(
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "C film grain requires 8/10-bit 4:2:0",
-                ));
+                )));
             }
         }
         Ok(())

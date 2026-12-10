@@ -9,37 +9,70 @@
 
 ## summary
 #
+#   pub modules                                 1
 #   inherent methods                            5
-#   re-exports                                  6
+#   re-exports                                 34
 #   trait roster entries (type × trait)        11
 #
 # per-module pub lines:
-#   svtav1                           11
+#   (root)                            6
+#   avif                              5
+#   pipeline                         28
+#   policy                            1
 
-## items (11 lines)
+## items (40 lines)
 
-pub fn svtav1::avif::AvifEncoder::with_chroma_q_override(self, i8, i8) -> Self
-pub fn svtav1::avif::SvtEncodeParams::assert_fields_are_eq(&self)
-pub fn svtav1::avif::animation::AnimationTiming::assert_fields_are_eq(&self)
-pub fn svtav1::avif::animation::Keyframes::assert_fields_are_eq(&self)
-pub fn svtav1::policy::EncodingPolicy::assert_fields_are_eq(&self)
-pub use svtav1::avif::ChromaQOverride
-pub use svtav1::dsp
-pub use svtav1::encoder
-pub use svtav1::entropy
-pub use svtav1::tables
-pub use svtav1::types
+pub fn avif::AvifEncoder::with_chroma_q_override(self, i8, i8) -> Self
+pub fn avif::SvtEncodeParams::assert_fields_are_eq(&self)
+pub fn avif::animation::AnimationTiming::assert_fields_are_eq(&self)
+pub fn avif::animation::Keyframes::assert_fields_are_eq(&self)
+pub fn policy::EncodingPolicy::assert_fields_are_eq(&self)
+pub mod pipeline
+pub use avif::ChromaQOverride
+pub use dsp
+pub use encoder
+pub use entropy
+pub use pipeline::BitPacking
+pub use pipeline::ChromaFormat
+pub use pipeline::ChromaSiting
+pub use pipeline::Cicp
+pub use pipeline::ColorDescription
+pub use pipeline::EncodeError
+pub use pipeline::EncodePipeline
+pub use pipeline::EncodeResult
+pub use pipeline::FilmGrainConfig
+pub use pipeline::FilmGrainParams
+pub use pipeline::ForkConfig
+pub use pipeline::HdrForkConfig
+pub use pipeline::MatrixCoefficients
+pub use pipeline::MetadataType
+pub use pipeline::OwnedMetadata
+pub use pipeline::PixelView
+pub use pipeline::PlanarView
+pub use pipeline::PlaneFormat
+pub use pipeline::PlaneRole
+pub use pipeline::PlaneView
+pub use pipeline::RcConfig
+pub use pipeline::RcMode
+pub use pipeline::SampleStride
+pub use pipeline::SampleType
+pub use pipeline::SignalRange
+pub use pipeline::SvtHdrMode
+pub use pipeline::SvtReference
+pub use pipeline::compute_seq_level_idx
+pub use tables
+pub use types
 
 ## trait impls (11 types)
 
-svtav1::avif::ChromaSubsampling: TrivialClone
-svtav1::avif::StillInputFormat: TrivialClone
-svtav1::avif::SvtEncodeParams: TrivialClone
-svtav1::avif::animation::AnimationTiming: TrivialClone
-svtav1::avif::animation::Keyframes: TrivialClone
-svtav1::policy::Effort: TrivialClone
-svtav1::policy::EncodingPolicy: TrivialClone
-svtav1::policy::ResolvedStillPolicy: TrivialClone
-svtav1::policy::Speed: TrivialClone
-svtav1::policy::StillSuitability: TrivialClone
-svtav1::rgba::RgbaFrame<'a>: TrivialClone
+avif::ChromaSubsampling: TrivialClone
+avif::ResolvedStillPolicy: TrivialClone
+avif::StillInputFormat: TrivialClone
+avif::SvtEncodeParams: TrivialClone
+avif::animation::AnimationTiming: TrivialClone
+avif::animation::Keyframes: TrivialClone
+policy::Effort: TrivialClone
+policy::EncodingPolicy: TrivialClone
+policy::Speed: TrivialClone
+policy::StillSuitability: TrivialClone
+rgba::RgbaFrame<'a>: TrivialClone

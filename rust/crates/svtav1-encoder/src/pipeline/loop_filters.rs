@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn collect_dlf_refs(
         &self,
@@ -42,7 +42,7 @@ impl EncodePipeline {
         chroma: Option<(&[u8], &[u8])>,
         hbd_source: &Option<HbdSource>,
         hbd_used: &mut bool,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         w: usize,
         h: usize,
         filter_chroma: bool,
@@ -166,7 +166,7 @@ impl EncodePipeline {
         chroma: Option<(&[u8], &[u8])>,
         hbd_source: &Option<HbdSource>,
         hbd_used: &mut bool,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         w: usize,
         h: usize,
         filter_chroma: bool,
@@ -399,7 +399,7 @@ impl EncodePipeline {
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn build_dlf_pick_inputs<'a>(
         &self,
@@ -413,7 +413,7 @@ impl EncodePipeline {
         dlf_refs: &'a [crate::dlf_arm::RefDlfState],
         dlf_avg_me_sad: u32,
     ) -> crate::dlf_arm::DlfPickInputs<'a> {
-        let dlf_pick_inputs = crate::dlf_arm::DlfPickInputs {
+        crate::dlf_arm::DlfPickInputs {
             ctrls: dlf_ctrls,
             frame_type_is_key: is_key,
             // `pcs->slice_type == I_SLICE`. This port has no intra-only
@@ -433,12 +433,11 @@ impl EncodePipeline {
             hierarchical_levels: frame_hier,
             temporal_layer_index: dlf_temporal_layer_index,
             input_resolution: dlf_resolution,
-            refs: &dlf_refs,
+            refs: dlf_refs,
             avg_me_sad: dlf_avg_me_sad,
             base_qindex,
             bit_depth: self.bit_depth,
-        };
-        dlf_pick_inputs
+        }
     }
 
     #[inline(always)]
@@ -450,9 +449,9 @@ impl EncodePipeline {
         dlf_is_base: bool,
         seq_cdef_level: u8,
     ) -> u8 {
-        let cdef_level = if is_single_frame {
+        if is_single_frame {
             crate::port_enc_mode_config::cdef_search::cdef_search_level_allintra(
-                self.speed_config.preset as i8,
+                self.speed_config.preset,
                 CDEF_FAST_DECODE,
                 dlf_resolution,
                 seq_cdef_level,
@@ -464,13 +463,12 @@ impl EncodePipeline {
             // every KEY frame is — NOT the `frame_is_boosted` one the controls
             // table below uses.
             crate::port_enc_mode_config::cdef_search::cdef_search_level_default(
-                self.speed_config.preset as i8,
+                self.speed_config.preset,
                 dlf_is_base,
                 seq_cdef_level,
                 sc_derivation.allow_intrabc,
                 crate::port_enc_mode_config::cdef_search::CONFIG_DEFAULT,
             )
-        };
-        cdef_level
+        }
     }
 }

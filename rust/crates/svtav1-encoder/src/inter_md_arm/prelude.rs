@@ -90,7 +90,7 @@ pub fn block_prelude<'a>(
     let mut ref_mv_count = [0u8; crate::inter_mvp::MODE_CTX_REF_FRAMES];
     // C's `ctx->sb64_sq_no4xn_geom` is set in the MD block setup, so it is a
     // property of THIS block, not of the picture.
-    let mvp_env = f.mvp_env.for_block(f.sb_size, b.bw as usize, b.bh as usize);
+    let mvp_env = f.mvp_env.for_block(f.sb_size, b.bw, b.bh);
     // --- C's ME candidate array for this block, verbatim: the injectors
     //     read each candidate's own `direction` and resolve it to a
     //     reference frame (`mode_decision.c:2320-2326`), and
@@ -484,7 +484,7 @@ pub fn build_inter_candidates(
         // C `ctx->shut_fast_rate` — false on both lanes this reaches
         // (enc_mode_config.c:7565 light / :7908 regular), read off the sig
         // anyway so the transcription survives a level that sets it.
-        shut_fast_rate: light.map_or(false, |s| s.shut_fast_rate),
+        shut_fast_rate: light.is_some_and(|s| s.shut_fast_rate),
         // C `ctx->approx_inter_rate` — the regular arm writes it from
         // `pcs->approx_inter_rate` (`sig_deriv_enc_dec_default`,
         // enc_mode_config.c:7906); the light-PD1 arm's `MAX(1, ·)` differs
@@ -581,7 +581,7 @@ pub fn build_inter_candidates(
         // C `ctx->new_nearest_injection` — 1 in both sig derivations this
         // lane reaches (enc_mode_config.c:7570/:7848/:7965); the light sig's
         // copy reads here so a level that clears it stays reachable.
-        new_nearest_injection: light.map_or(true, |s| s.new_nearest_injection != 0),
+        new_nearest_injection: light.is_none_or(|s| s.new_nearest_injection != 0),
         // C `ctx->new_nearest_near_comb_injection` — `pcs`'s level copied
         // by both default sig derivations (enc_mode_config.c:7849/:7966);
         // the light-PD1 derivation forces it 0 (:8079) but this lane's

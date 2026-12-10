@@ -173,18 +173,18 @@ pub(super) fn predict_txb(
         } else {
             128
         };
-        above_c[1..].copy_from_slice(&above);
-        ip::predict_filter_intra(dst, w, &above_c, &left, w, h, fi_mode);
+        above_c[1..].copy_from_slice(above);
+        ip::predict_filter_intra(dst, w, &above_c, left, w, h, fi_mode);
         return;
     }
     match mode {
-        0 => ip::predict_dc(dst, w, &above, &left, w, h, has_above, has_left),
-        1 => ip::predict_v(dst, w, &above, w, h),
-        2 => ip::predict_h(dst, w, &left, w, h),
-        9 => ip::predict_smooth(dst, w, &above, &left, w, h),
-        10 => ip::predict_smooth_v(dst, w, &above, &left, h, h, w),
-        11 => ip::predict_smooth_h(dst, w, &above, &left, w, h),
-        12 => ip::predict_paeth(dst, w, &above, &left, top_left, w, h),
+        0 => ip::predict_dc(dst, w, above, left, w, h, has_above, has_left),
+        1 => ip::predict_v(dst, w, above, w, h),
+        2 => ip::predict_h(dst, w, left, w, h),
+        9 => ip::predict_smooth(dst, w, above, left, w, h),
+        10 => ip::predict_smooth_v(dst, w, above, left, h, h, w),
+        11 => ip::predict_smooth_h(dst, w, above, left, w, h),
+        12 => ip::predict_paeth(dst, w, above, left, top_left, w, h),
         m => unreachable!("funnel mode {m}"),
     }
 }

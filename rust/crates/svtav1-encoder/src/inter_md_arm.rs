@@ -226,7 +226,7 @@ pub struct InterMdFrame<'a> {
     /// `svt_aom_sig_deriv_enc_dec_*` assigns to `ctx->global_mv_injection`
     /// (enc_mode_config.c:7847/:7964). 0 on every level-0 preset (enc_mode
     /// > M4), where `svt_aom_inject_inter_candidates` skips
-    /// `inject_global_candidates` entirely.
+    /// > `inject_global_candidates` entirely.
     pub gm_enabled: bool,
     /// C `pcs->inter_compound_mode` (`get_inter_compound_level`,
     /// enc_mode_config.c:8757) — the level `set_inter_comp_controls`

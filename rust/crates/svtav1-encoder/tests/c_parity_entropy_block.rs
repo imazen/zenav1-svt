@@ -75,8 +75,8 @@ fn c_parity_set_mi_row_col() {
                 // the encoder produces, which is the trap
                 // WORKING-ON-THIS §5 records as "bound a generator by what
                 // the PRODUCER can produce".
-                let step_r = bh.min(4).max(1);
-                let step_c = bw.min(4).max(1);
+                let step_r = bh.clamp(1, 4);
+                let step_c = bw.clamp(1, 4);
                 let mut mi_row = tile_r;
                 while mi_row < mi_rows {
                     let mut mi_col = tile_c;

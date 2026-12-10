@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-encoder.txt 2381 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace,unchecked_entropy,unsafe_encoding) | zenav1-svt-encoder.internal.txt 143 lines (131 hidden + 26 excluded-feature)
+# files: zenav1-svt-encoder.txt 2387 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace,unchecked_entropy,unsafe_encoding) | zenav1-svt-encoder.internal.txt 144 lines (131 hidden + 27 excluded-feature)
 # arch-unique surface: aarch64 5 | x86_64 5
 
 ## summary
@@ -14,9 +14,9 @@
 #   pub modules                                40
 #   pub types (struct/enum/trait/alias)       152
 #   pub consts/statics                        385
-#   free functions                            381
-#   inherent methods                          154
-#   struct fields                            1054
+#   free functions                            382
+#   inherent methods                          164
+#   struct fields                            1049
 #   enum variants                              68
 #   re-exports                                 31
 #   trait roster entries (type × trait)       523
@@ -25,9 +25,9 @@
 #
 # per-module pub lines:
 #   (root)                           23
-#   svtav1_encoder                 2242
+#   svtav1_encoder                 2248
 
-## items (2245 lines)
+## items (2251 lines)
 
 pub mod svtav1_encoder
 pub use svtav1_encoder::EncodeError
@@ -798,15 +798,20 @@ pub fn svtav1_encoder::entropy::writer::AomWriter::write_cdf(&mut self, usize, &
 pub fn svtav1_encoder::entropy::writer::AomWriter::write_literal(&mut self, u32, u32)
 pub fn svtav1_encoder::entropy::writer::AomWriter::write_symbol(&mut self, usize, &mut [svtav1_encoder::entropy::cdf::AomCdfProb], usize)
 pub mod svtav1_encoder::film_grain_config
-pub struct svtav1_encoder::film_grain_config::FilmGrainConfig
-pub svtav1_encoder::film_grain_config::FilmGrainConfig::adaptive: bool
-pub svtav1_encoder::film_grain_config::FilmGrainConfig::denoise_apply: bool
-pub svtav1_encoder::film_grain_config::FilmGrainConfig::denoise_strength: u8
-pub svtav1_encoder::film_grain_config::FilmGrainConfig::ignore_ref: bool
-pub svtav1_encoder::film_grain_config::FilmGrainConfig::table: core::option::Option<svtav1_encoder::entropy::obu::FilmGrainParams>
+#[non_exhaustive] pub struct svtav1_encoder::film_grain_config::FilmGrainConfig
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::adaptive(&self) -> bool
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::denoise(u8) -> Self
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::denoise_apply(&self) -> bool
 pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::enabled(&self) -> bool
-pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::validate(&self) -> core::result::Result<(), &'static str>
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::ignore_ref(&self) -> bool
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::new() -> Self
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::strength(&self) -> u8
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::with_adaptive(self, bool) -> Self
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::with_denoise_apply(self, bool) -> Self
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::with_ignore_ref(self, bool) -> Self
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::with_strength(self, u8) -> Self
 pub fn svtav1_encoder::film_grain_config::parameters_equal(&svtav1_encoder::entropy::obu::FilmGrainParams, &svtav1_encoder::entropy::obu::FilmGrainParams) -> bool
+pub fn svtav1_encoder::film_grain_config::validate_config(&svtav1_encoder::film_grain_config::FilmGrainConfig) -> core::result::Result<(), &'static str>
 pub fn svtav1_encoder::film_grain_config::validate_parameters(&svtav1_encoder::entropy::obu::FilmGrainParams) -> core::result::Result<(), &'static str>
 pub mod svtav1_encoder::fork_config
 #[non_exhaustive] pub struct svtav1_encoder::fork_config::ForkConfig
@@ -1178,7 +1183,7 @@ pub fn svtav1_encoder::partition::partition_search_frame_edges(&[u8], usize, &mu
 pub fn svtav1_encoder::partition::partition_search_with_config(&[u8], usize, &mut [u8], usize, usize, usize, u8, u64, u32, &svtav1_encoder::partition::PartitionSearchConfig, usize, usize, core::option::Option<&svtav1_encoder::partition::RefFrameCtx<'_>>) -> svtav1_encoder::partition::PartitionResult
 pub mod svtav1_encoder::pipeline
 pub use svtav1_encoder::pipeline::MetadataType
-pub struct svtav1_encoder::pipeline::EncodePipeline
+pub struct svtav1_encoder::pipeline::EncodePipeline<'stop>
 pub svtav1_encoder::pipeline::EncodePipeline::bit_depth: u8
 pub svtav1_encoder::pipeline::EncodePipeline::chroma_420: bool
 pub svtav1_encoder::pipeline::EncodePipeline::chroma_format: core::option::Option<svtav1_types::chroma::ChromaFormat>
@@ -1224,43 +1229,44 @@ pub svtav1_encoder::pipeline::EncodePipeline::true_height: u32
 pub svtav1_encoder::pipeline::EncodePipeline::true_width: u32
 pub svtav1_encoder::pipeline::EncodePipeline::upscaled_width: u32
 pub svtav1_encoder::pipeline::EncodePipeline::width: u32
-pub fn svtav1_encoder::pipeline::EncodePipeline::cicp(&self) -> zenpixels::cicp::Cicp
-pub fn svtav1_encoder::pipeline::EncodePipeline::new(u32, u32, u8, svtav1_encoder::rate_control::RcConfig, u8, u32) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::new_with_preset(u32, u32, svtav1_encoder::speed_config::NativePreset, svtav1_encoder::rate_control::RcConfig, u8, u32) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::subsampling(&self) -> (u8, u8)
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_bit_depth(self, u8) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_chroma_420(self, bool) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_chroma_format(self, core::option::Option<svtav1_types::chroma::ChromaFormat>) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_chroma_sample_position(self, u8) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_cicp(self, zenpixels::cicp::Cicp) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_color_description(self, svtav1_encoder::entropy::obu::ColorDescription) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_image_sequence(self) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_pred_structure(self, svtav1_types::frame::PredStructure) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_recon_output(self, bool) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_sb_size(self, core::option::Option<usize>) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_stop(self, impl enough::Stop + 'static) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_superres(self, u8) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_thread_count(self, usize) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_tile_cols_log2(self, u8) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_tile_rows_log2(self, u8) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::with_timeout(self, core::time::Duration) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline::encode_frame(&mut self, &[u8], usize) -> alloc::vec::Vec<u8>
-pub fn svtav1_encoder::pipeline::EncodePipeline::encode_frame_420(&mut self, &[u8], &[u8], &[u8], usize) -> alloc::vec::Vec<u8>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame(&mut self, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_420(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_420_hbd(&mut self, &[u16], &[u16], &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_420_hbd_strided(&mut self, &[u16], usize, &[u16], usize, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_420_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_422(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_422_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_444(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_444_hbd(&mut self, &[u16], &[u16], &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_444_hbd_strided(&mut self, &[u16], usize, &[u16], usize, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_444_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_frame_hbd(&mut self, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_encode_planar(&mut self, &zenpixels::planar::PlanarView<'_>) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
-pub fn svtav1_encoder::pipeline::EncodePipeline::try_flush(&mut self) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::encode_frame(&mut self, &[u8], usize) -> alloc::vec::Vec<u8>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::encode_frame_420(&mut self, &[u8], &[u8], &[u8], usize) -> alloc::vec::Vec<u8>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame(&mut self, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_420(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_420_hbd(&mut self, &[u16], &[u16], &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_420_hbd_strided(&mut self, &[u16], usize, &[u16], usize, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_420_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_422(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_422_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444(&mut self, &[u8], &[u8], &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444_hbd(&mut self, &[u16], &[u16], &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444_hbd_strided(&mut self, &[u16], usize, &[u16], usize, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_hbd(&mut self, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_planar(&mut self, &zenpixels::planar::PlanarView<'_>) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_flush(&mut self) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::cicp(&self) -> zenpixels::cicp::Cicp
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::new(u32, u32, u8, svtav1_encoder::rate_control::RcConfig, u8, u32) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::new_with_preset(u32, u32, svtav1_encoder::speed_config::NativePreset, svtav1_encoder::rate_control::RcConfig, u8, u32) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::subsampling(&self) -> (u8, u8)
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_bit_depth(self, u8) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_420(self, bool) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_format(self, core::option::Option<svtav1_types::chroma::ChromaFormat>) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_sample_position(self, u8) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_cicp(self, zenpixels::cicp::Cicp) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_color_description(self, svtav1_encoder::entropy::obu::ColorDescription) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_image_sequence(self) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_pred_structure(self, svtav1_types::frame::PredStructure) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_recon_output(self, bool) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_sb_size(self, core::option::Option<usize>) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_superres(self, u8) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_thread_count(self, usize) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_tile_cols_log2(self, u8) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_tile_rows_log2(self, u8) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_timeout(self, core::time::Duration) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_borrowed_stop(self, &'stop dyn enough::Stop) -> Self
 pub struct svtav1_encoder::pipeline::OwnedMetadata
 pub svtav1_encoder::pipeline::OwnedMetadata::payload: alloc::vec::Vec<u8>
 pub svtav1_encoder::pipeline::OwnedMetadata::ty: svtav1_types::metadata::MetadataType
@@ -2243,7 +2249,7 @@ pub fn svtav1_encoder::speed_config::SpeedConfig::lambda_scale(&self) -> f64
 pub fn svtav1_encoder::speed_config::seq_tools_for_preset(i8, bool, usize) -> svtav1_encoder::entropy::obu::SeqTools
 pub fn svtav1_encoder::speed_config::seq_tools_video(i8, usize) -> svtav1_encoder::entropy::obu::SeqTools
 pub mod svtav1_encoder::tune
-pub enum svtav1_encoder::tune::SvtTune
+#[non_exhaustive] pub enum svtav1_encoder::tune::SvtTune
 pub svtav1_encoder::tune::SvtTune::FilmGrain
 pub svtav1_encoder::tune::SvtTune::Iq
 pub svtav1_encoder::tune::SvtTune::MsSsim
@@ -2409,7 +2415,7 @@ zenpixels::cicp::Cicp: From<svtav1_encoder::entropy::obu::ColorDescription>
 
 139 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1_encoder::deblock::DlfSearchInput<'a, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-svtav1_encoder::pipeline::EncodePipeline: !RefUnwindSafe !UnwindSafe
+svtav1_encoder::pipeline::EncodePipeline<'stop>: !RefUnwindSafe !UnwindSafe
 svtav1_encoder::port_picstruct::SFrameHooks<'cfg, 'ctx>: !UnwindSafe
 svtav1_encoder::port_preanalysis::Plane<'a>: !UnwindSafe
 svtav1_encoder::port_tpl::TplDispenseArgs<'a, 'b>: !UnwindSafe

@@ -11,16 +11,16 @@
 #
 #   pub types (struct/enum/trait/alias)         1
 #   pub consts/statics                          1
-#   inherent methods                           56
+#   inherent methods                           57
 #   struct fields                               3
 #   trait roster entries (type × trait)        87
 #   auto-trait-complete types                   1
 #
 # per-module pub lines:
 #   (root)                            1
-#   svtav1_encoder                   60
+#   svtav1_encoder                   61
 
-## items (61 lines)
+## items (62 lines)
 
 pub const fn svtav1_encoder::chroma_q::ChromaQOverride::new(i8, i8) -> Self
 pub fn svtav1_encoder::cdef::CdefFrameParams::assert_fields_are_eq(&self)
@@ -43,6 +43,7 @@ pub fn svtav1_encoder::entropy::obu::SeqTools::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::entropy::obu::SuperresParams::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::entropy::obu::TileGrid::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::assert_fields_are_eq(&self)
+pub fn svtav1_encoder::film_grain_config::FilmGrainConfig::with_table(self, svtav1_encoder::entropy::obu::FilmGrainParams) -> Self
 pub fn svtav1_encoder::inter_mvp::DrlMvPred::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::inter_mvp::MvRef::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::pipeline::OwnedMetadata::assert_fields_are_eq(&self)

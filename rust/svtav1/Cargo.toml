@@ -13,7 +13,7 @@ categories = ["multimedia::encoding", "multimedia::images", "multimedia::video"]
 exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!/README.md"]
 
 [lib]
-name = "svtav1"
+name = "zenav1_svt"
 
 [dependencies]
 zenav1-svt-types = { workspace = true, features = ["std"] }
@@ -26,6 +26,7 @@ zenav1-svt-encoder = { workspace = true, features = ["std"] }
 enough = { workspace = true }
 almost-enough = { workspace = true }
 zenpixels = { workspace = true }
+whereat = { workspace = true }
 zencodec = { version = "0.2.0", default-features = false, optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
@@ -63,11 +64,10 @@ rusty_h264 = { version = "0.16.0", default-features = false, features = ["std", 
 # END-TO-END encode observe the disabled tiers rather than only this crate.
 # Dev-only: no release build carries it.
 archmage = { workspace = true, features = ["testable_dispatch"] }
-zenav1-svt-encoder = { workspace = true, features = ["std"] }
+zenav1-svt-encoder = { workspace = true, features = ["std", "__expert"] }
 iai-callgrind = "0.16.1"
 how-far = "0.1.0"
 how-far-along = "0.1.0"
-whereat = { workspace = true }
 
 [lints]
 workspace = true

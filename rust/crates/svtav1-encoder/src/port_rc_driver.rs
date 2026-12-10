@@ -326,13 +326,13 @@ pub fn frame_rc(
         // `ppcs->frm_hdr.show_frame || ppcs->is_overlay` — `showable_frame`
         // in C is `!ppcs->is_overlay`; the port's LD envelope has no hidden
         // pictures.
-        showable_frame: pic.map_or(true, |p| p.show_frame && !p.is_overlay),
+        showable_frame: pic.is_none_or(|p| p.show_frame && !p.is_overlay),
         base_q_idx: 0,
         update_type: pic.map_or(port_rc_process::FrameUpdateType::Kf, |p| {
             map_update_type(p.update_type)
         }),
         is_overlay: pic.is_some_and(|p| p.is_overlay),
-        is_ref: pic.map_or(true, |p| p.is_ref),
+        is_ref: pic.is_none_or(|p| p.is_ref),
         sc_class1,
         // `pcs->scene_change_flag` — 0 while the scene-transition detector is
         // unported (open item).

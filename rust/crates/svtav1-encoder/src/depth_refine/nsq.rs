@@ -226,13 +226,12 @@ impl NsqCfg {
             temporal_layer,
             reference,
         );
-        if let Some((dist_8, cost_var)) = me_stats {
-            if level != 0
-                && u64::from(dist_8) <= (sb_size * sb_size * 3) as u64
-                && cost_var <= 10000
-            {
-                level = level.saturating_add(1).min(19);
-            }
+        if let Some((dist_8, cost_var)) = me_stats
+            && level != 0
+            && u64::from(dist_8) <= (sb_size * sb_size * 3) as u64
+            && cost_var <= 10000
+        {
+            level = level.saturating_add(1).min(19);
         }
         Self::for_levels(
             level,

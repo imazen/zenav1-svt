@@ -1,4 +1,4 @@
-use svtav1::avif::{AvifEncoder, ChromaSubsampling, StillInputFormat};
+use zenav1_svt::avif::{AvifEncoder, ChromaSubsampling, StillInputFormat};
 
 #[test]
 fn support_preserves_native_mono_and_lossless_extensions() {

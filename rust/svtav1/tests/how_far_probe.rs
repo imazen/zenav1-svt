@@ -5,12 +5,18 @@
 
 use how_far::{Complete, NoPulse, PhaseSpec, ProgressExt, Pulse, RunError, Total, TryStages};
 use how_far_along::{Observer, Outcome, Phase, PulseTree, Status};
-use svtav1::pipeline::{EncodePipeline, RcConfig, RcMode};
+#[cfg(not(feature = "__expert"))]
+use svtav1_encoder::{
+    pipeline::EncodePipeline,
+    rate_control::{RcConfig, RcMode},
+};
+#[cfg(feature = "__expert")]
+use zenav1_svt::pipeline::{EncodePipeline, RcConfig, RcMode};
 
 #[derive(Debug)]
 enum ProbeError {
     Stopped(how_far::StopReason),
-    Encode(whereat::At<svtav1::pipeline::EncodeError>),
+    Encode(whereat::At<svtav1_types::EncodeError>),
 }
 
 impl core::fmt::Display for ProbeError {
@@ -190,7 +196,7 @@ fn a_shared_pulse_cancels_inside_the_encoder() {
         .unwrap_err();
     assert!(matches!(
         error.error(),
-        svtav1::pipeline::EncodeError::Cancelled(how_far::StopReason::TimedOut)
+        svtav1_types::EncodeError::Cancelled(how_far::StopReason::TimedOut)
     ));
     pulse.finish(Outcome::Cancelled).unwrap();
 }

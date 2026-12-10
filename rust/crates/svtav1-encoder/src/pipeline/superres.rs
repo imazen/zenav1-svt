@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// Superres chunk B.3: horizontally downscale the caller's FULL-width
     /// 4:2:0 planes to the coded width. `None` when superres is off (the
     /// planes are used as passed — zero copies, byte-identical path).

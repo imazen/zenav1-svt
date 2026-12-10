@@ -1,9 +1,9 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn bd10_post_pass(
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         bit_depth: u8,
         hbd_mds: i8,
         preset: i8,

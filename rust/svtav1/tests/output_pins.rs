@@ -85,12 +85,12 @@ fn sample(
         Content::Gradient => ((r * 255 / h.max(1)) ^ ((c * 3) & 0x3f)) as u8,
         Content::Noise => (rng.next() >> 24) as u8,
         Content::Edges => {
-            let checker = if ((r / 8) + (c / 8)) % 2 == 0 {
+            let checker = if ((r / 8) + (c / 8)).is_multiple_of(2) {
                 40
             } else {
                 215
             };
-            if (r + c) % 13 == 0 || (r + 2 * c) % 29 == 0 {
+            if (r + c).is_multiple_of(13) || (r + 2 * c).is_multiple_of(29) {
                 255 - checker
             } else {
                 checker
@@ -122,7 +122,7 @@ fn frame(content: Content, w: usize, h: usize, index: usize) -> Frame {
         .collect::<Vec<_>>();
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let u = (0..cw * ch)
-        .map(|i| (100 + (y[(i / cw * 2).min(h - 1) * w + (i % cw * 2).min(w - 1)] / 4)) as u8)
+        .map(|i| 100 + (y[(i / cw * 2).min(h - 1) * w + (i % cw * 2).min(w - 1)] / 4))
         .collect();
     let v = (0..cw * ch)
         .map(|i| (160u8).wrapping_sub(y[(i / cw * 2).min(h - 1) * w + (i % cw * 2).min(w - 1)] / 5))
@@ -140,6 +140,8 @@ fn widen(p: &[u8], bd: u8) -> Vec<u16> {
         .collect()
 }
 
+type ForkKnob = (&'static str, fn(&mut HdrForkConfig));
+
 #[derive(Clone)]
 struct Cell {
     content: Content,
@@ -155,7 +157,7 @@ struct Cell {
     mode: SvtHdrMode,
     tune: Option<u8>,
     enhancement: Option<ZenEnhancement>,
-    knob: Option<(&'static str, fn(&mut HdrForkConfig))>,
+    knob: Option<ForkKnob>,
     tile_cols_log2: u8,
     threads: usize,
 }
@@ -484,7 +486,7 @@ fn output_pins_references_and_tunes() {
 
 #[test]
 fn output_pins_fork_knobs_and_enhancements() {
-    let knobs: [(&'static str, fn(&mut HdrForkConfig)); 8] = [
+    let knobs: [ForkKnob; 8] = [
         ("vboost", |h| {
             h.enable_variance_boost = true;
             h.variance_boost_strength = 3;

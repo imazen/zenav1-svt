@@ -297,34 +297,34 @@ pub(super) fn refine_at_mds1(
     // `src10 - pred10(old_mv)` against a bitstream that signals the NEW MV.
     // C has one prediction at hbd_md; the port's u8/hbd split must keep the
     // twin in step wherever C's `valid_luma_pred = 0` would.
-    if let Some(hbd) = padded.hbd.as_ref() {
-        if !cand.pred10.is_empty() {
-            let want_uv10 = want_uv && hbd.uv.is_some() && !ic.u_pred10.is_empty();
-            let mut wm10 = ic.wm_params;
-            crate::inter_pred_arm::predict_inter_yuv_warped_hbd(
-                &hbd.y,
-                if want_uv10 {
-                    hbd.uv.as_ref().map(|(u, v)| (u, v))
-                } else {
-                    None
-                },
-                &mut wm10,
-                g.abs_x,
-                g.abs_y,
-                w,
-                h,
-                ic.mv[0],
-                ic.interp_filters,
-                im.sb_size,
-                im.frame_w,
-                im.frame_h,
-                im.bit_depth,
-                &mut cand.pred10[..],
-                w,
-                &mut ic.u_pred10,
-                &mut ic.v_pred10,
-                cw,
-            );
-        }
+    if let Some(hbd) = padded.hbd.as_ref()
+        && !cand.pred10.is_empty()
+    {
+        let want_uv10 = want_uv && hbd.uv.is_some() && !ic.u_pred10.is_empty();
+        let mut wm10 = ic.wm_params;
+        crate::inter_pred_arm::predict_inter_yuv_warped_hbd(
+            &hbd.y,
+            if want_uv10 {
+                hbd.uv.as_ref().map(|(u, v)| (u, v))
+            } else {
+                None
+            },
+            &mut wm10,
+            g.abs_x,
+            g.abs_y,
+            w,
+            h,
+            ic.mv[0],
+            ic.interp_filters,
+            im.sb_size,
+            im.frame_w,
+            im.frame_h,
+            im.bit_depth,
+            &mut cand.pred10[..],
+            w,
+            &mut ic.u_pred10,
+            &mut ic.v_pred10,
+            cw,
+        );
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// The TPL stage for one released window — C's
     /// `store_extended_group` + `set_tpl_group`/`set_tpl_params` per picture
     /// (`initial_rc_process.c`), `tpl_prep_info`/`tpl_mc_flow`
@@ -400,6 +400,9 @@ impl EncodePipeline {
         /// `rc_init_frame_stats` would later read, since the LAST tl0 run
         /// containing a member is what its stats hold by then.
         /// Returns `(group, [(rows index, r0beta, factors, beta)])`.
+        type TplMemberStats = (pt::R0Beta, Vec<f64>, Vec<f64>);
+        type IndexedTplMemberStats = (usize, pt::R0Beta, Vec<f64>, Vec<f64>);
+
         #[allow(clippy::too_many_arguments)]
         fn run_group<'pa>(
             base_synth: u8,
@@ -420,22 +423,9 @@ impl EncodePipeline {
             pa_slots: &'pa [Option<alloc::sync::Arc<crate::inter_me_arm::PaPicture>>; 8],
             ra_pa: &[&'pa crate::inter_me_arm::PaPicture],
             key_pa: Option<&'pa crate::inter_me_arm::PaPicture>,
-        ) -> (
-            pp::TplGroup,
-            alloc::vec::Vec<(
-                usize,
-                pt::R0Beta,
-                alloc::vec::Vec<f64>,
-                alloc::vec::Vec<f64>,
-            )>,
-        ) {
+        ) -> (pp::TplGroup, Vec<IndexedTplMemberStats>) {
             let g = group_for(rows, 0, tpl_lad_mg);
-            let mut out: alloc::vec::Vec<(
-                usize,
-                pt::R0Beta,
-                alloc::vec::Vec<f64>,
-                alloc::vec::Vec<f64>,
-            )> = alloc::vec::Vec::new();
+            let mut out: Vec<IndexedTplMemberStats> = alloc::vec::Vec::new();
             if g.members.is_empty() {
                 return (g, out);
             }
@@ -609,7 +599,7 @@ impl EncodePipeline {
                     stats_store
                         .iter_mut()
                         .zip(src_stats_store.iter_mut())
-                        .zip(tpl_datas.into_iter()),
+                        .zip(tpl_datas),
                 )
                 .map(
                     |((k, &ext_i), ((stats, src_stats), tpl_data))| pt::TplWindowFrame {
@@ -680,7 +670,7 @@ impl EncodePipeline {
                             qp_qindex,
                             extended_crf_qindex_offset: ext_off_cfg,
                             tpl_src_data_ready: args.frame.tpl_src_data_ready,
-                            enable_me_16x16: me.map_or(true, |m| m.enable_me_16x16),
+                            enable_me_16x16: me.is_none_or(|m| m.enable_me_16x16),
                             tpl_lad_mg,
                             sb_origin: (0, 0),
                             aligned_width: aw as u32,
@@ -816,9 +806,7 @@ impl EncodePipeline {
         };
         // Per-member "the stats a member's rc_init_frame_stats would read":
         // (rb, factors, beta) from the most recent tl0 run containing it.
-        let mut last: alloc::vec::Vec<
-            Option<(pt::R0Beta, alloc::vec::Vec<f64>, alloc::vec::Vec<f64>)>,
-        > = (0..n).map(|_| None).collect();
+        let mut last: Vec<Option<TplMemberStats>> = (0..n).map(|_| None).collect();
         // Each member's OWN group shape — `pcs->tpl_group_size` /
         // `used_tpl_frame_num` come from the member's own
         // `store_extended_group`, which runs for every picture regardless
@@ -980,10 +968,10 @@ impl EncodePipeline {
         // Move each member's `FrameMe` into its `FrameTplIn` — the group
         // `rows` are all dropped now, so the borrows have ended.
         for (i, f) in stage.frames.iter_mut().enumerate() {
-            if let Some(fti) = f {
-                if let Some(me) = frame_mes[i].take() {
-                    fti.frame_me = Some(me);
-                }
+            if let Some(fti) = f
+                && let Some(me) = frame_mes[i].take()
+            {
+                fti.frame_me = Some(me);
             }
         }
         // The held key's `frame_me` stays `None` — an I slice ran no

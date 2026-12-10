@@ -117,11 +117,15 @@ mod tests {
         ForkConfig::default().apply(&mut hdr);
         assert_eq!(hdr, base, "an empty override changes nothing");
 
-        let mut a = ForkConfig::default();
-        a.ac_bias = Some(1.5);
-        a.sharpness = Some(3);
-        let mut b = ForkConfig::default();
-        b.sharpness = Some(-2);
+        let a = ForkConfig {
+            ac_bias: Some(1.5),
+            sharpness: Some(3),
+            ..ForkConfig::default()
+        };
+        let b = ForkConfig {
+            sharpness: Some(-2),
+            ..ForkConfig::default()
+        };
         let m = a.merged(b);
         assert_eq!((m.ac_bias, m.sharpness), (Some(1.5), Some(-2)));
         m.apply(&mut hdr);

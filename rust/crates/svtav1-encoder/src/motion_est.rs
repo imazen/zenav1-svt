@@ -125,7 +125,7 @@ where
             // dropping it for the vectorised whole-block SAD selects the same
             // position with the same distortion.
             let sad = sad_fn(
-                &src[..],
+                src,
                 src_stride,
                 &ref_pic[ref_offset..],
                 ref_stride,

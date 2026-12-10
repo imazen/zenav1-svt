@@ -27,7 +27,23 @@ use alloc::vec::Vec;
 // into scope so the frame-entry cancellation check resolves.
 use enough::Stop;
 
-impl EncodePipeline {
+type ActiveStop<'stop> = almost_enough::OrStop<almost_enough::StopToken, Option<&'stop dyn Stop>>;
+
+impl<'stop> EncodePipeline<'stop> {
+    fn active_stop(&self) -> ActiveStop<'stop> {
+        almost_enough::OrStop::new(self.stop.clone(), self.borrowed_stop)
+    }
+
+    fn stop_ref(&self) -> impl Stop {
+        almost_enough::OrStop::new(&self.stop, self.borrowed_stop)
+    }
+
+    /// Add a call-scoped cancellation source alongside the owned token.
+    pub fn with_borrowed_stop(mut self, stop: &'stop dyn Stop) -> Self {
+        self.borrowed_stop = Some(stop);
+        self
+    }
+
     // ------------------------------------------------------------------
     // Random access (`SVT_PRED_STRUCT=2`): the mini-GOP window driver
     // ------------------------------------------------------------------
@@ -245,7 +261,7 @@ impl EncodePipeline {
         // closure, and `encode_tile_rows` all check the same token. The default
         // `Unstoppable` token's `may_stop()` is `false`, so every guarded check
         // below is a byte-inert false-branch.
-        let stop = self.stop.clone();
+        let stop = self.active_stop();
 
         // Step 1: Determine frame type from GOP structure
         let is_key = self.gop.is_key_frame(display_order);
@@ -437,7 +453,7 @@ impl EncodePipeline {
         let md_ref_intra_percentage = pic_decision.as_ref().map_or(0, |p| {
             crate::port_rc_process::get_ref_intra_percentage(
                 crate::port_rc_process::SliceType::B,
-                u8::try_from(p.ref_list1_count_try).unwrap_or(u8::MAX),
+                p.ref_list1_count_try,
                 (p.ref_list0_count_try > 0)
                     .then(|| ref_obj_stats(&self.dpb, p.rps.ref_dpb_index[0] as usize))
                     .flatten()
@@ -587,7 +603,7 @@ impl EncodePipeline {
         // variance source from it. For a 64-aligned frame the extent equals the
         // aligned extent, so no padding is needed and `encode_input` is used
         // directly at stride `w` — fully byte-neutral for every full-SB cell.
-        let grain_denoised = self.film_grain.denoise_apply
+        let grain_denoised = self.film_grain.denoise_apply()
             && self.prepared_grain.as_ref().is_some_and(|p| p.apply_grain);
         let dims95 = if grain_denoised {
             crate::frame_geom::FrameDims::new(w, h)
@@ -1545,7 +1561,7 @@ impl EncodePipeline {
         // [SVT_HDR_MODE] photon-noise film grain (--noise*): synthesize
         // the table per frame; seed 7391 + 3381*frame (C resource_
         // coordination assign_film_grain_random_seed; zero is bumped).
-        let film_grain = if let Some(mut fg) = self.film_grain.table.clone() {
+        let film_grain = if let Some(mut fg) = self.film_grain.table().cloned() {
             fg.apply_grain = true;
             fg.random_seed = self.film_grain_seed();
             Some(fg)
@@ -1966,12 +1982,9 @@ impl EncodePipeline {
                 return Default::default();
             };
             let (count_try, rps_idx) = if list1 {
-                (pic.ref_list1_count_try, crate::port_picstruct::BWD as usize)
+                (pic.ref_list1_count_try, crate::port_picstruct::BWD)
             } else {
-                (
-                    pic.ref_list0_count_try,
-                    crate::port_picstruct::LAST as usize,
-                )
+                (pic.ref_list0_count_try, crate::port_picstruct::LAST)
             };
             if count_try == 0 {
                 return Default::default();
@@ -1980,7 +1993,7 @@ impl EncodePipeline {
                 return Default::default();
             };
             // `is_ref_same_size` (`507025f65`): checks dimensions outright.
-            let same_size = rf.width == self.width as u32 && rf.height == self.height as u32;
+            let same_size = rf.width == self.width && rf.height == self.height;
             if !(same_size && rf.temporal_layer <= temporal_layer) {
                 return Default::default();
             }

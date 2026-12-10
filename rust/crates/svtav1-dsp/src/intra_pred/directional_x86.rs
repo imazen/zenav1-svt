@@ -689,7 +689,7 @@ fn dr_z2_edged_flat_wide_v3(
             let col = c + k;
             let yv = -((col as i32 + 1) * dy);
             let li = origin as i32 + (yv >> 6);
-            let sh = ((yv & 0x3f) >> 1) as i32;
+            let sh = (yv & 0x3f) >> 1;
             for r in rs..r_rect {
                 let i0 = (li + r as i32) as usize;
                 let v = (left[i0] as i32 * (32 - sh) + left[i0 + 1] as i32 * sh + 16) >> 5;
@@ -762,7 +762,7 @@ fn dr_z2_edged_flat_wide_v3(
                     let col = c + k;
                     let yv = -((col as i32 + 1) * dy);
                     let li = lis[k];
-                    let sh = ((yv & 0x3f) >> 1) as i32;
+                    let sh = (yv & 0x3f) >> 1;
                     for r in r_rect..bh {
                         let i0 = (li + r as i32) as usize;
                         let v = (left[i0] as i32 * (32 - sh) + left[i0 + 1] as i32 * sh + 16) >> 5;

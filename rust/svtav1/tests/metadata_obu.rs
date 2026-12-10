@@ -9,10 +9,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use svtav1::avif::AvifEncoder;
-use svtav1::pipeline::{EncodePipeline, MetadataType, OwnedMetadata, RcConfig, RcMode};
 use svtav1_encoder::port_picstruct::PredStructure;
 use svtav1_encoder::speed_config::NativePreset;
+use svtav1_encoder::{
+    pipeline::{EncodePipeline, MetadataType, OwnedMetadata},
+    rate_control::{RcConfig, RcMode},
+};
+use zenav1_svt::avif::AvifEncoder;
 
 const W: usize = 64;
 const H: usize = 64;
@@ -75,7 +78,7 @@ fn encode_avif_stream() -> Vec<u8> {
     }
     enc.encode_yuv420(&y, &u, &v, W as u32, H as u32, W as u32)
         .expect("AvifEncoder metadata stream must encode")
-        .data
+        .into_data()
 }
 
 fn uleb128(bytes: &[u8], pos: &mut usize) -> usize {
@@ -294,7 +297,7 @@ fn ra_per_frame_metadata_survives_mutation_hidden_show_existing_and_clear_on_flu
 #[cfg(feature = "avif-container")]
 #[test]
 fn animation_with_alpha_emits_color_metadata_only_on_color_track() {
-    use svtav1::avif::animation::{AnimationFrame, AnimationTiming};
+    use zenav1_svt::avif::animation::{AnimationFrame, AnimationTiming};
 
     let (base_y, u, v) = planes();
     let y1: Vec<u8> = base_y.iter().map(|p| p.wrapping_add(17)).collect();

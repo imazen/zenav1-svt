@@ -36,9 +36,9 @@ The port targets two C encoders: pristine **SVT-AV1 v4.3.1** (the default,
 either, on either API:
 
 ```rust
-use svtav1::pipeline::{EncodePipeline, SvtReference};
+use zenav1_svt::pipeline::{EncodePipeline, SvtReference};
 let p = EncodePipeline::new(w, h, 8, rc, 0, 1).with_reference(SvtReference::Ratchet);
-// or: svtav1::avif::AvifEncoder::new().with_reference(SvtReference::Ratchet)
+// or: zenav1_svt::avif::AvifEncoder::new().with_reference(SvtReference::Ratchet)
 ```
 
 `with_reference` also loads that target's fork defaults. The test tools
@@ -106,7 +106,7 @@ is claimed.
 ## Convert a GIF to an animated AVIF
 
 ```rust
-use svtav1::{avif::AvifEncoder, rgba::RgbaFrame};
+use zenav1_svt::{avif::AvifEncoder, rgba::RgbaFrame};
 
 let (meta, gif, _) = zengif::decode_gif(&bytes, Default::default(), &zengif::Unstoppable)?;
 let frames: Vec<RgbaFrame> = /* full-canvas RGBA + duration_ms per frame */;
@@ -238,36 +238,36 @@ The workspace crates (`zenav1-svt`, `zenav1-svt-types`, `zenav1-svt-dsp`, `zenav
 
 ```toml
 [dependencies]
-svtav1 = { package = "zenav1-svt", git = "https://github.com/imazen/zenav1-svt" }
+zenav1-svt = { git = "https://github.com/imazen/zenav1-svt" }
 ```
 
 ```rust
-use svtav1::avif::{AvifEncoder, SvtReference};
+use zenav1_svt::avif::AvifEncoder;
 let pixels = vec![128u8; 16 * 16];
 let encoded = AvifEncoder::new().with_quality(80.0).with_speed(6)
     .encode_y8(&pixels, 16, 16, 16).unwrap();
-// encoded.data is an AV1 OBU sequence, not an AVIF container.
+// encoded.data() borrows the raw AV1 OBU sequence.
 ```
 
 Or encode a `zenpixels 0.6` `PlanarView` directly — configure `with_chroma_subsampling` and `with_bit_depth` to match the view (defaults are 8-bit 4:2:0; monochrome 1-plane views auto-detect):
 
 ```rust,no_run
-use svtav1::avif::{AvifEncoder, ChromaSubsampling, SvtReference};
-use svtav1::zenpixels::PlanarView;
+use zenav1_svt::avif::{AvifEncoder, ChromaSubsampling, SvtReference};
+use zenav1_svt::zenpixels::PlanarView;
 
-# fn encode_444_10bit(view: &PlanarView<'_>) -> Result<Vec<u8>, svtav1::avif::EncodeError> {
+# fn encode_444_10bit(view: &PlanarView<'_>) -> Result<Vec<u8>, zenav1_svt::At<zenav1_svt::avif::EncodeError>> {
 let encoded = AvifEncoder::new()
     .with_reference(SvtReference::Ratchet)
     .with_chroma_subsampling(ChromaSubsampling::Yuv444)
     .with_bit_depth(10)
     .with_quality(75.0)
     .encode_planar(view)?;
-Ok(encoded.data)
+Ok(encoded.into_data())
 # }
 ```
 
-Use `zenavif` for RGB/RGBA conversion, AVIF still muxing and backend routing.
-The optional `avif-container` feature adds inter-coded animated AVIF muxing
+Use `encode_rgba` or `encode_pixels` with `avif-container` for packed stills
+with optional lossless alpha. The same feature adds inter-coded animated AVIF muxing
 (falling back to all-intra for 10-bit, lossless, or monochrome QP 0 inputs).
 Raw native-u16 inputs are available through `AvifEncoder::encode_planar` and
 `EncodePipeline`'s HBD methods; do not infer a Gray16 `zenavif` entry point

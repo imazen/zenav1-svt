@@ -46,11 +46,13 @@ fn preset_conflicts_follow_the_shared_policy() {
         AvifEncoder::new().try_with_params(request, &image, StillInputFormat::Monochrome)
     };
     assert!(matches!(
-        apply(&request),
-        Err(EncodeParamsError::Custom(CustomParamsError::Conflict {
-            axis: ResolutionAxis::Effort,
-            ..
-        }))
+        apply(&request).as_ref().map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(
+            EncodeParamsError::Custom(CustomParamsError::Conflict {
+                axis: ResolutionAxis::Effort,
+                ..
+            })
+        ))
     ));
     let (_, standard) = apply(
         &request
@@ -86,9 +88,9 @@ fn an_explicit_template_preset_participates_in_effort_resolution() {
         )
     };
     assert!(matches!(
-        apply(&request),
-        Err(EncodeParamsError::Custom(
-            CustomParamsError::Conflict { .. }
+        apply(&request).as_ref().map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(
+            EncodeParamsError::Custom(CustomParamsError::Conflict { .. })
         ))
     ));
     let (_, custom) = apply(
@@ -186,11 +188,13 @@ fn coded_lossless_fidelity_uses_the_encoder_qp() {
     );
     let alias = request.with_fidelity(Fidelity::codec_quality(99.5));
     assert!(matches!(
-        apply(AvifEncoder::new(), &alias),
-        Err(EncodeParamsError::Fidelity(
-            FidelityTargetError::Substituted {
+        apply(AvifEncoder::new(), &alias)
+            .as_ref()
+            .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(
+            EncodeParamsError::Fidelity(FidelityTargetError::Substituted {
                 resolved: Fidelity::Lossless
-            }
+            })
         ))
     ));
     let (configured, point) = apply(
@@ -228,22 +232,23 @@ fn lossless_yuv420_rejects_grain_and_vmaf() {
     let apply = |encoder: AvifEncoder, request: &EncodeParams| {
         encoder.try_with_params(request, &image, StillInputFormat::Yuv420)
     };
-    let grain = AvifEncoder::new().with_film_grain(super::super::FilmGrainConfig {
-        denoise_strength: 25,
-        denoise_apply: true,
-        ..Default::default()
-    });
+    let grain = AvifEncoder::new()
+        .with_film_grain(super::super::FilmGrainConfig::denoise(25).with_denoise_apply(true));
     for (encoder, request) in [
         (grain.clone(), &request),
         (grain.with_quality(99.5), &EncodeParams::new()),
         (AvifEncoder::new().with_tune(SvtTune::Vmaf), &request),
     ] {
         assert!(matches!(
-            apply(encoder, request),
-            Err(EncodeParamsError::UnsupportedKnob {
-                axis: ResolutionAxis::Fidelity,
-                ..
-            })
+            apply(encoder, request)
+                .as_ref()
+                .map_err(|error| error.error()),
+            Err(super::super::EncodeError::Params(
+                EncodeParamsError::UnsupportedKnob {
+                    axis: ResolutionAxis::Fidelity,
+                    ..
+                }
+            ))
         ));
     }
     let (encoder, _) = apply(AvifEncoder::new(), &request).unwrap();
@@ -264,15 +269,23 @@ fn identity_color_requires_full_range_444() {
     let srgb = AvifEncoder::new().with_color_space(1, 13, 0, true);
     assert!(matches!(
         srgb.clone()
-            .try_with_params(&request, &image, StillInputFormat::Yuv420),
-        Err(EncodeParamsError::Codec(_))
+            .try_with_params(&request, &image, StillInputFormat::Yuv420)
+            .as_ref()
+            .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(EncodeParamsError::Codec(
+            _
+        )))
     ));
     let full = srgb.with_chroma_subsampling(ChromaSubsampling::Yuv444);
     assert!(matches!(
         full.clone()
             .with_color_space(1, 13, 0, false)
-            .try_with_params(&request, &image, StillInputFormat::Yuv444),
-        Err(EncodeParamsError::Codec(_))
+            .try_with_params(&request, &image, StillInputFormat::Yuv444)
+            .as_ref()
+            .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(EncodeParamsError::Codec(
+            _
+        )))
     ));
     let (encoder, _) = full
         .try_with_params(&request, &image, StillInputFormat::Yuv444)
@@ -331,8 +344,12 @@ fn lossless_alias_uses_the_native_10bit_444_path_at_m9() {
         apply(
             template,
             &EncodeParams::new().with_fidelity(Fidelity::codec_quality(99.0))
-        ),
-        Err(EncodeParamsError::Codec(_))
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(EncodeParamsError::Codec(
+            _
+        )))
     ));
 }
 
@@ -346,11 +363,15 @@ fn lossless_params_refuse_nonzero_chroma_quantizer_overrides() {
         encoder.try_with_params(request, &image, StillInputFormat::Yuv420)
     };
     assert!(matches!(
-        apply(AvifEncoder::new().with_chroma_q_override(12, 12), &lossless),
-        Err(EncodeParamsError::UnsupportedKnob {
-            axis: ResolutionAxis::Fidelity,
-            ..
-        })
+        apply(AvifEncoder::new().with_chroma_q_override(12, 12), &lossless)
+            .as_ref()
+            .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(
+            EncodeParamsError::UnsupportedKnob {
+                axis: ResolutionAxis::Fidelity,
+                ..
+            }
+        ))
     ));
     let (_, point) = apply(AvifEncoder::new().with_chroma_q_override(0, 0), &lossless).unwrap();
     assert_eq!(point.effective_fidelity(), Some(Fidelity::Lossless));
@@ -361,11 +382,15 @@ fn lossless_params_refuse_nonzero_chroma_quantizer_overrides() {
         assert!(matches!(
             AvifEncoder::new()
                 .with_chroma_q_override(0, 0)
-                .try_with_params(request, &mono_image(), StillInputFormat::Monochrome,),
-            Err(EncodeParamsError::UnsupportedKnob {
-                axis: ResolutionAxis::Custom,
-                ..
-            })
+                .try_with_params(request, &mono_image(), StillInputFormat::Monochrome,)
+                .as_ref()
+                .map_err(|error| error.error()),
+            Err(super::super::EncodeError::Params(
+                EncodeParamsError::UnsupportedKnob {
+                    axis: ResolutionAxis::Custom,
+                    ..
+                }
+            ))
         ));
     }
 }
@@ -379,8 +404,12 @@ fn request_uses_the_same_configuration_validation_as_encode() {
         apply(
             &EncodeParams::new().with_decode_complexity(DecodeComplexity::Fast),
             StillInputFormat::Monochrome
-        ),
-        Err(EncodeParamsError::DecodeComplexity(_))
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(
+            EncodeParamsError::DecodeComplexity(_)
+        ))
     ));
     let unsupported = EncodeParams::new().with_custom(
         SvtEncodeParams::new()
@@ -388,8 +417,12 @@ fn request_uses_the_same_configuration_validation_as_encode() {
             .with_chroma_subsampling(ChromaSubsampling::Yuv444),
     );
     assert!(matches!(
-        apply(&unsupported, StillInputFormat::Yuv444),
-        Err(EncodeParamsError::Codec(_))
+        apply(&unsupported, StillInputFormat::Yuv444)
+            .as_ref()
+            .map_err(|error| error.error()),
+        Err(super::super::EncodeError::Params(EncodeParamsError::Codec(
+            _
+        )))
     ));
     let inherited = AvifEncoder::new().with_lossless(true).with_quality(42.0);
     let (_, point) = inherited

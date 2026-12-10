@@ -1,9 +1,11 @@
 # zenav1-svt-dsp
 
+This is an internal implementation crate of `zenav1-svt` with no semver
+stability guarantee. Depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt)
+for the supported API.
+
 This crate provides AV1 transforms, prediction, and loop filters for
 [`zenav1-svt`](https://crates.io/crates/zenav1-svt).
-
-Most users should depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt) directly.
 
 ## Features
 

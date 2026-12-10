@@ -765,9 +765,7 @@ fn eval_candidate(
     // `bypass_tx_th` shortcut — so a lossless 8x8 evaluates depth 1 only.
     // Lossless 4x4 blocks already take depth 0; only the 8x8 case needs
     // this override to force four TX_4X4 transforms.
-    let (start_depth, cand_end_depth) = if multi_uv {
-        (1u8, 1u8)
-    } else if frame.coded_lossless && w == 8 && h == 8 {
+    let (start_depth, cand_end_depth) = if multi_uv || (frame.coded_lossless && w == 8 && h == 8) {
         (1u8, 1u8)
     } else {
         (0u8, cand_end_depth)
@@ -1298,40 +1296,39 @@ fn eval_candidate(
     // on a tie. The arm is NOT gated on `blk_skip_decision`; it runs
     // whenever `cand->skip_mode_allowed`.
     let mut skip_mode_win = false;
-    if let Some(ic) = cand.inter.as_deref() {
-        if ic.skip_mode_allowed {
-            let (sy, suv) =
-                pred_dists.expect("a skip-mode candidate computed its prediction dists");
-            let sm_rate = fx
-                .inter
-                .expect("an inter candidate implies inter frame state")
-                .fac
-                .skip_mode[ic.skip_mode_ctx as usize][1] as u64;
-            let sm_cost = rdcost(lambda3, sm_rate, sy + suv);
-            #[cfg(feature = "std")]
-            if crate::dbgenv::skipdbg() {
-                eprintln!(
-                    "SKMDEC blk=({abs_x},{abs_y}) mode={:?} rf={:?} skmctx={} smr={} sdist={} smc={} full={} -> {}",
-                    ic.mode,
-                    ic.ref_frame,
-                    ic.skip_mode_ctx,
-                    sm_rate,
-                    sy + suv,
-                    sm_cost,
-                    full,
-                    if sm_cost <= full { "SKM" } else { "keep" }
-                );
-            }
-            if sm_cost <= full {
-                full = sm_cost;
-                total_rate = sm_rate;
-                dist = sy + suv;
-                // Reuse the coefficient-skip writeback below: skip mode
-                // zeroes exactly the same candidate artefacts (C sets
-                // `block_has_coeff = 0`, tx_depth 0, DCT_DCT, recon=pred).
-                skip_dist = Some((sy, suv));
-                skip_mode_win = true;
-            }
+    if let Some(ic) = cand.inter.as_deref()
+        && ic.skip_mode_allowed
+    {
+        let (sy, suv) = pred_dists.expect("a skip-mode candidate computed its prediction dists");
+        let sm_rate = fx
+            .inter
+            .expect("an inter candidate implies inter frame state")
+            .fac
+            .skip_mode[ic.skip_mode_ctx as usize][1] as u64;
+        let sm_cost = rdcost(lambda3, sm_rate, sy + suv);
+        #[cfg(feature = "std")]
+        if crate::dbgenv::skipdbg() {
+            eprintln!(
+                "SKMDEC blk=({abs_x},{abs_y}) mode={:?} rf={:?} skmctx={} smr={} sdist={} smc={} full={} -> {}",
+                ic.mode,
+                ic.ref_frame,
+                ic.skip_mode_ctx,
+                sm_rate,
+                sy + suv,
+                sm_cost,
+                full,
+                if sm_cost <= full { "SKM" } else { "keep" }
+            );
+        }
+        if sm_cost <= full {
+            full = sm_cost;
+            total_rate = sm_rate;
+            dist = sy + suv;
+            // Reuse the coefficient-skip writeback below: skip mode
+            // zeroes exactly the same candidate artefacts (C sets
+            // `block_has_coeff = 0`, tx_depth 0, DCT_DCT, recon=pred).
+            skip_dist = Some((sy, suv));
+            skip_mode_win = true;
         }
     }
     #[cfg(feature = "std")]
@@ -1368,10 +1365,10 @@ fn eval_candidate(
     // C resets `block_mi.skip_mode` inside the `skip_mode_allowed` gate at
     // EVERY stage (rd_cost.c:1438), so a flag an earlier stage set clears
     // here when the arm re-evaluates and loses — and only inside the gate.
-    if let Some(ic) = cand.inter.as_deref_mut() {
-        if ic.skip_mode_allowed {
-            ic.skip_mode = skip_mode_win;
-        }
+    if let Some(ic) = cand.inter.as_deref_mut()
+        && ic.skip_mode_allowed
+    {
+        ic.skip_mode = skip_mode_win;
     }
     // C's skip arm zeroes every coded artefact of the candidate
     // (rd_cost.c:1387-1405): no coefficients, no eobs, tx_depth 0 and

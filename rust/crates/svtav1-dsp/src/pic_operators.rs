@@ -392,7 +392,7 @@ mod tests {
         let coeff = [10i32, -10, 5, 5];
         let recon = [8i32, -8, 5, 4];
         let nz = picture_full_distortion32_bits_single(&coeff, &recon, 2, 2, 2, true);
-        assert_eq!(nz.residual, 4 + 4 + 0 + 1);
+        assert_eq!(nz.residual, (4 + 4) + 1);
         assert_eq!(nz.prediction, 100 + 100 + 25 + 25);
         let zero = picture_full_distortion32_bits_single(&coeff, &recon, 2, 2, 2, false);
         assert_eq!(zero.residual, nz.prediction);

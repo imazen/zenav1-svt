@@ -42,6 +42,8 @@ pub enum EncodeError {
         /// Human-readable reason the dimensions were rejected.
         reason: &'static str,
     },
+    /// A pixel-plane buffer could not be read or materialized.
+    Buffer(zenpixels::BufferError),
     /// A configuration combination the port cannot (yet) encode.
     UnsupportedConfig(&'static str),
 }
@@ -74,13 +76,21 @@ impl core::fmt::Display for EncodeError {
                 height,
                 reason,
             } => write!(f, "invalid dimensions {width}x{height}: {reason}"),
+            EncodeError::Buffer(error) => write!(f, "invalid plane buffer: {error}"),
             EncodeError::UnsupportedConfig(what) => write!(f, "unsupported config: {what}"),
         }
     }
 }
 
 // Stable in `core` since Rust 1.81; the workspace MSRV is 1.85.
-impl core::error::Error for EncodeError {}
+impl core::error::Error for EncodeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Buffer(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +122,7 @@ mod tests {
                 reason: "monochrome encode requires 8-aligned dims",
             },
             EncodeError::UnsupportedConfig("inter frames are not implemented"),
+            EncodeError::Buffer(zenpixels::BufferError::IncompatibleLayout),
         ];
 
         for e in &samples {
@@ -151,6 +162,12 @@ mod tests {
                     assert!(
                         s.contains(reason),
                         "the reason must be in the message: {s:?}"
+                    );
+                }
+                EncodeError::Buffer(error) => {
+                    assert!(
+                        s.contains(&error.to_string()),
+                        "missing buffer detail: {s:?}"
                     );
                 }
                 EncodeError::UnsupportedConfig(what) => {

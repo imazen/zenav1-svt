@@ -71,7 +71,7 @@ pub(crate) fn max_block_cap_active(arm: ScArm, preset: i8, full_sb: bool) -> boo
         return false;
     }
     match arm {
-        ScArm::Allintra => i8::try_from(preset).is_ok_and(|m| m > M7),
+        ScArm::Allintra => preset > M7,
         ScArm::Video { .. } => false,
     }
 }
@@ -95,7 +95,7 @@ pub(crate) fn max_block_cap_active(arm: ScArm, preset: i8, full_sb: bool) -> boo
 /// cell needs it.
 #[must_use]
 pub(crate) fn disallow_4x4(arm: ScArm, preset: i8) -> bool {
-    let m = i8::try_from(crate::rate_arm::eff_enc_mode(arm, preset)).unwrap_or(i8::MAX);
+    let m = crate::rate_arm::eff_enc_mode(arm, preset);
     match arm {
         ScArm::Allintra => leaf::get_disallow_4x4_allintra(m),
         ScArm::Video { .. } => leaf::get_disallow_4x4_default(m),
@@ -110,7 +110,7 @@ pub(crate) fn nsq_geom_level(
     preset: i8,
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    let m = i8::try_from(preset).unwrap_or(i8::MAX);
+    let m = preset;
     match arm {
         ScArm::Allintra => leaf::get_nsq_geom_level_allintra(m),
         ScArm::Video { .. } => {
@@ -213,7 +213,7 @@ pub(crate) fn nsq_search_level_with_coeff(
     reference: crate::reference::SvtReference,
 ) -> u8 {
     let coeff = input_coeff_lvl(coeff_level);
-    let m = i8::try_from(preset).unwrap_or(i8::MAX);
+    let m = preset;
     match arm {
         // Research mode reads the actual picture coefficient class here.
         ScArm::Allintra => leaf::get_nsq_search_level_allintra(m, cli_qp, coeff, SEQ_QP_MOD),

@@ -97,15 +97,7 @@ pub(super) fn encode_one_tile_body(
     #[cfg(all(test, feature = "fallible-alloc"))] test_fail_multi_uv_alloc: Option<
         alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>,
     >,
-) -> Result<
-    (
-        Vec<u8>,
-        Vec<crate::partition::PartitionTree>,
-        Option<TileCanvas10>,
-        Vec<bool>,
-    ),
-    whereat::prelude::At<EncodeError>,
-> {
+) -> Result<TileResult, whereat::prelude::At<EncodeError>> {
     crate::stop_check(stop)?;
     let (tile_sb_row_start, tile_sb_row_end) = tile_grid.row_span(tile_idx / tile_grid.tile_cols);
     let (tile_sb_col_start, tile_sb_col_end) = tile_grid.col_span(tile_idx % tile_grid.tile_cols);
@@ -1027,8 +1019,8 @@ pub(super) fn encode_one_tile_body(
         && !tile_sc.allow_screen_content_tools
         && tile_grid.tile_cols == 1
         && tile_grid.tile_rows == 1
-        && w % sb_size == 0
-        && h % sb_size == 0
+        && w.is_multiple_of(sb_size)
+        && h.is_multiple_of(sb_size)
         && let (Some(entropy), Some((source, stride))) = (sim_ectx.as_ref(), pd0_hbd_src)
     {
         Some(super::super::bd10_reencode::Bd10LiveLuma::new(
@@ -1839,17 +1831,17 @@ pub(super) fn encode_one_tile_body(
                 // join against the C-side CSEED dump row-for-row.
                 eprint!(" t1eobY");
                 for c in 0..4 {
-                    let e = &cfc.coeff_base_eob_cdf[(1 * 2 + 0) * 4 + c];
+                    let e = &cfc.coeff_base_eob_cdf[2 * 4 + c];
                     eprint!(" {},{}", e[0], e[1]);
                 }
                 eprint!(" t1baseY");
                 for c in 0..6 {
-                    let e = &cfc.coeff_base_cdf[(1 * 2 + 0) * 42 + c];
+                    let e = &cfc.coeff_base_cdf[2 * 42 + c];
                     eprint!(" {},{},{}", e[0], e[1], e[2]);
                 }
                 eprint!(" t1brY");
                 for c in 0..4 {
-                    let e = &cfc.coeff_br_cdf[(1 * 2 + 0) * 21 + c];
+                    let e = &cfc.coeff_br_cdf[2 * 21 + c];
                     eprint!(" {},{}", e[0], e[1]);
                 }
                 eprint!(" t1skip=");
@@ -1857,7 +1849,7 @@ pub(super) fn encode_one_tile_body(
                     eprint!(
                         "{}{}",
                         if c == 0 { "" } else { "," },
-                        cfc.txb_skip_cdf[1 * 13 + c][0]
+                        cfc.txb_skip_cdf[13 + c][0]
                     );
                 }
                 let ds = &cfc.dc_sign_cdf[0];
@@ -1941,7 +1933,7 @@ pub(super) fn encode_one_tile_body(
                             .map(|c| c[0])
                             .collect::<Vec<_>>()
                     ),
-                    join(&cfc.inter_ext_tx_cdf[1 * 4 + 1][..16]),
+                    join(&cfc.inter_ext_tx_cdf[4 + 1][..16]),
                     fc.palette_y_mode_cdf[0][0][0],
                     fc.palette_y_mode_cdf[0][1][0],
                     fc.palette_y_mode_cdf[0][2][0],

@@ -71,7 +71,9 @@ fn fill_levels_core(coeff: &[i32], width: usize, height: usize, levels_buf: &mut
 fn fill_rows_core<const W: usize>(coeff: &[i32], height: usize, levels_buf: &mut [u8]) {
     let s: usize = W + TX_PAD_HOR;
     for (src_row, row) in coeff[..height * W]
-        .chunks_exact(W)
+        .as_chunks::<W>()
+        .0
+        .iter()
         .zip(levels_buf[..height * s].chunks_exact_mut(s))
     {
         for c in 0..W {
@@ -202,7 +204,9 @@ fn fill_rows_v3<const W: usize>(
 ) {
     let s: usize = W + TX_PAD_HOR;
     for (src_row, row) in coeff[..height * W]
-        .chunks_exact(W)
+        .as_chunks::<W>()
+        .0
+        .iter()
         .zip(levels_buf[..height * s].chunks_exact_mut(s))
     {
         let mut c = 0usize;

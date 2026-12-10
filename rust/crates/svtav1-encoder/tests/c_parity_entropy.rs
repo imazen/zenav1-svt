@@ -619,6 +619,7 @@ fn coeff_c_levels_and_contexts_match_c() {
 ///      leftovers of every previous shape) and comparing
 ///      `get_nz_map_contexts`/`br_ctx` against the real-C reference built on a
 ///      correctly-zeroed buffer.
+///
 /// x86_64 ONLY: compares against `cref::get_nz_map_contexts_sse2`, an SSE2
 /// kernel with no counterpart on other architectures. Gated at COMPILE time
 /// (not skipped at runtime) so the rest of this suite links and runs on arm64 —
@@ -848,6 +849,7 @@ fn txb_init_levels_simd_matches_c() {
 /// raster position a compared position, exercising every position-base offset
 /// and the 5-neighbour stencil at every coordinate of every block shape.
 /// This is the nz-map analogue of `txb_init_levels_simd_matches_c`.
+///
 /// x86_64 ONLY: compares against `cref::get_nz_map_contexts_sse2`, an SSE2
 /// kernel with no counterpart on other architectures. Gated at COMPILE time
 /// (not skipped at runtime) so the rest of this suite links and runs on arm64 —

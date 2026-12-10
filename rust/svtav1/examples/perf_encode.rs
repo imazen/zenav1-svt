@@ -454,7 +454,7 @@ fn encode_sequence(
 /// `SVTAV1_TUNE=<0..6>`: the mainline `--tune`, the same override
 /// `identity_run` reads, so a timing cell can exercise the per-block SSIM
 /// rdmult (tunes 2..4). Unset leaves the pipeline default untouched.
-fn apply_tune_env(mut p: EncodePipeline) -> EncodePipeline {
+fn apply_tune_env(mut p: EncodePipeline<'_>) -> EncodePipeline<'_> {
     if let Ok(t) = std::env::var("SVTAV1_TUNE") {
         p.hdr.tune = t.parse().expect("SVTAV1_TUNE must be a u8");
     }

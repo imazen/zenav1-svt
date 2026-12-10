@@ -1344,7 +1344,7 @@ impl<'a> Pd0Ctx<'a> {
                 self.stride,
                 abs_x,
                 abs_y,
-                &pred,
+                pred,
             ));
         }
         // subres_ctrls.step for this config; the 8-tall cap is on the SHORT
@@ -1609,6 +1609,10 @@ impl<'a> Pd0Ctx<'a> {
     /// product_coding_loop.c:10481), which is NOT the same as an out-of-bounds
     /// quadrant — those are `continue`d and contribute nothing
     /// ([`Pd0Eval::off`]).
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep the stage outputs visible together at the signature"
+    )]
     fn pick_q(
         &mut self,
         sq_size: usize,
@@ -2024,9 +2028,7 @@ impl<'a> Pd0Ctx<'a> {
             // (C `init_md_scan`'s `test_depth`), and if its split is also
             // invalid then `pc_tree->rdc.valid` stays 0 and
             // `svt_aom_pick_partition_pd0` returns false to ITS parent.
-            let Some(cost) = parent_cost else {
-                return None;
-            };
+            let cost = parent_cost?;
             // C `svt_aom_pick_partition_pd0` (:10564): `if (!valid_part &&
             // pc_tree->rdc.valid) mode_decision_update_neighbor_arrays_pd0`.
             // The abandoned split's children may already have written; the

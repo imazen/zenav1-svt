@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn apply_tpl_qp(
         &self,
@@ -165,6 +165,10 @@ impl EncodePipeline {
     }
 
     #[inline(always)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep the stage outputs visible together at the signature"
+    )]
     pub(super) fn resolve_primary_ref_cdfs(
         &self,
         is_key: bool,
@@ -225,7 +229,7 @@ impl EncodePipeline {
         temporal_layer: u8,
         frame_me: &Option<crate::inter_me_arm::FrameMe>,
     ) -> Option<crate::port_global_me::GmEstimation> {
-        let gm_estimation = frame_me.as_ref().and_then(|me| {
+        frame_me.as_ref().and_then(|me| {
             let gm_level = self.gm_level_for_frame(is_key);
             let ctrls = crate::port_enc_mode_config::ctrls::set_gm_controls(
                 gm_level,
@@ -256,8 +260,7 @@ impl EncodePipeline {
                     gm_pp_detected: false,
                 },
             )
-        });
-        gm_estimation
+        })
     }
 
     #[inline(always)]
@@ -343,7 +346,7 @@ impl EncodePipeline {
         c_quant: &Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>,
         seq_tools: crate::entropy::obu::SeqTools,
     ) -> Option<crate::inter_hdr_arm::PipelineMdInputs> {
-        let pipeline_md_inputs = if is_key {
+        if is_key {
             None
         } else {
             let pd = pic_decision.as_ref();
@@ -427,7 +430,6 @@ impl EncodePipeline {
                 // other references (and non-fork HDR modes refuse the knob).
                 complex_hvs: self.hdr.complex_hvs,
             })
-        };
-        pipeline_md_inputs
+        }
     }
 }

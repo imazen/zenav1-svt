@@ -1,6 +1,6 @@
 #[cfg(feature = "avif-container")]
 fn main() {
-    use svtav1::avif::{
+    use zenav1_svt::avif::{
         AvifEncoder,
         animation::{
             AmveBox, AnimationFrame, AnimationOptions, AnimationTiming, CclvBox, ClliBox, CropRect,
@@ -49,10 +49,10 @@ fn main() {
         .collect();
     let mut options = AnimationOptions::default();
     if let Ok(count) = std::env::var("AVIF_REPEAT") {
-        options.repetition = if count == "infinite" {
-            RepetitionCount::Infinite
+        options = if count == "infinite" {
+            options.with_infinite_loop()
         } else {
-            RepetitionCount::Finite(count.parse().unwrap())
+            options.with_repetition(RepetitionCount::Finite(count.parse().unwrap()))
         };
     }
     if let Ok(crop) = std::env::var("AVIF_CROP") {
@@ -60,34 +60,36 @@ fn main() {
         let [x, y, width, height] = values.as_slice() else {
             panic!("AVIF_CROP=x,y,width,height")
         };
-        options.crop = Some(CropRect::new(*x, *y, *width, *height));
+        options = options.with_crop(CropRect::new(*x, *y, *width, *height));
     }
-    options.rotation = std::env::var("AVIF_ROTATION")
-        .ok()
-        .map(|v| v.parse().unwrap());
-    options.mirror = std::env::var("AVIF_MIRROR")
-        .ok()
-        .map(|v| v.parse().unwrap());
+    if let Ok(rotation) = std::env::var("AVIF_ROTATION") {
+        options = options.with_rotation(rotation.parse().unwrap());
+    }
+    if let Ok(mirror) = std::env::var("AVIF_MIRROR") {
+        options = options.with_mirror(mirror.parse().unwrap());
+    }
     if let Ok(spacing) = std::env::var("AVIF_PASP") {
         let (h, v) = spacing.split_once(',').expect("AVIF_PASP=h,v");
-        options.pixel_aspect_ratio = Some(PaspBox::new(h.parse().unwrap(), v.parse().unwrap()));
+        options =
+            options.with_pixel_aspect_ratio(PaspBox::new(h.parse().unwrap(), v.parse().unwrap()));
     }
-    options.premultiplied_alpha = std::env::var_os("AVIF_PREMULTIPLIED").is_some();
+    options = options.with_premultiplied_alpha(std::env::var_os("AVIF_PREMULTIPLIED").is_some());
     if std::env::var_os("AVIF_METADATA").is_some() {
-        options.icc = Some(std::fs::read(std::env::var("AVIF_ICC").expect("AVIF_ICC")).unwrap());
-        options.exif = Some(b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec());
-        options.xmp = Some(
+        options =
+            options.with_icc(std::fs::read(std::env::var("AVIF_ICC").expect("AVIF_ICC")).unwrap());
+        options = options.with_exif(b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec());
+        options = options.with_xmp(
             b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><probe>animation</probe></x:xmpmeta>".to_vec(),
         );
-        options.amve = Some(AmveBox::new(100_000, 15635, 16450));
+        options = options.with_amve(AmveBox::new(100_000, 15635, 16450));
         let mut cclv = CclvBox::new();
         cclv.primaries = Some([(-1234, 45678), (7500, 3000), (34000, 16000)]);
         cclv.min_luminance = Some(0);
         cclv.max_luminance = Some(10_000_000);
         cclv.avg_luminance = Some(1_000_000);
-        options.cclv = Some(cclv);
-        options.clli = Some(ClliBox::new(1000, 400));
-        options.mdcv = Some(MdcvBox::new(
+        options = options.with_cclv(cclv);
+        options = options.with_clli(ClliBox::new(1000, 400));
+        options = options.with_mdcv(MdcvBox::new(
             [(13250, 34500), (7500, 3000), (34000, 16000)],
             (15635, 16450),
             10000000,

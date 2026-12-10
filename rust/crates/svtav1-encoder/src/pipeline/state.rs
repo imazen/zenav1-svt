@@ -82,7 +82,7 @@ pub(super) struct FrameDecision {
 }
 
 /// Encoder pipeline state.
-pub struct EncodePipeline {
+pub struct EncodePipeline<'stop> {
     /// Pinned source identity, independent of HDR mode. Constructors default
     /// to Mainline431 (pristine v4.3.1).
     pub reference: crate::reference::SvtReference,
@@ -401,6 +401,10 @@ pub struct EncodePipeline {
     /// codes several frames (a whole mini-GOP), so the single `last_recon`
     /// slot silently drops all but the last; this queue loses none. Pushed
     /// only when [`Self::with_recon_output`] is set.
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep display order and its three reconstructed planes together"
+    )]
     pub recon_frames: alloc::collections::VecDeque<(u64, (Vec<u8>, Vec<u8>, Vec<u8>))>,
     /// The same reconstruction BEFORE the in-loop deblocking filter was
     /// applied (equals `last_recon` when the picked levels are all zero).
@@ -517,6 +521,7 @@ pub struct EncodePipeline {
     /// the infallible `encode_frame*` methods are unaffected. Set via
     /// [`Self::with_stop`].
     pub stop: almost_enough::StopToken,
+    pub(super) borrowed_stop: Option<&'stop dyn enough::Stop>,
     /// C's picture-decision state (`PictureDecisionContext` — the shadow DPB,
     /// the layer-0/1 toggle rings and the reference-order-hint map), carried
     /// across frames so [`crate::port_picstruct::picture_decision_per_picture`]

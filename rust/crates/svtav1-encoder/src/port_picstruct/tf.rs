@@ -275,7 +275,7 @@ pub fn tf_controls(hierarchical_levels: u8, tf_level: u8) -> [TfCtrls; 3] {
                 ..base
             };
         }
-        6 | 7 | 8 | 9 => {
+        6..=9 => {
             // The fast tail: chroma off, exhaustive-error thresholds, 2-tap
             // subsampled subpel, key-frame noise reuse, and L1 disabled.
             let is8 = if hier < 5 { 8 } else { 16 };

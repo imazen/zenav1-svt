@@ -9,7 +9,7 @@ pub(super) struct PrefilterRecon10 {
     pub(super) uv: Option<(Vec<u16>, Vec<u16>)>,
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn prepare_recon_output(
         &self,
@@ -116,7 +116,7 @@ impl EncodePipeline {
         padded_ref_hbd: Option<crate::picture::PaddedRefHbd>,
         recon_msb8: &Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
     ) -> alloc::boxed::Box<crate::picture::PaddedRef> {
-        let padded_ref = {
+        {
             let (rw, rh) = (w, h);
             // C's reference-picture border is `super_block_size + 32`
             // (enc_handle.c:1212-1217), NOT `scs->border` — see
@@ -154,8 +154,7 @@ impl EncodePipeline {
                 uv,
                 hbd: padded_ref_hbd,
             })
-        };
-        padded_ref
+        }
     }
 }
 
@@ -207,7 +206,7 @@ pub(super) fn pad_ref_visible_edge<T: Copy>(
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn take_recon10(
         &self,
@@ -325,7 +324,8 @@ impl EncodePipeline {
         // block, for two reasons: that block MOVES `recon10` into
         // `last_recon10_final`, and it also applies FILM GRAIN, which is an
         // output-only transform that must never reach the DPB.
-        let padded_ref_hbd = recon10.as_ref().map(|(y10, u10, v10)| {
+
+        recon10.as_ref().map(|(y10, u10, v10)| {
             let rb = crate::picture::ref_pic_border(self.sb_size, self.superres_denom.is_some());
             let y = crate::picture::PaddedPlaneHbd::from_plane(y10, w, h, rb);
             let uv = if chroma.is_some() {
@@ -342,8 +342,7 @@ impl EncodePipeline {
                 None
             };
             crate::picture::PaddedRefHbd { y, uv }
-        });
-        padded_ref_hbd
+        })
     }
 
     #[inline(always)]

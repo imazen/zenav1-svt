@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl<'stop> EncodePipeline<'stop> {
     /// Create a new encoding pipeline.
     pub fn new(
         width: u32,
@@ -69,7 +69,7 @@ impl EncodePipeline {
         let derived_sb = crate::sb128_geom::derive_super_block_size(
             dims.aligned_w,
             dims.aligned_h,
-            preset as i8,
+            preset,
             &sb_inputs,
         );
         let (sb_size, sb128_fallback) = Self::resolve_sb_size(derived_sb, None, preset);
@@ -162,6 +162,7 @@ impl EncodePipeline {
             thread_count: 0,
             // Feature 1: no-op token (never stops) — zero-cost `None` variant.
             stop: almost_enough::StopToken::new(enough::Unstoppable),
+            borrowed_stop: None,
         }
     }
 
@@ -264,7 +265,7 @@ impl EncodePipeline {
     /// reference's fork defaults into [`Self::hdr`], so one call switches
     /// the whole encoder. Ratchet has no mainline mode and implies
     /// [`SvtHdrMode::HdrFork`](crate::hdr_mode::SvtHdrMode); Mainline431
-    /// implies `Mainline` (the rule `svtav1::avif::AvifEncoder`
+    /// implies `Mainline` (the rule `zenav1_svt::avif::AvifEncoder`
     /// uses). Assigning the `reference` field alone leaves `hdr` at the
     /// previous reference's defaults, which Ratchet refuses.
     pub fn with_reference(mut self, reference: crate::reference::SvtReference) -> Self {
@@ -293,7 +294,7 @@ impl EncodePipeline {
         let derived = crate::sb128_geom::derive_super_block_size(
             self.width as usize,
             self.height as usize,
-            self.speed_config.preset as i8,
+            self.speed_config.preset,
             &sb_inputs,
         );
         self.derived_sb_size = derived;

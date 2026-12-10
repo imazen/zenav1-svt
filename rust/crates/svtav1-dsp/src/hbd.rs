@@ -662,7 +662,7 @@ fn predict_smooth_hbd_impl_v3(
     width: usize,
     height: usize,
 ) {
-    if width % 4 != 0 || width > 64 {
+    if !width.is_multiple_of(4) || width > 64 {
         predict_smooth_hbd_core(dst, dst_stride, above, left, width, height);
         return;
     }

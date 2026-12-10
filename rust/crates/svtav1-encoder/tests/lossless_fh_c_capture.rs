@@ -189,7 +189,7 @@ fn gradient_64() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (y, vec![128u8; w * h / 4], vec![128u8; w * h / 4])
 }
 
-fn encode_gradient_64(qp: u8) -> (Vec<u8>, svtav1_encoder::pipeline::EncodePipeline) {
+fn encode_gradient_64(qp: u8) -> (Vec<u8>, svtav1_encoder::pipeline::EncodePipeline<'static>) {
     use svtav1_encoder::pipeline::EncodePipeline;
     use svtav1_encoder::rate_control::{RcConfig, RcMode};
     let rc = RcConfig {

@@ -66,7 +66,7 @@ fn the_ports_own_mvp_stack_reproduces_cs_pred_mv_mode_ctx_and_drl() {
         use_ref_frame_mvs: true,
         order_hint_info: OrderHintInfo {
             enable_order_hint: true,
-            order_hint_bits: u32::from(crate::entropy::obu::ORDER_HINT_BITS),
+            order_hint_bits: crate::entropy::obu::ORDER_HINT_BITS,
         },
         cur_order_hint: 1,
         ref_order_hint: [0; 8],
@@ -511,7 +511,7 @@ fn the_real_pack_walk_writes_cs_inter_tile() {
         enable_masked_compound: false,
         enable_jnt_comp: false,
         enable_order_hint: true,
-        order_hint_bits: u32::from(crate::entropy::obu::ORDER_HINT_BITS),
+        order_hint_bits: crate::entropy::obu::ORDER_HINT_BITS,
         is_motion_mode_switchable: true,
         allow_warped_motion: true,
         allow_high_precision_mv: false,
@@ -540,7 +540,7 @@ fn the_real_pack_walk_writes_cs_inter_tile() {
         use_ref_frame_mvs: true,
         order_hint_info: crate::inter_mvp::OrderHintInfo {
             enable_order_hint: true,
-            order_hint_bits: u32::from(crate::entropy::obu::ORDER_HINT_BITS),
+            order_hint_bits: crate::entropy::obu::ORDER_HINT_BITS,
         },
         cur_order_hint: 1,
         ref_order_hint: [0; 8],

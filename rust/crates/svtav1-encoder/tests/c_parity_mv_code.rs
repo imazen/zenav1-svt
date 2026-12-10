@@ -300,11 +300,13 @@ fn c_parity_get_mv_joint() {
 /// Build a corpus of (mv, ref_mv) pairs that reaches every MV class, both
 /// signs, every joint type, and every fractional/hp bit — with NONZERO
 /// reference MVs, which the existing `c_parity_mv.rs` suite never uses.
-fn mv_corpus(rng: &mut Rng, n: usize) -> (Vec<(i16, i16)>, Vec<(i16, i16)>) {
+type MotionVector = (i16, i16);
+
+fn mv_corpus(rng: &mut Rng, n: usize) -> (Vec<MotionVector>, Vec<MotionVector>) {
     let mut mvs: Vec<(i16, i16)> = Vec::new();
     let mut refs: Vec<(i16, i16)> = Vec::new();
     // Deterministic edge cases first.
-    let fixed: &[((i16, i16), (i16, i16))] = &[
+    let fixed: &[(MotionVector, MotionVector)] = &[
         ((0, 0), (0, 0)),           // MV_JOINT_ZERO
         ((7, 7), (7, 7)),           // zero diff from a nonzero ref
         ((8, 7), (7, 7)),           // HNZVZ

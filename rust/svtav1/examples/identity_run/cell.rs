@@ -389,17 +389,17 @@ impl CellSpec {
                 "no_y" => table.num_y_points = 0,
                 _ => {}
             }
-            p.film_grain.table = Some(table);
-            p.film_grain.ignore_ref = g.ignore_ref;
+            p.film_grain = core::mem::take(&mut p.film_grain).with_table(table);
+            p.film_grain = core::mem::take(&mut p.film_grain).with_ignore_ref(g.ignore_ref);
         }
         if let Some(v) = g.strength {
-            p.film_grain.denoise_strength = v;
+            p.film_grain = core::mem::take(&mut p.film_grain).with_strength(v);
         }
         if let Some(v) = g.apply {
-            p.film_grain.denoise_apply = v != 0;
+            p.film_grain = core::mem::take(&mut p.film_grain).with_denoise_apply(v != 0);
         }
         if let Some(v) = g.adaptive {
-            p.film_grain.adaptive = v != 0;
+            p.film_grain = core::mem::take(&mut p.film_grain).with_adaptive(v != 0);
         }
     }
 

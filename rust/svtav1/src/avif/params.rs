@@ -124,6 +124,16 @@ impl AvifEncoder {
     /// Lossless requests require source-preserving settings. Codec quality
     /// values that map to QP 0 require `SnapToSupported` when requested explicitly.
     pub fn try_with_params(
+        self,
+        params: &EncodeParams,
+        image: &ImageCharacteristics,
+        input: StillInputFormat,
+    ) -> Result<(Self, OperatingPoint), crate::At<super::EncodeError>> {
+        self.apply_params(params, image, input)
+            .map_err(|error| whereat::at!(super::EncodeError::Params(error)))
+    }
+
+    fn apply_params(
         mut self,
         params: &EncodeParams,
         image: &ImageCharacteristics,

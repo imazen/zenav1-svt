@@ -332,7 +332,7 @@ impl DrCtrls {
             },
             // case 2 / case 3 / case 4: video-only, identical to case 1 except
             // for the s1/e1 threshold and the two split thresholds.
-            2 | 3 | 4 => DrCtrls {
+            2..=4 => DrCtrls {
                 adaptive: true,
                 no_restriction: false,
                 s1_th: match level {

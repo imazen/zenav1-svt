@@ -4,7 +4,7 @@
 //! # Why this exists
 //!
 //! Animated AVIF is a shipping product path — `AvifEncoder::encode_animation_*`
-//! and, since `svtav1::rgba`, `encode_rgba_animation` — and until this file it
+//! and, since `zenav1_svt::rgba`, `encode_rgba_animation` — and until this file it
 //! had NO test anywhere in the workspace. `examples/animation_probe.rs`
 //! produces files; nothing asserted anything about them. A regression that
 //! dropped a frame, collapsed the timing, or wrote a still instead of a
@@ -22,9 +22,9 @@
 // whole parsed container is the clearest way to state the assertions.
 #![allow(deprecated)]
 
-use svtav1::avif::AvifEncoder;
-use svtav1::avif::animation::{AnimationFrame, AnimationTiming};
-use svtav1::rgba::RgbaFrame;
+use zenav1_svt::avif::AvifEncoder;
+use zenav1_svt::avif::animation::{AnimationFrame, AnimationTiming};
+use zenav1_svt::rgba::RgbaFrame;
 
 /// A recognisable moving pattern: each frame shifts, so a decoder that
 /// silently repeated frame 0 would produce identical samples and fail the
@@ -222,4 +222,71 @@ fn an_empty_animation_is_refused_rather_than_written() {
         err.is_err(),
         "an animation with no frames must be refused, not written as an empty track"
     );
+}
+
+#[test]
+fn packed_still_uses_a_single_image_with_optional_alpha() {
+    use zenpixels::{PixelView, formats};
+
+    let (width, height) = (17, 19);
+    let mut rgba = [92, 71, 53, 255].repeat((width * height) as usize);
+    let encoder = AvifEncoder::new().with_speed(10);
+    let opaque = parse(&encoder.encode_rgba(&rgba, width, height).unwrap());
+    assert!(opaque.animation.is_none());
+    assert!(opaque.alpha_item.is_none());
+
+    rgba[3] = 0;
+    rgba[7] = 137;
+    let base = encoder.encode_rgba(&rgba, width, height).unwrap();
+    let data = parse(&base);
+    assert!(data.animation.is_none());
+    assert!(data.alpha_item.is_some());
+
+    let stride = (width * 4 + 13) as usize;
+    let mut strided = vec![99; stride * height as usize];
+    for (src, dst) in rgba
+        .chunks_exact(width as usize * 4)
+        .zip(strided.chunks_exact_mut(stride))
+    {
+        dst[..src.len()].copy_from_slice(src);
+    }
+    let view = PixelView::new(&strided, width, height, stride, &formats::RGBA8_SRGB).unwrap();
+    assert_eq!(base, encoder.encode_pixels(&view).unwrap());
+
+    let gray = vec![120; (width * height) as usize];
+    let gray = PixelView::from_bytes(&gray, width, height, &formats::GRAY8_SRGB).unwrap();
+    let gray = parse(&encoder.encode_pixels(&gray).unwrap());
+    assert!(gray.animation.is_none());
+    assert!(gray.alpha_item.is_none());
+}
+
+#[test]
+fn packed_still_polls_borrowed_stop_during_conversion() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zenav1_svt::avif::EncodeError;
+    use zenav1_svt::enough::{Stop, StopReason};
+    use zenpixels::{PixelView, formats};
+
+    struct Budget<'a>(&'a AtomicUsize);
+    impl Stop for Budget<'_> {
+        fn check(&self) -> Result<(), StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 8 {
+                Err(StopReason::TimedOut)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let calls = AtomicUsize::new(0);
+    let rgba = [255; 32 * 32 * 4];
+    let view = PixelView::from_bytes(&rgba, 32, 32, &formats::RGBA8_SRGB).unwrap();
+    let error = AvifEncoder::new()
+        .encode_pixels_with_stop(&view, &Budget(&calls))
+        .unwrap_err();
+    assert!(matches!(
+        error.error(),
+        EncodeError::Cancelled(StopReason::TimedOut)
+    ));
+    assert_eq!(calls.load(Ordering::Relaxed), 9);
 }

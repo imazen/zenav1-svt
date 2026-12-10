@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-types.txt 954 lines (supported surface) | zenav1-svt-types.features.txt 2 added (features: fallible-alloc,std) | zenav1-svt-types.internal.txt 75 lines (75 hidden + 0 excluded-feature)
+# files: zenav1-svt-types.txt 956 lines (supported surface) | zenav1-svt-types.features.txt 2 added (features: fallible-alloc,std) | zenav1-svt-types.internal.txt 75 lines (75 hidden + 0 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
@@ -17,15 +17,15 @@
 #   pub macros                                  2
 #   inherent methods                            5
 #   struct fields                             209
-#   enum variants                             288
+#   enum variants                             290
 #   trait roster entries (type × trait)       408
 #   auto-trait-complete types                  75
 #
 # per-module pub lines:
 #   (root)                           52
-#   svtav1_types                    829
+#   svtav1_types                    831
 
-## items (877 lines)
+## items (879 lines)
 
 pub mod svtav1_types
 pub mod svtav1_types::alloc_util
@@ -263,6 +263,7 @@ pub mod svtav1_types::error
 pub svtav1_types::error::EncodeError::AllocFailed
 pub svtav1_types::error::EncodeError::AllocFailed::context: &'static str
 pub svtav1_types::error::EncodeError::AllocFailed::requested_bytes: u64
+pub svtav1_types::error::EncodeError::Buffer(zenpixels::pixel_ops::BufferError)
 pub svtav1_types::error::EncodeError::Cancelled(enough::reason::StopReason)
 pub svtav1_types::error::EncodeError::InvalidDimensions
 pub svtav1_types::error::EncodeError::InvalidDimensions::height: u32
@@ -889,6 +890,7 @@ pub macro svtav1_types::try_with_capacity!
 pub svtav1_types::EncodeError::AllocFailed
 pub svtav1_types::EncodeError::AllocFailed::context: &'static str
 pub svtav1_types::EncodeError::AllocFailed::requested_bytes: u64
+pub svtav1_types::EncodeError::Buffer(zenpixels::pixel_ops::BufferError)
 pub svtav1_types::EncodeError::Cancelled(enough::reason::StopReason)
 pub svtav1_types::EncodeError::InvalidDimensions
 pub svtav1_types::EncodeError::InvalidDimensions::height: u32

@@ -6,30 +6,21 @@
 //! gate behind every claim, and configurations outside the envelope are
 //! refused with the measurement in the refusal text, never approximated.
 //!
-//! # Two ways in
-//!
-//! - [`avif::AvifEncoder`]: stills and (with `avif-container`) animated AVIF,
-//!   configured by quality, speed, reference and fork knobs.
-//! - [`pipeline::EncodePipeline`]: raw AV1 OBUs, one frame per call, for
-//!   callers that own the container and the GOP.
+//! Use [`avif::AvifEncoder`] for raw AV1 stills and, with `avif-container`,
+//! for still and animated AVIF files.
 //!
 //! ```no_run
-//! use svtav1::pipeline::{EncodePipeline, RcConfig, RcMode};
+//! use zenav1_svt::avif::AvifEncoder;
 //!
-//! let (w, h) = (64u32, 64u32);
-//! let rc = RcConfig { mode: RcMode::Cqp, qp: 32, ..RcConfig::default() };
-//! let mut p = EncodePipeline::new(w, h, 8, rc, 0, 1).with_chroma_420(true);
-//! let (y, u, v) = (vec![128u8; 64 * 64], vec![128u8; 32 * 32], vec![128u8; 32 * 32]);
-//! let obu = p.try_encode_frame_420(&y, &u, &v, w as usize).expect("encode");
-//! assert!(!obu.is_empty());
+//! let y = vec![128; 64 * 64];
+//! let uv = vec![128; 32 * 32];
+//! let obu = AvifEncoder::new().encode_yuv420(&y, &uv, &uv, 64, 64, 64)?;
+//! assert!(!obu.data().is_empty());
+//! # Ok::<(), whereat::At<zenav1_svt::avif::EncodeError>>(())
 //! ```
 //!
-//! Or pass a borrowed [`zenpixels::PlanarView`] directly via
-//! [`pipeline::EncodePipeline::try_encode_planar`] or [`avif::AvifEncoder::encode_planar`].
-//!
-//! The internal crates (`encoder`, `dsp`, `types`, `entropy`, `tables`) are
-//! re-exported only with the `__expert` feature: their surface is the port's
-//! working structure, not an interface.
+//! The `__expert` feature exposes the raw frame-by-frame pipeline and internal
+//! implementation crates for callers who need control over the GOP.
 //!
 //! # Safety
 //!
@@ -38,18 +29,22 @@
 //! safe intrinsics API.
 #![forbid(unsafe_code)]
 
+whereat::define_at_crate_info!();
+
 pub use enough;
+pub use whereat::At;
 #[cfg(feature = "zencodec")]
 pub use zencodec;
 pub use zenpixels;
 
 pub mod avif;
 pub mod policy;
-/// RGBA / packed pixel convenience: decoded pixels in, animated AVIF out.
+/// RGBA / packed pixel convenience: decoded pixels in, still or animated AVIF out.
 #[cfg(feature = "avif-container")]
 pub mod rgba;
 
 /// The raw-OBU encode API: the pipeline and the types its signatures take.
+#[cfg(feature = "__expert")]
 pub mod pipeline {
     pub use svtav1_encoder::entropy::obu::{
         ColorDescription, FilmGrainParams, compute_seq_level_idx,

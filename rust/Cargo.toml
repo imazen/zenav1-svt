@@ -19,9 +19,9 @@ repository = "https://github.com/imazen/zenav1-svt"
 # Package names carry the `zenav1-svt-` prefix; each crate keeps a SHORT
 # `[lib] name` (`svtav1_types`, ...) so interior `use svtav1_types::…` paths
 # stay stable across the rename.
-zenav1-svt-types = { version = "0.1.0", path = "crates/svtav1-types", default-features = false }
-zenav1-svt-dsp = { version = "0.1.0", path = "crates/svtav1-dsp", default-features = false }
-zenav1-svt-encoder = { version = "0.1.0", path = "crates/svtav1-encoder", default-features = false }
+zenav1-svt-types = { version = "=0.1.0", path = "crates/svtav1-types", default-features = false }
+zenav1-svt-dsp = { version = "=0.1.0", path = "crates/svtav1-dsp", default-features = false }
+zenav1-svt-encoder = { version = "=0.1.0", path = "crates/svtav1-encoder", default-features = false }
 
 zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
 

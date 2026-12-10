@@ -1,3 +1,8 @@
+#![allow(
+    clippy::excessive_precision,
+    reason = "Keep the window literals identical to the C noise model"
+)]
+
 // Copyright (c) 2017-2018, Alliance for Open Media. BSD-2-Clause and AOM Patent License.
 // Literal half-cosine windows from noise_model.c; do not recompute with cos().
 pub(super) const WINDOW_2: [f32; 4] = [0.500000, 0.500000, 0.500000, 0.500000];

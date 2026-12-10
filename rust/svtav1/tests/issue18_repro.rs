@@ -524,8 +524,8 @@ fn issue18_bd10_directional_single_tile_control_matches_aomdec() {
 /// is forced by AREA (the way `3000x4000` forces its own), with a partial
 /// superblock on BOTH axes, at the preset the reporter used.
 ///
-/// `2920x3270` is the cheapest cell with all four properties: sb `46x52 = 2392
-/// > 2304` so AV1 forces 1 column x 2 rows at requested `(0,0)`; `2920 / 64 =
+/// `2920x3270` is the cheapest cell with all four properties: sb `46x52 = 2392`
+/// exceeds 2304 so AV1 forces 1 column x 2 rows at requested `(0,0)`; `2920 / 64 =
 /// 45.6` and `3270 / 64 = 51.1` so both axes straddle; `h > w`. It costs ~6.4 s
 /// — real, and deliberately paid, because the first round of this file proved
 /// that a cheap stand-in can share a tile grid with the reported cell and still

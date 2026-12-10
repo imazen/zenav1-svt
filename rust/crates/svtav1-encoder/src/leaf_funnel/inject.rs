@@ -30,7 +30,6 @@ use crate::vecpool::{dirty_pool, zeroed_pool};
 /// candidate's fast cost prices its FINAL uv pair), and again at MDS3 for
 /// every other config.
 #[allow(clippy::too_many_arguments)]
-
 /// C `svt_aom_intra_fast_cost`'s luma-MODE rate for an INTRA candidate
 /// (rd_cost.c:545-630), which is slice-type dependent in three places:
 ///
@@ -954,16 +953,17 @@ pub(super) fn inject_candidates(
             // shipping level) is the harsher DC_PRED threshold. Skipping
             // the push is equivalent — a MAX_MODE_COST candidate sorts to
             // the end of the survivor pool and is eliminated regardless.
-            if let (Some(elim), Some(best_dist)) = (elim, mds0_best_dist) {
-                if elim.enabled != 0 && fi == FI_NONE {
-                    let th = u64::from(if mode == 0 {
-                        elim.skip_dc_th
-                    } else {
-                        elim.dc_only_th
-                    }) * (w * h) as u64;
-                    if best_dist < th {
-                        continue;
-                    }
+            if let (Some(elim), Some(best_dist)) = (elim, mds0_best_dist)
+                && elim.enabled != 0
+                && fi == FI_NONE
+            {
+                let th = u64::from(if mode == 0 {
+                    elim.skip_dc_th
+                } else {
+                    elim.dc_only_th
+                }) * (w * h) as u64;
+                if best_dist < th {
+                    continue;
                 }
             }
             // C injection (inject_intra_candidates / inject_filter_intra_candidates,

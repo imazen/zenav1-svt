@@ -66,6 +66,7 @@ pub const TUNE_FILM_GRAIN: u8 = 6;
 /// pinned in the gate rather than silently green; decoder-validity of every
 /// variant is unaffected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SvtTune {
     /// `--tune 0`: visual quality (VQ). Byte-identical to C on the probed grid.
     Vq,

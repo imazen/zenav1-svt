@@ -58,7 +58,7 @@ fn widen(s: &[u8]) -> Vec<u16> {
     s.iter().map(|&x| u16::from(x) << 2).collect()
 }
 
-fn pipeline(w: usize, h: usize, qp: u8, bd: u8) -> EncodePipeline {
+fn pipeline(w: usize, h: usize, qp: u8, bd: u8) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode: RcMode::Cqp,
         qp,

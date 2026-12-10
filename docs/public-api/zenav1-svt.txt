@@ -6,212 +6,191 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt.txt 181 lines (supported surface) | zenav1-svt.features.txt 93 added (features: avif-container,avx512,fallible-alloc,std,symtrace,unsafe_encoding,zencodec) | zenav1-svt.internal.txt 22 lines (15 hidden + 7 excluded-feature)
+# files: zenav1-svt.txt 159 lines (supported surface) | zenav1-svt.features.txt 103 added (features: avif-container,avx512,fallible-alloc,std,symtrace,unsafe_encoding,zencodec) | zenav1-svt.internal.txt 51 lines (15 hidden + 36 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
 #
-#   pub modules                                 4
+#   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        15
 #   pub consts/statics                         24
-#   inherent methods                           51
-#   struct fields                              24
-#   enum variants                              22
-#   re-exports                                 38
-#   trait roster entries (type × trait)        47
+#   inherent methods                           73
+#   struct fields                               5
+#   enum variants                              25
+#   re-exports                                 11
+#   trait roster entries (type × trait)        46
 #   auto-trait-complete types                   9
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           15
-#   svtav1                          163
+#   (root)                           20
+#   avif                            107
+#   policy                           29
 
-## items (168 lines)
+## items (146 lines)
 
-pub mod svtav1
-pub use svtav1::enough
-pub use svtav1::zenpixels
-pub mod svtav1::avif
-pub use svtav1::avif::FilmGrainConfig
-pub use svtav1::avif::ForkConfig
-pub use svtav1::avif::MetadataType
-pub use svtav1::avif::NativePreset
-pub use svtav1::avif::SvtReference
-pub use svtav1::avif::SvtTune
-pub use svtav1::avif::ZenEnhancement
-pub use svtav1::avif::ZenEnhancements
-pub enum svtav1::avif::ChromaSubsampling
-pub svtav1::avif::ChromaSubsampling::Yuv420
-pub svtav1::avif::ChromaSubsampling::Yuv444
-#[non_exhaustive] pub enum svtav1::avif::EncodeError
-pub svtav1::avif::EncodeError::Cancelled(enough::reason::StopReason)
-pub svtav1::avif::EncodeError::EncodeFailed(alloc::string::String)
-pub svtav1::avif::EncodeError::InvalidDimensions
-pub svtav1::avif::EncodeError::InvalidDimensions::height: u32
-pub svtav1::avif::EncodeError::InvalidDimensions::reason: &'static str
-pub svtav1::avif::EncodeError::InvalidDimensions::width: u32
-pub svtav1::avif::EncodeError::InvalidQuality
-pub svtav1::avif::EncodeError::InvalidQuality::quality: f32
-pub svtav1::avif::EncodeError::UnsupportedConfig(&'static str)
-#[non_exhaustive] pub enum svtav1::avif::EncodingPolicy [also: svtav1::policy]
-pub svtav1::avif::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
-pub svtav1::avif::EncodingPolicy::Zen
-pub const fn svtav1::policy::EncodingPolicy::svt_parity() -> Self [also: (root)]
-#[non_exhaustive] pub enum svtav1::avif::Speed [also: svtav1::policy]
-pub svtav1::avif::Speed::Avif(u8)
-pub svtav1::avif::Speed::Effort(svtav1::policy::Effort)
-pub svtav1::avif::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
-pub const svtav1::policy::Speed::BALANCED: Self
-pub const svtav1::policy::Speed::DEFAULT: Self
-pub const svtav1::policy::Speed::FASTEST: Self
-pub const svtav1::policy::Speed::RESEARCH: Self
-pub const svtav1::policy::Speed::SLOWEST: Self
-pub const fn svtav1::policy::Speed::avif(u8) -> Self [also: (root)]
-pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Speed::preset(i8) -> core::option::Option<Self> [also: (root)]
-pub const fn svtav1::policy::Speed::requested_effort(self) -> core::option::Option<svtav1::policy::Effort> [also: (root)]
-pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-#[non_exhaustive] pub enum svtav1::avif::StillInputFormat
-pub svtav1::avif::StillInputFormat::Monochrome
-pub svtav1::avif::StillInputFormat::Yuv420
-pub svtav1::avif::StillInputFormat::Yuv444
-#[non_exhaustive] pub enum svtav1::avif::StillSuitability [also: svtav1::policy]
-pub svtav1::avif::StillSuitability::Uncalibrated
-pub struct svtav1::avif::AvifEncoder
-pub const fn svtav1::avif::AvifEncoder::bit_depth(&self) -> u8
-pub fn svtav1::avif::AvifEncoder::chroma_subsampling(&self) -> svtav1::avif::ChromaSubsampling
-pub fn svtav1::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
-pub fn svtav1::avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
-pub fn svtav1::avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
-pub const fn svtav1::avif::AvifEncoder::lossless(&self) -> bool
-pub fn svtav1::avif::AvifEncoder::new() -> Self
-pub const fn svtav1::avif::AvifEncoder::quality(&self) -> f32
-pub fn svtav1::avif::AvifEncoder::quality_to_qp_static(f32) -> u8
-pub fn svtav1::avif::AvifEncoder::reference(&self) -> svtav1_encoder::reference::SvtReference
-pub fn svtav1::avif::AvifEncoder::resolve_still_policy(&self) -> core::result::Result<svtav1::policy::ResolvedStillPolicy, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::resolved_native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
-pub const fn svtav1::avif::AvifEncoder::speed(&self) -> svtav1::policy::Speed
-pub fn svtav1::avif::AvifEncoder::tune(&self) -> svtav1_encoder::tune::SvtTune
-pub fn svtav1::avif::AvifEncoder::validate_configuration(&self) -> core::result::Result<(), svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::validate_configuration_for_input(&self, u32, u32, svtav1::avif::StillInputFormat) -> core::result::Result<(), svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::with_bit_depth(self, u8) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt2020_hlg(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt2020_pq(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt709(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_chroma_subsampling(self, svtav1::avif::ChromaSubsampling) -> Self
-pub fn svtav1::avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
-pub fn svtav1::avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_display_p3(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
-pub fn svtav1::avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
-pub fn svtav1::avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
-pub fn svtav1::avif::AvifEncoder::with_lossless(self, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_metadata(self, svtav1_types::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_num_threads(self, core::option::Option<usize>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_policy(self, svtav1::policy::EncodingPolicy) -> Self
-pub fn svtav1::avif::AvifEncoder::with_qm(self, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_quality(self, f32) -> Self
-pub fn svtav1::avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
-pub fn svtav1::avif::AvifEncoder::with_sharpness(self, i8) -> Self
-pub fn svtav1::avif::AvifEncoder::with_speed(self, impl core::convert::Into<svtav1::policy::Speed>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_srgb(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self
-pub fn svtav1::avif::AvifEncoder::with_timeout(self, core::time::Duration) -> Self
-pub fn svtav1::avif::AvifEncoder::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
-pub fn svtav1::avif::AvifEncoder::with_variance_boost(self, bool, u8) -> Self
-pub struct svtav1::avif::Effort(_) [also: svtav1::policy]
-pub fn svtav1::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-pub fn svtav1::policy::Effort::new(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Effort::value(self) -> f32 [also: (root)]
-pub struct svtav1::avif::EncodedAvif
-pub svtav1::avif::EncodedAvif::bit_depth: u8
-pub svtav1::avif::EncodedAvif::data: alloc::vec::Vec<u8>
-pub svtav1::avif::EncodedAvif::height: u32
-pub svtav1::avif::EncodedAvif::width: u32
-#[non_exhaustive] pub struct svtav1::avif::ResolvedStillPolicy [also: svtav1::policy]
-pub svtav1::avif::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
-pub svtav1::avif::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
-pub svtav1::avif::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
-pub svtav1::avif::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
-pub svtav1::avif::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
-pub svtav1::avif::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
-pub svtav1::avif::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
-pub svtav1::avif::ResolvedStillPolicy::version: u32
-pub mod svtav1::pipeline
-pub use svtav1::pipeline::BitPacking
-pub use svtav1::pipeline::ChromaFormat
-pub use svtav1::pipeline::ChromaSiting
-pub use svtav1::pipeline::Cicp
-pub use svtav1::pipeline::ColorDescription
-pub use svtav1::pipeline::EncodeError
-pub use svtav1::pipeline::EncodePipeline
-pub use svtav1::pipeline::EncodeResult
-pub use svtav1::pipeline::FilmGrainConfig
-pub use svtav1::pipeline::FilmGrainParams
-pub use svtav1::pipeline::ForkConfig
-pub use svtav1::pipeline::HdrForkConfig
-pub use svtav1::pipeline::MatrixCoefficients
-pub use svtav1::pipeline::MetadataType
-pub use svtav1::pipeline::OwnedMetadata
-pub use svtav1::pipeline::PixelView
-pub use svtav1::pipeline::PlanarView
-pub use svtav1::pipeline::PlaneFormat
-pub use svtav1::pipeline::PlaneRole
-pub use svtav1::pipeline::PlaneView
-pub use svtav1::pipeline::RcConfig
-pub use svtav1::pipeline::RcMode
-pub use svtav1::pipeline::SampleStride
-pub use svtav1::pipeline::SampleType
-pub use svtav1::pipeline::SignalRange
-pub use svtav1::pipeline::SvtHdrMode
-pub use svtav1::pipeline::SvtReference
-pub use svtav1::pipeline::compute_seq_level_idx
-pub mod svtav1::policy
-pub svtav1::policy::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
-pub svtav1::policy::EncodingPolicy::Zen
-pub svtav1::policy::Speed::Avif(u8)
-pub svtav1::policy::Speed::Effort(svtav1::policy::Effort)
-pub svtav1::policy::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
-pub const svtav1::policy::Speed::BALANCED: Self
-pub const svtav1::policy::Speed::DEFAULT: Self
-pub const svtav1::policy::Speed::FASTEST: Self
-pub const svtav1::policy::Speed::RESEARCH: Self
-pub const svtav1::policy::Speed::SLOWEST: Self
-pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
-pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-pub svtav1::policy::StillSuitability::Uncalibrated
-pub fn svtav1::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-pub fn svtav1::policy::Effort::new(f32) -> core::result::Result<Self, &'static str>
-pub svtav1::policy::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
-pub svtav1::policy::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
-pub svtav1::policy::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
-pub svtav1::policy::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
-pub svtav1::policy::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
-pub svtav1::policy::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
-pub svtav1::policy::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
-pub svtav1::policy::ResolvedStillPolicy::version: u32
+pub mod zenav1_svt
+pub use At
+pub use enough
+pub use zenpixels
+pub mod avif
+pub use avif::FilmGrainConfig
+pub use avif::ForkConfig
+pub use avif::MetadataType
+pub use avif::NativePreset
+pub use avif::SvtReference
+pub use avif::SvtTune
+pub use avif::ZenEnhancement
+pub use avif::ZenEnhancements
+#[non_exhaustive] pub enum avif::ChromaSubsampling
+pub avif::ChromaSubsampling::Yuv420
+pub avif::ChromaSubsampling::Yuv444
+#[non_exhaustive] pub enum avif::EncodeError
+pub avif::EncodeError::Buffer(zenpixels::pixel_ops::BufferError)
+pub avif::EncodeError::Cancelled(enough::reason::StopReason)
+pub avif::EncodeError::InvalidDimensions
+pub avif::EncodeError::InvalidDimensions::height: u32
+pub avif::EncodeError::InvalidDimensions::reason: &'static str
+pub avif::EncodeError::InvalidDimensions::width: u32
+pub avif::EncodeError::InvalidEffort
+pub avif::EncodeError::InvalidEffort::value: f32
+pub avif::EncodeError::InvalidQuality
+pub avif::EncodeError::InvalidQuality::quality: f32
+pub avif::EncodeError::Layout(zenpixels::layout::LayoutError)
+pub avif::EncodeError::Pipeline(svtav1_types::error::EncodeError)
+pub avif::EncodeError::UnsupportedConfig(&'static str)
+#[non_exhaustive] pub enum avif::EncodingPolicy [also: policy]
+pub avif::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
+pub avif::EncodingPolicy::Zen
+pub const fn policy::EncodingPolicy::svt_parity() -> Self [also: (root)]
+#[non_exhaustive] pub enum avif::Speed [also: policy]
+pub avif::Speed::Avif(u8)
+pub avif::Speed::Effort(policy::Effort)
+pub avif::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+pub const policy::Speed::BALANCED: Self
+pub const policy::Speed::DEFAULT: Self
+pub const policy::Speed::FASTEST: Self
+pub const policy::Speed::RESEARCH: Self
+pub const policy::Speed::SLOWEST: Self
+pub const fn policy::Speed::avif(u8) -> Self [also: (root)]
+pub fn policy::Speed::effort(f32) -> core::result::Result<Self, whereat::at::At<avif::EncodeError>>
+pub const fn policy::Speed::preset(i8) -> core::option::Option<Self> [also: (root)]
+pub const fn policy::Speed::requested_effort(self) -> core::option::Option<policy::Effort> [also: (root)]
+pub fn policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+#[non_exhaustive] pub enum avif::StillInputFormat
+pub avif::StillInputFormat::Monochrome
+pub avif::StillInputFormat::Yuv420
+pub avif::StillInputFormat::Yuv444
+#[non_exhaustive] pub enum avif::StillSuitability [also: policy]
+pub avif::StillSuitability::Uncalibrated
+pub struct avif::AvifEncoder
+pub const fn avif::AvifEncoder::bit_depth(&self) -> u8
+pub fn avif::AvifEncoder::chroma_subsampling(&self) -> avif::ChromaSubsampling
+pub fn avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
+pub fn avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_planar_with_stop(&self, &zenpixels::planar::PlanarView<'_>, &dyn enough::Stop) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u32) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
+pub const fn avif::AvifEncoder::lossless(&self) -> bool
+pub fn avif::AvifEncoder::new() -> Self
+pub const fn avif::AvifEncoder::quality(&self) -> f32
+pub fn avif::AvifEncoder::quality_to_qp_static(f32) -> u8
+pub fn avif::AvifEncoder::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn avif::AvifEncoder::resolve_still_policy(&self) -> core::result::Result<avif::ResolvedStillPolicy, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::resolved_native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub const fn avif::AvifEncoder::speed(&self) -> policy::Speed
+pub fn avif::AvifEncoder::tune(&self) -> svtav1_encoder::tune::SvtTune
+pub fn avif::AvifEncoder::validate_configuration(&self) -> core::result::Result<(), whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::validate_configuration_for_input(&self, u32, u32, avif::StillInputFormat) -> core::result::Result<(), whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::with_bit_depth(self, u8) -> Self
+pub fn avif::AvifEncoder::with_bt2020_hlg(self) -> Self
+pub fn avif::AvifEncoder::with_bt2020_pq(self) -> Self
+pub fn avif::AvifEncoder::with_bt709(self) -> Self
+pub fn avif::AvifEncoder::with_chroma_subsampling(self, avif::ChromaSubsampling) -> Self
+pub fn avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
+pub fn avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
+pub fn avif::AvifEncoder::with_display_p3(self) -> Self
+pub fn avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
+pub fn avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
+pub fn avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
+pub fn avif::AvifEncoder::with_lossless(self, bool) -> Self
+pub fn avif::AvifEncoder::with_metadata(self, svtav1_types::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
+pub fn avif::AvifEncoder::with_num_threads(self, core::option::Option<usize>) -> Self
+pub fn avif::AvifEncoder::with_policy(self, policy::EncodingPolicy) -> Self
+pub fn avif::AvifEncoder::with_qm(self, bool) -> Self
+pub fn avif::AvifEncoder::with_quality(self, f32) -> Self
+pub fn avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub fn avif::AvifEncoder::with_sharpness(self, i8) -> Self
+pub fn avif::AvifEncoder::with_speed(self, impl core::convert::Into<policy::Speed>) -> Self
+pub fn avif::AvifEncoder::with_srgb(self) -> Self
+pub fn avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn avif::AvifEncoder::with_timeout(self, core::time::Duration) -> Self
+pub fn avif::AvifEncoder::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
+pub fn avif::AvifEncoder::with_variance_boost(self, bool, u8) -> Self
+pub struct avif::Effort(_) [also: policy]
+pub fn policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+pub fn policy::Effort::new(f32) -> core::result::Result<Self, whereat::at::At<avif::EncodeError>>
+pub const fn policy::Effort::value(self) -> f32 [also: (root)]
+#[non_exhaustive] pub struct avif::EncodedAvif
+pub fn avif::EncodedAvif::bit_depth(&self) -> u8
+pub fn avif::EncodedAvif::data(&self) -> &[u8]
+pub fn avif::EncodedAvif::height(&self) -> u32
+pub fn avif::EncodedAvif::into_data(self) -> alloc::vec::Vec<u8>
+pub fn avif::EncodedAvif::width(&self) -> u32
+#[non_exhaustive] pub struct avif::ResolvedStillPolicy [also: policy]
+pub fn avif::ResolvedStillPolicy::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn avif::ResolvedStillPolicy::native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub fn avif::ResolvedStillPolicy::policy(&self) -> core::option::Option<policy::EncodingPolicy>
+pub fn avif::ResolvedStillPolicy::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn avif::ResolvedStillPolicy::requested_effort(&self) -> core::option::Option<policy::Effort>
+pub fn avif::ResolvedStillPolicy::requested_speed(&self) -> policy::Speed
+pub fn avif::ResolvedStillPolicy::suitability(&self) -> policy::StillSuitability
+pub fn avif::ResolvedStillPolicy::version(&self) -> u32
+pub mod policy
+pub policy::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
+pub policy::EncodingPolicy::Zen
+pub policy::Speed::Avif(u8)
+pub policy::Speed::Effort(policy::Effort)
+pub policy::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+pub const policy::Speed::BALANCED: Self
+pub const policy::Speed::DEFAULT: Self
+pub const policy::Speed::FASTEST: Self
+pub const policy::Speed::RESEARCH: Self
+pub const policy::Speed::SLOWEST: Self
+pub fn policy::Speed::effort(f32) -> core::result::Result<Self, whereat::at::At<avif::EncodeError>>
+pub fn policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+pub policy::StillSuitability::Uncalibrated
+pub fn policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+pub fn policy::Effort::new(f32) -> core::result::Result<Self, whereat::at::At<avif::EncodeError>>
+pub fn avif::ResolvedStillPolicy::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn avif::ResolvedStillPolicy::native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub fn avif::ResolvedStillPolicy::policy(&self) -> core::option::Option<policy::EncodingPolicy>
+pub fn avif::ResolvedStillPolicy::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn avif::ResolvedStillPolicy::requested_effort(&self) -> core::option::Option<policy::Effort>
+pub fn avif::ResolvedStillPolicy::requested_speed(&self) -> policy::Speed
+pub fn avif::ResolvedStillPolicy::suitability(&self) -> policy::StillSuitability
+pub fn avif::ResolvedStillPolicy::version(&self) -> u32
 
 ## trait impls (11 types)
 
-svtav1::avif::AvifEncoder: Clone, Debug, Default
-svtav1::avif::ChromaSubsampling: Clone, Copy, Debug, Eq, PartialEq, TryFrom<zenpixels::sample::plane::ChromaSubsampling>
-svtav1::avif::EncodeError: Clone, Debug, Display, Error
-svtav1::avif::EncodedAvif: Clone, Debug
-svtav1::avif::StillInputFormat: Clone, Copy, Debug, Eq, PartialEq
-svtav1::policy::Effort: Clone, Copy, Debug, PartialEq
-svtav1::policy::EncodingPolicy: Clone, Copy, Debug, Eq, PartialEq
-svtav1::policy::ResolvedStillPolicy: Clone, Copy, Debug, PartialEq
-svtav1::policy::Speed: Clone, Copy, Debug, Default, From<svtav1::policy::Effort>, From<svtav1_encoder::speed_config::NativePreset>, From<u8>, PartialEq
-svtav1::policy::StillSuitability: Clone, Copy, Debug, Eq, PartialEq
-zenpixels::sample::plane::ChromaSubsampling: From<svtav1::avif::ChromaSubsampling>
+avif::AvifEncoder: Clone, Debug, Default
+avif::ChromaSubsampling: Clone, Copy, Debug, Eq, PartialEq, TryFrom<zenpixels::sample::plane::ChromaSubsampling>
+avif::EncodeError: Debug, Display, Error
+avif::EncodedAvif: Clone, Debug
+avif::ResolvedStillPolicy: Clone, Copy, Debug, PartialEq
+avif::StillInputFormat: Clone, Copy, Debug, Eq, PartialEq
+policy::Effort: Clone, Copy, Debug, PartialEq
+policy::EncodingPolicy: Clone, Copy, Debug, Eq, PartialEq
+policy::Speed: Clone, Copy, Debug, Default, From<policy::Effort>, From<svtav1_encoder::speed_config::NativePreset>, From<u8>, PartialEq
+policy::StillSuitability: Clone, Copy, Debug, Eq, PartialEq
+zenpixels::sample::plane::ChromaSubsampling: From<avif::ChromaSubsampling>
 
 ## auto traits
 
 9 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
-svtav1::avif::AvifEncoder: !RefUnwindSafe !UnwindSafe
+avif::AvifEncoder: !RefUnwindSafe !UnwindSafe

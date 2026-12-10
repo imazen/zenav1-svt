@@ -121,7 +121,7 @@ pub fn filter(block: &mut [f32], psd: f32) {
     let beta = 1.1_f32;
     let low = (beta - 1.0) / beta;
     let threshold = beta * psd;
-    for z in block.chunks_exact_mut(2) {
+    for z in block.as_chunks_mut::<2>().0 {
         let p = z[0] * z[0] + z[1] * z[1];
         // C compares its float p to an unsuffixed double 1e-6 literal.
         let factor = if p > threshold && f64::from(p) > 1e-6 {

@@ -14,11 +14,17 @@ The pre-v0.1 development diary is archived verbatim at
 - SIMD dispatch powered by `archmage` / `magetypes` `0.9.33` with **0** scalar fallback gaps in `INCANT-TIER-GAPS.tsv` and zero `archmage`/`magetypes` exposure in public crate APIs (`me_sad::with_block_sad` / `BlockSadVisitor` visitor abstraction).
 
 ### Still Image, Color & AVIF API
-- **`zenpixels 0.6` interop (`svtav1::avif::AvifEncoder`, `svtav1::pipeline::EncodePipeline`, `svtav1::rgba`):**
+- Import the facade as `zenav1_svt`. The frame-by-frame pipeline and raw
+  film-grain tables require `__expert`. Fallible facade calls return
+  `At<EncodeError>`, with typed errors and source locations.
+- `encode_rgba` and `encode_pixels` write still AVIF files with optional
+  lossless alpha. `encode_planar_with_stop` and `encode_pixels_with_stop`
+  accept borrowed cancellation sources.
+- **`zenpixels 0.6` interop (`zenav1_svt::avif::AvifEncoder`, `zenav1_svt::pipeline::EncodePipeline`, `zenav1_svt::rgba`):**
   - Borrowed `PlanarView` / `PixelView` encoding (`encode_planar`, `try_encode_planar`, `encode_animation_planar`, `encode_pixels_animation`) with `Cicp`, `ChromaSubsampling`, `SignalRange`, `BitPacking`, and `AlphaMode` validation.
   - Borrow single-slab Gray8 animation frames at their original row stride. Pack banded input when the encoder needs contiguous storage.
   - Proper CICP handling including `ColorSpace::Gray` matching, `MC_IDENTITY` (sRGB) 4:4:4 enforcement, and omitting zeroed/unverified `AlphaMode::Opaque` tracks.
-  - Algebraic `Speed` selector via unified `AvifEncoder::with_speed(impl Into<Speed>)` (`u8`, `NativePreset`, `Effort`, `Speed::{FASTEST,BALANCED,SLOWEST,RESEARCH}`), `with_srgb()`/`with_bt709()` color presets, `speed()`/`quality()`/`bit_depth()`/`lossless()` getters, root `pub use enough`, and public `svtav1::avif::MetadataType`.
+  - Algebraic `Speed` selector via unified `AvifEncoder::with_speed(impl Into<Speed>)` (`u8`, `NativePreset`, `Effort`, `Speed::{FASTEST,BALANCED,SLOWEST,RESEARCH}`), `with_srgb()`/`with_bt709()` color presets, `speed()`/`quality()`/`bit_depth()`/`lossless()` getters, root `pub use enough`, and public `zenav1_svt::avif::MetadataType`.
   - Resolve still requests and inspect the resulting operating point with published `zencodec 0.2`. Use `AvifEncoder::with_sharpness` to set the native sharpness override.
 - **Mainline & Ratchet still parity (`288/288` each):**
   - 8-bit and 10-bit 4:2:0 still grids (`still_grid_gate.sh mainline-4.3.1` `288/288`, `still_grid_gate.sh ratchet` `288/288`), HDR bd10 `64/64`, photo/non-flat/partial-SB/tiles/SB128/superres/screen gates green.
@@ -40,6 +46,6 @@ The pre-v0.1 development diary is archived verbatim at
 ### QUEUED BREAKING CHANGES
 - Replaced `SvtReference::{Mainline420, GhostRobot, Hybrid3115}` with `SvtReference::{Mainline431, Ratchet}` (default `Mainline431`).
 - Upgraded pixel interop types to `zenpixels 0.6` (`Cicp`, `ChromaSubsampling`, `PlanarView`, `PixelView`, `SignalRange::Narrow`).
-- Gated internal subcrate re-exports (`svtav1::{dsp, encoder, entropy, types, tables}`) behind the `__expert` feature and tightened `pub(crate)` visibility on internal parity modules.
+- Gated internal subcrate re-exports (`zenav1_svt::{dsp, encoder, entropy, types, tables}`) behind the `__expert` feature and tightened `pub(crate)` visibility on internal parity modules.
 - Replaced separate `with_speed` / `with_native_preset` / `with_effort` builders on `AvifEncoder` with one algebraic `with_speed(impl Into<Speed>)` setter (and marked `Speed`, `EncodingPolicy`, `StillSuitability`, `ResolvedStillPolicy` `#[non_exhaustive]`).
 - Replaced public archmage-token `svtav1_dsp::me_sad` functions with `BlockSadVisitor` and `with_block_sad` so no SIMD tokens are exposed publicly.

@@ -33,7 +33,9 @@ fn decode_png_rgb(path: &str) -> (Vec<u8>, usize, usize) {
     let rgb = match info.color_type {
         png::ColorType::Rgb => buf[..info.buffer_size()].to_vec(),
         png::ColorType::Rgba => buf[..info.buffer_size()]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2]])
             .collect(),
         png::ColorType::Grayscale => buf[..info.buffer_size()]
@@ -41,7 +43,9 @@ fn decode_png_rgb(path: &str) -> (Vec<u8>, usize, usize) {
             .flat_map(|&g| [g, g, g])
             .collect(),
         png::ColorType::GrayscaleAlpha => buf[..info.buffer_size()]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[0], c[0]])
             .collect(),
         other => panic!("unsupported png color type {other:?}"),

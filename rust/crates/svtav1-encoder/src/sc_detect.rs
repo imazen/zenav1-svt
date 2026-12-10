@@ -85,20 +85,22 @@ pub fn dilate_block(
     // audit:allow(manual-tier-select) — shape-gated (`rows <= 16 && cols in {8,16}`) dispatch — incant! cannot express the gate.
     let dominant_value = find_dominant_value(src, src_stride, rows, cols);
     #[cfg(target_arch = "x86_64")]
-    if rows <= 16 && (cols == 8 || cols == 16) && dilated_stride >= cols {
-        if let Some(token) = X64V3Token::summon() {
-            dilate_block_v3(
-                token,
-                src,
-                src_stride,
-                dilated,
-                dilated_stride,
-                rows,
-                cols,
-                dominant_value,
-            );
-            return;
-        }
+    if rows <= 16
+        && (cols == 8 || cols == 16)
+        && dilated_stride >= cols
+        && let Some(token) = X64V3Token::summon()
+    {
+        dilate_block_v3(
+            token,
+            src,
+            src_stride,
+            dilated,
+            dilated_stride,
+            rows,
+            cols,
+            dominant_value,
+        );
+        return;
     }
     #[cfg(target_arch = "aarch64")]
     if rows <= 16 && (cols == 8 || cols == 16) && dilated_stride >= cols {
@@ -684,7 +686,7 @@ pub(crate) fn derive_sc_classes(arm: ScArm, preset: i8, classes: ScClasses) -> S
         }
         ScArm::Video { is_islice } => {
             crate::port_enc_mode_config::multi_processes::palette_level_default(
-                preset as i8,
+                preset,
                 classes.sc_class5,
                 is_islice,
             )
@@ -696,7 +698,7 @@ pub(crate) fn derive_sc_classes(arm: ScArm, preset: i8, classes: ScClasses) -> S
         // C `svt_aom_sig_deriv_multi_processes_default` (:2033-2052).
         ScArm::Video { is_islice } => {
             crate::port_enc_mode_config::multi_processes::intrabc_level_default(
-                preset as i8,
+                preset,
                 classes.sc_class5,
                 is_islice,
                 true,
@@ -979,7 +981,7 @@ mod arm_tests {
             // The scm gate (enc_handle.c:4638-4670) zeroes every class above
             // M8 on the video arm, so sc_class5 can only be set at 0..=8.
             let sc5 = preset <= 8;
-            let ibc = intrabc_level_default(preset as i8, sc5, true, true);
+            let ibc = intrabc_level_default(preset, sc5, true, true);
             let c_palette: u8 = if sc5 {
                 match preset {
                     0 => 1,

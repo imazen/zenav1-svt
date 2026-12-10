@@ -366,14 +366,12 @@ fn c_fields() -> BTreeSet<String> {
         if let Some(name) = decl
             .split(|c: char| c.is_whitespace() || c == '*')
             .rfind(|s| !s.is_empty())
-        {
-            if name
+            && name
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-                && decl.split_whitespace().count() >= 2
-            {
-                out.insert(name.to_string());
-            }
+            && decl.split_whitespace().count() >= 2
+        {
+            out.insert(name.to_string());
         }
     }
     out
@@ -405,7 +403,7 @@ fn every_ratchet_config_field_has_one_disposition() {
 /// same C name, or (`tune`) `AvifEncoder::with_tune`.
 #[test]
 fn every_hdr_field_has_a_typed_facade_setter() {
-    use svtav1::avif::ForkConfig;
+    use zenav1_svt::avif::ForkConfig;
     let missing: Vec<_> = SURFACE
         .iter()
         .filter(|(name, d)| matches!(d, Hdr) && *name != "tune")

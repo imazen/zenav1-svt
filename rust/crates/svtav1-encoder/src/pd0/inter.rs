@@ -132,17 +132,15 @@ impl<'a> Pd0Ctx<'a> {
             }
         }
         #[cfg(feature = "std")]
-        if crate::dbgenv::pd0dbg() && crate::dbgenv::pd0pred() {
-            if have_best {
-                eprint!("PD0PRED org=({abs_x},{abs_y}) {bw}x{bh}");
-                for r in 0..bh.min(4) {
-                    eprint!(" r{r}=");
-                    for c in 0..bw.min(16) {
-                        eprint!("{},", best[r * bw + c]);
-                    }
+        if crate::dbgenv::pd0dbg() && crate::dbgenv::pd0pred() && have_best {
+            eprint!("PD0PRED org=({abs_x},{abs_y}) {bw}x{bh}");
+            for r in 0..bh.min(4) {
+                eprint!(" r{r}=");
+                for c in 0..bw.min(16) {
+                    eprint!("{},", best[r * bw + c]);
                 }
-                eprintln!();
             }
+            eprintln!();
         }
         // `inject_zz_backup_candidate` (mode_decision.c:3314): zero-MV NEWMV
         // on LAST when the PU's candidate list is empty.

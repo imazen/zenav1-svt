@@ -28,24 +28,22 @@ enum PlaneKind<'a> {
 }
 
 fn plane_bytes_stride(plane: PlaneView<'_>) -> EncodeResult<(alloc::borrow::Cow<'_, [u8]>, usize)> {
-    plane.to_strided_bytes().map_err(|_| {
-        whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "failed to materialize strided plane bytes",
-        })
+    plane.to_strided_bytes().map_err(|error| {
+        error
+            .map_error(EncodeError::Buffer)
+            .at()
+            .at_crate(crate::at_crate_info())
     })
 }
 
 fn plane_sample_stride_u16(
     plane: PlaneView<'_>,
 ) -> EncodeResult<(alloc::borrow::Cow<'_, [u16]>, usize)> {
-    plane.to_strided_samples::<u16>().map_err(|_| {
-        whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "u16 plane data could not be accessed as aligned u16 samples",
-        })
+    plane.to_strided_samples::<u16>().map_err(|error| {
+        error
+            .map_error(EncodeError::Buffer)
+            .at()
+            .at_crate(crate::at_crate_info())
     })
 }
 
@@ -196,7 +194,7 @@ fn classify_planar_view<'a>(
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// Encode one frame from a [`zenpixels::PlanarView`].
     ///
     /// The pipeline's configured CICP applies to the whole sequence. Set it

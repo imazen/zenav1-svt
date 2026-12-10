@@ -90,7 +90,7 @@ pub fn predict_filter_intra_hbd(
     assert!((mode as usize) < 5);
     assert!(dst.len() >= (height - 1) * dst_stride + width);
     assert!(left.len() >= height);
-    assert!(above.len() >= width + 1);
+    assert!(above.len() > width);
     if width * height <= 64 {
         predict_filter_intra_hbd_core(dst, dst_stride, above, left, width, height, mode, bd);
         return;

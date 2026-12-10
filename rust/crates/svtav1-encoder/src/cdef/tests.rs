@@ -45,14 +45,8 @@ fn allintra_cfg_for_preset_flattened(preset: i8) -> CdefSearchCfg {
 #[test]
 fn allintra_flattening_matches_the_ladder() {
     for preset in 0..=6i8 {
-        let level = cdef_search_level_allintra(
-            preset as i8,
-            0,
-            ResolutionRange::R240p,
-            1,
-            false,
-            CONFIG_DEFAULT,
-        );
+        let level =
+            cdef_search_level_allintra(preset, 0, ResolutionRange::R240p, 1, false, CONFIG_DEFAULT);
         let ctrls = set_cdef_search_controls(
             level,
             true,
@@ -73,14 +67,8 @@ fn allintra_flattening_matches_the_ladder() {
     // 7+ takes the qp fast path, which is the other half of the old
     // `allintra_preset_uses_cdef_search` predicate.
     for preset in 7..=13i8 {
-        let level = cdef_search_level_allintra(
-            preset as i8,
-            0,
-            ResolutionRange::R240p,
-            1,
-            false,
-            CONFIG_DEFAULT,
-        );
+        let level =
+            cdef_search_level_allintra(preset, 0, ResolutionRange::R240p, 1, false, CONFIG_DEFAULT);
         assert_eq!(level, 10, "preset {preset}");
         assert!(
             set_cdef_search_controls(

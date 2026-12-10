@@ -182,7 +182,7 @@ fn main() {
 /// both sides of the preset-6 boundary (below it the monochrome path refuses
 /// partial superblocks, which is a typed error, not a stream).
 fn avif_corpus(outdir: &str) {
-    use svtav1::avif::AvifEncoder;
+    use zenav1_svt::avif::AvifEncoder;
     let sizes = [32usize, 48, 64, 66, 98, 128];
     let qualities = [10.0f32, 35.0, 60.0, 85.0];
     let speeds = [1u8, 5, 6, 8, 10];
@@ -196,7 +196,7 @@ fn avif_corpus(outdir: &str) {
                 let obu = enc
                     .encode_yuv420(&y, &u, &v, sz as u32, sz as u32, sz as u32)
                     .expect("AvifEncoder::encode_yuv420")
-                    .data;
+                    .into_data();
                 let name = format!("avif420_{sz}x{sz}_q{q}_s{speed}.obu");
                 std::fs::write(format!("{outdir}/{name}"), &obu).expect("write obu");
                 println!("{name}\t{} bytes", obu.len());
@@ -208,8 +208,8 @@ fn avif_corpus(outdir: &str) {
                 match enc.encode_y8(&y, sz as u32, sz as u32, sz as u32) {
                     Ok(r) => {
                         let name = format!("avifmono_{sz}x{sz}_q{q}_s{speed}.obu");
-                        std::fs::write(format!("{outdir}/{name}"), &r.data).expect("write obu");
-                        println!("{name}\t{} bytes", r.data.len());
+                        std::fs::write(format!("{outdir}/{name}"), r.data()).expect("write obu");
+                        println!("{name}\t{} bytes", r.data().len());
                         count += 1;
                     }
                     Err(e) => println!("avifmono_{sz}x{sz}_q{q}_s{speed}\tREFUSED: {e}"),

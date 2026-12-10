@@ -371,38 +371,38 @@ pub(super) fn run_mds1(
         // MDS1). `<=` — C takes skip mode on a tie, and resets
         // `block_mi.skip_mode` inside the `skip_mode_allowed` gate at every
         // stage so a later stage CAN flip it back.
-        if let Some(ic) = cand.inter.as_deref_mut() {
-            if ic.skip_mode_allowed {
-                ic.skip_mode = false;
-                let sm_rate = fx
-                    .inter
-                    .expect("an inter candidate implies inter frame state")
-                    .fac
-                    .skip_mode[ic.skip_mode_ctx as usize][1] as u64;
-                let sm_cost = rdcost(dec_lambda, sm_rate, dec_dist_pred);
-                #[cfg(feature = "std")]
-                if crate::dbgenv::skipdbg() {
-                    eprintln!(
-                        "SKMDEC1 blk=({},{}) smr={} sdist={} smc={} full={} -> {}",
-                        abs_x,
-                        abs_y,
-                        sm_rate,
-                        dec_dist_pred,
-                        sm_cost,
-                        cand.full_cost,
-                        if sm_cost <= cand.full_cost {
-                            "SKM"
-                        } else {
-                            "keep"
-                        }
-                    );
-                }
-                if sm_cost <= cand.full_cost {
-                    cand.full_cost = sm_cost;
-                    cand.mds1_has_coeff = false;
-                    cand.mds1_cnt_nz = 0;
-                    ic.skip_mode = true;
-                }
+        if let Some(ic) = cand.inter.as_deref_mut()
+            && ic.skip_mode_allowed
+        {
+            ic.skip_mode = false;
+            let sm_rate = fx
+                .inter
+                .expect("an inter candidate implies inter frame state")
+                .fac
+                .skip_mode[ic.skip_mode_ctx as usize][1] as u64;
+            let sm_cost = rdcost(dec_lambda, sm_rate, dec_dist_pred);
+            #[cfg(feature = "std")]
+            if crate::dbgenv::skipdbg() {
+                eprintln!(
+                    "SKMDEC1 blk=({},{}) smr={} sdist={} smc={} full={} -> {}",
+                    abs_x,
+                    abs_y,
+                    sm_rate,
+                    dec_dist_pred,
+                    sm_cost,
+                    cand.full_cost,
+                    if sm_cost <= cand.full_cost {
+                        "SKM"
+                    } else {
+                        "keep"
+                    }
+                );
+            }
+            if sm_cost <= cand.full_cost {
+                cand.full_cost = sm_cost;
+                cand.mds1_has_coeff = false;
+                cand.mds1_cnt_nz = 0;
+                ic.skip_mode = true;
             }
         }
         #[cfg(feature = "std")]

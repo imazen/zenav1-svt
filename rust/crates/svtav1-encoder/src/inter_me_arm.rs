@@ -598,7 +598,7 @@ pub struct FrameMeParams {
 /// diverge).
 #[must_use]
 pub fn me_deriv_inputs(p: FrameMeParams, input_resolution: ResolutionRange) -> MeDerivInputs {
-    let enc_mode = p.enc_mode as i8;
+    let enc_mode = p.enc_mode;
     // C `svt_aom_sig_deriv_multi_processes_default` (enc_mode_config.c:1988) —
     // levels 0 and 1 ARE unconditional, but level 2 is on only for SCREEN
     // CONTENT at <= M2. The port's own transcription of that ladder is
@@ -742,7 +742,7 @@ pub fn run_frame_me_into(
         // exclusive here.
         gm_enabled: crate::port_enc_mode_config::ctrls::set_gm_controls(
             crate::port_enc_mode_config::leaf::derive_gm_level(
-                i8::try_from(p.enc_mode).unwrap_or(i8::MAX),
+                p.enc_mode,
                 /*is_islice=*/ false,
                 /*super_res_off=*/ true,
                 p.reference,
@@ -867,8 +867,8 @@ pub fn run_frame_me_into(
                     q(l1),
                     out_b64.me_mv_array[0].x as i32,
                     out_b64.me_mv_array[0].y as i32,
-                    out_b64.me_mv_array[MAX_L0 as usize].x as i32,
-                    out_b64.me_mv_array[MAX_L0 as usize].y as i32,
+                    out_b64.me_mv_array[MAX_L0].x as i32,
+                    out_b64.me_mv_array[MAX_L0].y as i32,
                     rpoc(0, 0),
                     rpoc(1, 0),
                     me.num_of_ref_pic_to_search,
@@ -1015,7 +1015,8 @@ mod pu_geometry_tests {
     #[test]
     fn pu_geometry_matches_c() {
         // C `pu_search_index_map` + `partition_width` / `partition_height`.
-        let expect: &[(usize, (u32, u32, u32, u32))] = &[
+        type DecimationCase = (usize, (u32, u32, u32, u32));
+        let expect: &[DecimationCase] = &[
             (0, (0, 0, 64, 64)),
             (1, (0, 0, 32, 32)),
             (2, (32, 0, 32, 32)),

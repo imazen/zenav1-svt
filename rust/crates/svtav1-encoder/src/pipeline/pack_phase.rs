@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn filter_and_pack_frame(
         &mut self,
@@ -8,7 +8,7 @@ impl EncodePipeline {
         display_order: u64,
         hbd_source: Option<HbdSource>,
         mut hbd_used: bool,
-        stop: almost_enough::StopToken,
+        stop: impl Stop,
         pic_decision: Option<crate::port_picstruct::PicParams>,
         pcs: PictureControlSet,
         n: usize,
@@ -283,7 +283,7 @@ impl EncodePipeline {
         // form -> `loop_filter_level = 3`. That one field is what made every
         // video-mode key frame at preset 12/13 exactly ONE byte short of C's
         // on all five synthetic content classes at once.
-        let dlf_enc_mode = crate::rate_arm::eff_enc_mode(sc_arm, self.speed_config.preset) as i8;
+        let dlf_enc_mode = crate::rate_arm::eff_enc_mode(sc_arm, self.speed_config.preset);
         // `ppcs->input_resolution` — `svt_aom_derive_input_resolution` over
         // `scs->max_input_luma_width * scs->max_input_luma_height`, which is
         // the source size padded up to MIN_BLOCK_SIZE (8) on each axis
@@ -359,7 +359,7 @@ impl EncodePipeline {
             } else {
                 crate::port_rc_process::get_ref_skip_percentage(
                     crate::port_rc_process::SliceType::B,
-                    u8::try_from(p.ref_list1_count_try).unwrap_or(u8::MAX),
+                    p.ref_list1_count_try,
                     (p.ref_list0_count_try > 0)
                         .then(|| ref_obj_stats(&self.dpb, p.rps.ref_dpb_index[0] as usize))
                         .flatten()
@@ -1321,7 +1321,7 @@ impl EncodePipeline {
                 if m.ref_frame > 0 {
                     named += 1;
                 }
-                hash = (hash ^ (m.mv.as_int() as u32 as u64)).wrapping_mul(1099511628211);
+                hash = (hash ^ (m.mv.as_int() as u64)).wrapping_mul(1099511628211);
                 hash = (hash ^ u64::from(m.ref_frame as u8)).wrapping_mul(1099511628211);
             }
             std::eprintln!(

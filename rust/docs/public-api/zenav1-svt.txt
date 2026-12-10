@@ -1,434 +1,414 @@
-pub mod svtav1
-pub use svtav1::enough
-pub use svtav1::zenpixels
-pub mod svtav1::avif
-pub use svtav1::avif::FilmGrainConfig
-pub use svtav1::avif::ForkConfig
-pub use svtav1::avif::MetadataType
-pub use svtav1::avif::NativePreset
-pub use svtav1::avif::SvtReference
-pub use svtav1::avif::SvtTune
-pub use svtav1::avif::ZenEnhancement
-pub use svtav1::avif::ZenEnhancements
-pub enum svtav1::avif::ChromaSubsampling
-pub svtav1::avif::ChromaSubsampling::Yuv420
-pub svtav1::avif::ChromaSubsampling::Yuv444
-impl core::clone::Clone for svtav1::avif::ChromaSubsampling
-pub fn svtav1::avif::ChromaSubsampling::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::avif::ChromaSubsampling
-impl core::cmp::PartialEq for svtav1::avif::ChromaSubsampling
-pub fn svtav1::avif::ChromaSubsampling::eq(&self, &Self) -> bool
-impl core::convert::From<svtav1::avif::ChromaSubsampling> for zenpixels::sample::plane::ChromaSubsampling
-pub fn zenpixels::sample::plane::ChromaSubsampling::from(svtav1::avif::ChromaSubsampling) -> Self
-impl core::convert::TryFrom<zenpixels::sample::plane::ChromaSubsampling> for svtav1::avif::ChromaSubsampling
-pub type svtav1::avif::ChromaSubsampling::Error = svtav1::avif::EncodeError
-pub fn svtav1::avif::ChromaSubsampling::try_from(zenpixels::sample::plane::ChromaSubsampling) -> core::result::Result<Self, Self::Error>
-impl core::fmt::Debug for svtav1::avif::ChromaSubsampling
-pub fn svtav1::avif::ChromaSubsampling::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::avif::ChromaSubsampling
-impl core::marker::StructuralPartialEq for svtav1::avif::ChromaSubsampling
-impl core::marker::Freeze for svtav1::avif::ChromaSubsampling
-impl core::marker::Send for svtav1::avif::ChromaSubsampling
-impl core::marker::Sync for svtav1::avif::ChromaSubsampling
-impl core::marker::Unpin for svtav1::avif::ChromaSubsampling
-impl core::marker::UnsafeUnpin for svtav1::avif::ChromaSubsampling
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::ChromaSubsampling
-impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::ChromaSubsampling
-#[non_exhaustive] pub enum svtav1::avif::EncodeError
-pub svtav1::avif::EncodeError::Cancelled(enough::reason::StopReason)
-pub svtav1::avif::EncodeError::EncodeFailed(alloc::string::String)
-pub svtav1::avif::EncodeError::InvalidDimensions
-pub svtav1::avif::EncodeError::InvalidDimensions::height: u32
-pub svtav1::avif::EncodeError::InvalidDimensions::reason: &'static str
-pub svtav1::avif::EncodeError::InvalidDimensions::width: u32
-pub svtav1::avif::EncodeError::InvalidQuality
-pub svtav1::avif::EncodeError::InvalidQuality::quality: f32
-pub svtav1::avif::EncodeError::UnsupportedConfig(&'static str)
-impl core::clone::Clone for svtav1::avif::EncodeError
-pub fn svtav1::avif::EncodeError::clone(&self) -> Self
-impl core::error::Error for svtav1::avif::EncodeError
-impl core::fmt::Debug for svtav1::avif::EncodeError
-pub fn svtav1::avif::EncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for svtav1::avif::EncodeError
-pub fn svtav1::avif::EncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Freeze for svtav1::avif::EncodeError
-impl core::marker::Send for svtav1::avif::EncodeError
-impl core::marker::Sync for svtav1::avif::EncodeError
-impl core::marker::Unpin for svtav1::avif::EncodeError
-impl core::marker::UnsafeUnpin for svtav1::avif::EncodeError
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::EncodeError
-impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::EncodeError
-#[non_exhaustive] pub enum svtav1::avif::EncodingPolicy
-pub svtav1::avif::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
-pub svtav1::avif::EncodingPolicy::Zen
-impl svtav1::policy::EncodingPolicy
-pub const fn svtav1::policy::EncodingPolicy::svt_parity() -> Self
-impl core::clone::Clone for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::policy::EncodingPolicy
-impl core::cmp::PartialEq for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::EncodingPolicy
-impl core::marker::StructuralPartialEq for svtav1::policy::EncodingPolicy
-impl core::marker::Freeze for svtav1::policy::EncodingPolicy
-impl core::marker::Send for svtav1::policy::EncodingPolicy
-impl core::marker::Sync for svtav1::policy::EncodingPolicy
-impl core::marker::Unpin for svtav1::policy::EncodingPolicy
-impl core::marker::UnsafeUnpin for svtav1::policy::EncodingPolicy
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::EncodingPolicy
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::EncodingPolicy
-#[non_exhaustive] pub enum svtav1::avif::Speed
-pub svtav1::avif::Speed::Avif(u8)
-pub svtav1::avif::Speed::Effort(svtav1::policy::Effort)
-pub svtav1::avif::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
-impl svtav1::policy::Speed
-pub const svtav1::policy::Speed::BALANCED: Self
-pub const svtav1::policy::Speed::DEFAULT: Self
-pub const svtav1::policy::Speed::FASTEST: Self
-pub const svtav1::policy::Speed::RESEARCH: Self
-pub const svtav1::policy::Speed::SLOWEST: Self
-pub const fn svtav1::policy::Speed::avif(u8) -> Self
-pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Speed::preset(i8) -> core::option::Option<Self>
-pub const fn svtav1::policy::Speed::requested_effort(self) -> core::option::Option<svtav1::policy::Effort>
-pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-impl core::clone::Clone for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::eq(&self, &Self) -> bool
-impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
-impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
-impl core::convert::From<u8> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(u8) -> Self
-impl core::default::Default for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::default() -> Self
-impl core::fmt::Debug for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::Speed
-impl core::marker::StructuralPartialEq for svtav1::policy::Speed
-impl core::marker::Freeze for svtav1::policy::Speed
-impl core::marker::Send for svtav1::policy::Speed
-impl core::marker::Sync for svtav1::policy::Speed
-impl core::marker::Unpin for svtav1::policy::Speed
-impl core::marker::UnsafeUnpin for svtav1::policy::Speed
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Speed
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Speed
-#[non_exhaustive] pub enum svtav1::avif::StillInputFormat
-pub svtav1::avif::StillInputFormat::Monochrome
-pub svtav1::avif::StillInputFormat::Yuv420
-pub svtav1::avif::StillInputFormat::Yuv444
-impl core::clone::Clone for svtav1::avif::StillInputFormat
-pub fn svtav1::avif::StillInputFormat::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::avif::StillInputFormat
-impl core::cmp::PartialEq for svtav1::avif::StillInputFormat
-pub fn svtav1::avif::StillInputFormat::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::avif::StillInputFormat
-pub fn svtav1::avif::StillInputFormat::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::avif::StillInputFormat
-impl core::marker::StructuralPartialEq for svtav1::avif::StillInputFormat
-impl core::marker::Freeze for svtav1::avif::StillInputFormat
-impl core::marker::Send for svtav1::avif::StillInputFormat
-impl core::marker::Sync for svtav1::avif::StillInputFormat
-impl core::marker::Unpin for svtav1::avif::StillInputFormat
-impl core::marker::UnsafeUnpin for svtav1::avif::StillInputFormat
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::StillInputFormat
-impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::StillInputFormat
-#[non_exhaustive] pub enum svtav1::avif::StillSuitability
-pub svtav1::avif::StillSuitability::Uncalibrated
-impl core::clone::Clone for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::policy::StillSuitability
-impl core::cmp::PartialEq for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::StillSuitability
-impl core::marker::StructuralPartialEq for svtav1::policy::StillSuitability
-impl core::marker::Freeze for svtav1::policy::StillSuitability
-impl core::marker::Send for svtav1::policy::StillSuitability
-impl core::marker::Sync for svtav1::policy::StillSuitability
-impl core::marker::Unpin for svtav1::policy::StillSuitability
-impl core::marker::UnsafeUnpin for svtav1::policy::StillSuitability
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::StillSuitability
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::StillSuitability
-pub struct svtav1::avif::AvifEncoder
-impl svtav1::avif::AvifEncoder
-pub const fn svtav1::avif::AvifEncoder::bit_depth(&self) -> u8
-pub fn svtav1::avif::AvifEncoder::chroma_subsampling(&self) -> svtav1::avif::ChromaSubsampling
-pub fn svtav1::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
-pub fn svtav1::avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
-pub fn svtav1::avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
-pub const fn svtav1::avif::AvifEncoder::lossless(&self) -> bool
-pub fn svtav1::avif::AvifEncoder::new() -> Self
-pub const fn svtav1::avif::AvifEncoder::quality(&self) -> f32
-pub fn svtav1::avif::AvifEncoder::quality_to_qp_static(f32) -> u8
-pub fn svtav1::avif::AvifEncoder::reference(&self) -> svtav1_encoder::reference::SvtReference
-pub fn svtav1::avif::AvifEncoder::resolve_still_policy(&self) -> core::result::Result<svtav1::policy::ResolvedStillPolicy, svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::resolved_native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
-pub const fn svtav1::avif::AvifEncoder::speed(&self) -> svtav1::policy::Speed
-pub fn svtav1::avif::AvifEncoder::tune(&self) -> svtav1_encoder::tune::SvtTune
-pub fn svtav1::avif::AvifEncoder::validate_configuration(&self) -> core::result::Result<(), svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::validate_configuration_for_input(&self, u32, u32, svtav1::avif::StillInputFormat) -> core::result::Result<(), svtav1::avif::EncodeError>
-pub fn svtav1::avif::AvifEncoder::with_bit_depth(self, u8) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt2020_hlg(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt2020_pq(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_bt709(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_chroma_subsampling(self, svtav1::avif::ChromaSubsampling) -> Self
-pub fn svtav1::avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
-pub fn svtav1::avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_display_p3(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
-pub fn svtav1::avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
-pub fn svtav1::avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
-pub fn svtav1::avif::AvifEncoder::with_lossless(self, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_metadata(self, svtav1_types::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_num_threads(self, core::option::Option<usize>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_policy(self, svtav1::policy::EncodingPolicy) -> Self
-pub fn svtav1::avif::AvifEncoder::with_qm(self, bool) -> Self
-pub fn svtav1::avif::AvifEncoder::with_quality(self, f32) -> Self
-pub fn svtav1::avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
-pub fn svtav1::avif::AvifEncoder::with_sharpness(self, i8) -> Self
-pub fn svtav1::avif::AvifEncoder::with_speed(self, impl core::convert::Into<svtav1::policy::Speed>) -> Self
-pub fn svtav1::avif::AvifEncoder::with_srgb(self) -> Self
-pub fn svtav1::avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self
-pub fn svtav1::avif::AvifEncoder::with_timeout(self, core::time::Duration) -> Self
-pub fn svtav1::avif::AvifEncoder::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
-pub fn svtav1::avif::AvifEncoder::with_variance_boost(self, bool, u8) -> Self
-impl core::clone::Clone for svtav1::avif::AvifEncoder
-pub fn svtav1::avif::AvifEncoder::clone(&self) -> Self
-impl core::default::Default for svtav1::avif::AvifEncoder
-pub fn svtav1::avif::AvifEncoder::default() -> Self
-impl core::fmt::Debug for svtav1::avif::AvifEncoder
-pub fn svtav1::avif::AvifEncoder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Freeze for svtav1::avif::AvifEncoder
-impl core::marker::Send for svtav1::avif::AvifEncoder
-impl core::marker::Sync for svtav1::avif::AvifEncoder
-impl core::marker::Unpin for svtav1::avif::AvifEncoder
-impl core::marker::UnsafeUnpin for svtav1::avif::AvifEncoder
-impl !core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::AvifEncoder
-impl !core::panic::unwind_safe::UnwindSafe for svtav1::avif::AvifEncoder
-pub struct svtav1::avif::Effort(_)
-impl svtav1::policy::Effort
-pub fn svtav1::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-pub fn svtav1::policy::Effort::new(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Effort::value(self) -> f32
-impl core::clone::Clone for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::eq(&self, &Self) -> bool
-impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
-impl core::fmt::Debug for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::Effort
-impl core::marker::StructuralPartialEq for svtav1::policy::Effort
-impl core::marker::Freeze for svtav1::policy::Effort
-impl core::marker::Send for svtav1::policy::Effort
-impl core::marker::Sync for svtav1::policy::Effort
-impl core::marker::Unpin for svtav1::policy::Effort
-impl core::marker::UnsafeUnpin for svtav1::policy::Effort
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Effort
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Effort
-pub struct svtav1::avif::EncodedAvif
-pub svtav1::avif::EncodedAvif::bit_depth: u8
-pub svtav1::avif::EncodedAvif::data: alloc::vec::Vec<u8>
-pub svtav1::avif::EncodedAvif::height: u32
-pub svtav1::avif::EncodedAvif::width: u32
-impl core::clone::Clone for svtav1::avif::EncodedAvif
-pub fn svtav1::avif::EncodedAvif::clone(&self) -> Self
-impl core::fmt::Debug for svtav1::avif::EncodedAvif
-pub fn svtav1::avif::EncodedAvif::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Freeze for svtav1::avif::EncodedAvif
-impl core::marker::Send for svtav1::avif::EncodedAvif
-impl core::marker::Sync for svtav1::avif::EncodedAvif
-impl core::marker::Unpin for svtav1::avif::EncodedAvif
-impl core::marker::UnsafeUnpin for svtav1::avif::EncodedAvif
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::EncodedAvif
-impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::EncodedAvif
-#[non_exhaustive] pub struct svtav1::avif::ResolvedStillPolicy
-pub svtav1::avif::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
-pub svtav1::avif::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
-pub svtav1::avif::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
-pub svtav1::avif::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
-pub svtav1::avif::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
-pub svtav1::avif::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
-pub svtav1::avif::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
-pub svtav1::avif::ResolvedStillPolicy::version: u32
-impl core::clone::Clone for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::ResolvedStillPolicy
-impl core::marker::StructuralPartialEq for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Freeze for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Send for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Sync for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Unpin for svtav1::policy::ResolvedStillPolicy
-impl core::marker::UnsafeUnpin for svtav1::policy::ResolvedStillPolicy
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::ResolvedStillPolicy
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::ResolvedStillPolicy
-pub mod svtav1::pipeline
-pub use svtav1::pipeline::BitPacking
-pub use svtav1::pipeline::ChromaFormat
-pub use svtav1::pipeline::ChromaSiting
-pub use svtav1::pipeline::Cicp
-pub use svtav1::pipeline::ColorDescription
-pub use svtav1::pipeline::EncodeError
-pub use svtav1::pipeline::EncodePipeline
-pub use svtav1::pipeline::EncodeResult
-pub use svtav1::pipeline::FilmGrainConfig
-pub use svtav1::pipeline::FilmGrainParams
-pub use svtav1::pipeline::ForkConfig
-pub use svtav1::pipeline::HdrForkConfig
-pub use svtav1::pipeline::MatrixCoefficients
-pub use svtav1::pipeline::MetadataType
-pub use svtav1::pipeline::OwnedMetadata
-pub use svtav1::pipeline::PixelView
-pub use svtav1::pipeline::PlanarView
-pub use svtav1::pipeline::PlaneFormat
-pub use svtav1::pipeline::PlaneRole
-pub use svtav1::pipeline::PlaneView
-pub use svtav1::pipeline::RcConfig
-pub use svtav1::pipeline::RcMode
-pub use svtav1::pipeline::SampleStride
-pub use svtav1::pipeline::SampleType
-pub use svtav1::pipeline::SignalRange
-pub use svtav1::pipeline::SvtHdrMode
-pub use svtav1::pipeline::SvtReference
-pub use svtav1::pipeline::compute_seq_level_idx
-pub mod svtav1::policy
-#[non_exhaustive] pub enum svtav1::policy::EncodingPolicy
-pub svtav1::policy::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
-pub svtav1::policy::EncodingPolicy::Zen
-impl svtav1::policy::EncodingPolicy
-pub const fn svtav1::policy::EncodingPolicy::svt_parity() -> Self
-impl core::clone::Clone for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::policy::EncodingPolicy
-impl core::cmp::PartialEq for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::EncodingPolicy
-pub fn svtav1::policy::EncodingPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::EncodingPolicy
-impl core::marker::StructuralPartialEq for svtav1::policy::EncodingPolicy
-impl core::marker::Freeze for svtav1::policy::EncodingPolicy
-impl core::marker::Send for svtav1::policy::EncodingPolicy
-impl core::marker::Sync for svtav1::policy::EncodingPolicy
-impl core::marker::Unpin for svtav1::policy::EncodingPolicy
-impl core::marker::UnsafeUnpin for svtav1::policy::EncodingPolicy
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::EncodingPolicy
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::EncodingPolicy
-#[non_exhaustive] pub enum svtav1::policy::Speed
-pub svtav1::policy::Speed::Avif(u8)
-pub svtav1::policy::Speed::Effort(svtav1::policy::Effort)
-pub svtav1::policy::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
-impl svtav1::policy::Speed
-pub const svtav1::policy::Speed::BALANCED: Self
-pub const svtav1::policy::Speed::DEFAULT: Self
-pub const svtav1::policy::Speed::FASTEST: Self
-pub const svtav1::policy::Speed::RESEARCH: Self
-pub const svtav1::policy::Speed::SLOWEST: Self
-pub const fn svtav1::policy::Speed::avif(u8) -> Self
-pub fn svtav1::policy::Speed::effort(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Speed::preset(i8) -> core::option::Option<Self>
-pub const fn svtav1::policy::Speed::requested_effort(self) -> core::option::Option<svtav1::policy::Effort>
-pub fn svtav1::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-impl core::clone::Clone for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::eq(&self, &Self) -> bool
-impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
-impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
-impl core::convert::From<u8> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(u8) -> Self
-impl core::default::Default for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::default() -> Self
-impl core::fmt::Debug for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::Speed
-impl core::marker::StructuralPartialEq for svtav1::policy::Speed
-impl core::marker::Freeze for svtav1::policy::Speed
-impl core::marker::Send for svtav1::policy::Speed
-impl core::marker::Sync for svtav1::policy::Speed
-impl core::marker::Unpin for svtav1::policy::Speed
-impl core::marker::UnsafeUnpin for svtav1::policy::Speed
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Speed
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Speed
-#[non_exhaustive] pub enum svtav1::policy::StillSuitability
-pub svtav1::policy::StillSuitability::Uncalibrated
-impl core::clone::Clone for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::clone(&self) -> Self
-impl core::cmp::Eq for svtav1::policy::StillSuitability
-impl core::cmp::PartialEq for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::StillSuitability
-pub fn svtav1::policy::StillSuitability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::StillSuitability
-impl core::marker::StructuralPartialEq for svtav1::policy::StillSuitability
-impl core::marker::Freeze for svtav1::policy::StillSuitability
-impl core::marker::Send for svtav1::policy::StillSuitability
-impl core::marker::Sync for svtav1::policy::StillSuitability
-impl core::marker::Unpin for svtav1::policy::StillSuitability
-impl core::marker::UnsafeUnpin for svtav1::policy::StillSuitability
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::StillSuitability
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::StillSuitability
-pub struct svtav1::policy::Effort(_)
-impl svtav1::policy::Effort
-pub fn svtav1::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
-pub fn svtav1::policy::Effort::new(f32) -> core::result::Result<Self, &'static str>
-pub const fn svtav1::policy::Effort::value(self) -> f32
-impl core::clone::Clone for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::eq(&self, &Self) -> bool
-impl core::convert::From<svtav1::policy::Effort> for svtav1::policy::Speed
-pub fn svtav1::policy::Speed::from(svtav1::policy::Effort) -> Self
-impl core::fmt::Debug for svtav1::policy::Effort
-pub fn svtav1::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::Effort
-impl core::marker::StructuralPartialEq for svtav1::policy::Effort
-impl core::marker::Freeze for svtav1::policy::Effort
-impl core::marker::Send for svtav1::policy::Effort
-impl core::marker::Sync for svtav1::policy::Effort
-impl core::marker::Unpin for svtav1::policy::Effort
-impl core::marker::UnsafeUnpin for svtav1::policy::Effort
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::Effort
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::Effort
-#[non_exhaustive] pub struct svtav1::policy::ResolvedStillPolicy
-pub svtav1::policy::ResolvedStillPolicy::enhancements: svtav1_encoder::enhancements::ZenEnhancements
-pub svtav1::policy::ResolvedStillPolicy::native_preset: svtav1_encoder::speed_config::NativePreset
-pub svtav1::policy::ResolvedStillPolicy::policy: core::option::Option<svtav1::policy::EncodingPolicy>
-pub svtav1::policy::ResolvedStillPolicy::reference: svtav1_encoder::reference::SvtReference
-pub svtav1::policy::ResolvedStillPolicy::requested_effort: core::option::Option<svtav1::policy::Effort>
-pub svtav1::policy::ResolvedStillPolicy::requested_speed: svtav1::policy::Speed
-pub svtav1::policy::ResolvedStillPolicy::suitability: svtav1::policy::StillSuitability
-pub svtav1::policy::ResolvedStillPolicy::version: u32
-impl core::clone::Clone for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::clone(&self) -> Self
-impl core::cmp::PartialEq for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::eq(&self, &Self) -> bool
-impl core::fmt::Debug for svtav1::policy::ResolvedStillPolicy
-pub fn svtav1::policy::ResolvedStillPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for svtav1::policy::ResolvedStillPolicy
-impl core::marker::StructuralPartialEq for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Freeze for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Send for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Sync for svtav1::policy::ResolvedStillPolicy
-impl core::marker::Unpin for svtav1::policy::ResolvedStillPolicy
-impl core::marker::UnsafeUnpin for svtav1::policy::ResolvedStillPolicy
-impl core::panic::unwind_safe::RefUnwindSafe for svtav1::policy::ResolvedStillPolicy
-impl core::panic::unwind_safe::UnwindSafe for svtav1::policy::ResolvedStillPolicy
+pub mod zenav1_svt
+pub use zenav1_svt::At
+pub use zenav1_svt::enough
+pub use zenav1_svt::zenpixels
+pub mod zenav1_svt::avif
+pub use zenav1_svt::avif::FilmGrainConfig
+pub use zenav1_svt::avif::ForkConfig
+pub use zenav1_svt::avif::MetadataType
+pub use zenav1_svt::avif::NativePreset
+pub use zenav1_svt::avif::SvtReference
+pub use zenav1_svt::avif::SvtTune
+pub use zenav1_svt::avif::ZenEnhancement
+pub use zenav1_svt::avif::ZenEnhancements
+#[non_exhaustive] pub enum zenav1_svt::avif::ChromaSubsampling
+pub zenav1_svt::avif::ChromaSubsampling::Yuv420
+pub zenav1_svt::avif::ChromaSubsampling::Yuv444
+impl core::clone::Clone for zenav1_svt::avif::ChromaSubsampling
+pub fn zenav1_svt::avif::ChromaSubsampling::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::avif::ChromaSubsampling
+impl core::cmp::PartialEq for zenav1_svt::avif::ChromaSubsampling
+pub fn zenav1_svt::avif::ChromaSubsampling::eq(&self, &Self) -> bool
+impl core::convert::From<zenav1_svt::avif::ChromaSubsampling> for zenpixels::sample::plane::ChromaSubsampling
+pub fn zenpixels::sample::plane::ChromaSubsampling::from(zenav1_svt::avif::ChromaSubsampling) -> Self
+impl core::convert::TryFrom<zenpixels::sample::plane::ChromaSubsampling> for zenav1_svt::avif::ChromaSubsampling
+pub type zenav1_svt::avif::ChromaSubsampling::Error = whereat::at::At<zenav1_svt::avif::EncodeError>
+pub fn zenav1_svt::avif::ChromaSubsampling::try_from(zenpixels::sample::plane::ChromaSubsampling) -> core::result::Result<Self, Self::Error>
+impl core::fmt::Debug for zenav1_svt::avif::ChromaSubsampling
+pub fn zenav1_svt::avif::ChromaSubsampling::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::StructuralPartialEq for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::Freeze for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::Send for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::Sync for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::Unpin for zenav1_svt::avif::ChromaSubsampling
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::ChromaSubsampling
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::ChromaSubsampling
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::ChromaSubsampling
+#[non_exhaustive] pub enum zenav1_svt::avif::EncodeError
+pub zenav1_svt::avif::EncodeError::Buffer(zenpixels::pixel_ops::BufferError)
+pub zenav1_svt::avif::EncodeError::Cancelled(enough::reason::StopReason)
+pub zenav1_svt::avif::EncodeError::InvalidDimensions
+pub zenav1_svt::avif::EncodeError::InvalidDimensions::height: u32
+pub zenav1_svt::avif::EncodeError::InvalidDimensions::reason: &'static str
+pub zenav1_svt::avif::EncodeError::InvalidDimensions::width: u32
+pub zenav1_svt::avif::EncodeError::InvalidEffort
+pub zenav1_svt::avif::EncodeError::InvalidEffort::value: f32
+pub zenav1_svt::avif::EncodeError::InvalidQuality
+pub zenav1_svt::avif::EncodeError::InvalidQuality::quality: f32
+pub zenav1_svt::avif::EncodeError::Layout(zenpixels::layout::LayoutError)
+pub zenav1_svt::avif::EncodeError::Pipeline(svtav1_types::error::EncodeError)
+pub zenav1_svt::avif::EncodeError::UnsupportedConfig(&'static str)
+impl core::error::Error for zenav1_svt::avif::EncodeError
+pub fn zenav1_svt::avif::EncodeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for zenav1_svt::avif::EncodeError
+pub fn zenav1_svt::avif::EncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for zenav1_svt::avif::EncodeError
+pub fn zenav1_svt::avif::EncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for zenav1_svt::avif::EncodeError
+impl core::marker::Send for zenav1_svt::avif::EncodeError
+impl core::marker::Sync for zenav1_svt::avif::EncodeError
+impl core::marker::Unpin for zenav1_svt::avif::EncodeError
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::EncodeError
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::EncodeError
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::EncodeError
+#[non_exhaustive] pub enum zenav1_svt::avif::EncodingPolicy
+pub zenav1_svt::avif::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
+pub zenav1_svt::avif::EncodingPolicy::Zen
+impl zenav1_svt::policy::EncodingPolicy
+pub const fn zenav1_svt::policy::EncodingPolicy::svt_parity() -> Self
+impl core::clone::Clone for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::policy::EncodingPolicy
+impl core::cmp::PartialEq for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::EncodingPolicy
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Freeze for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Send for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Sync for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Unpin for zenav1_svt::policy::EncodingPolicy
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::EncodingPolicy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::EncodingPolicy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::EncodingPolicy
+#[non_exhaustive] pub enum zenav1_svt::avif::Speed
+pub zenav1_svt::avif::Speed::Avif(u8)
+pub zenav1_svt::avif::Speed::Effort(zenav1_svt::policy::Effort)
+pub zenav1_svt::avif::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+impl zenav1_svt::policy::Speed
+pub const zenav1_svt::policy::Speed::BALANCED: Self
+pub const zenav1_svt::policy::Speed::DEFAULT: Self
+pub const zenav1_svt::policy::Speed::FASTEST: Self
+pub const zenav1_svt::policy::Speed::RESEARCH: Self
+pub const zenav1_svt::policy::Speed::SLOWEST: Self
+pub const fn zenav1_svt::policy::Speed::avif(u8) -> Self
+pub fn zenav1_svt::policy::Speed::effort(f32) -> core::result::Result<Self, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub const fn zenav1_svt::policy::Speed::preset(i8) -> core::option::Option<Self>
+pub const fn zenav1_svt::policy::Speed::requested_effort(self) -> core::option::Option<zenav1_svt::policy::Effort>
+pub fn zenav1_svt::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+impl core::clone::Clone for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
+impl core::convert::From<u8> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(u8) -> Self
+impl core::convert::From<zenav1_svt::policy::Effort> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(zenav1_svt::policy::Effort) -> Self
+impl core::default::Default for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::default() -> Self
+impl core::fmt::Debug for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::Speed
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::Speed
+impl core::marker::Freeze for zenav1_svt::policy::Speed
+impl core::marker::Send for zenav1_svt::policy::Speed
+impl core::marker::Sync for zenav1_svt::policy::Speed
+impl core::marker::Unpin for zenav1_svt::policy::Speed
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::Speed
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::Speed
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::Speed
+#[non_exhaustive] pub enum zenav1_svt::avif::StillInputFormat
+pub zenav1_svt::avif::StillInputFormat::Monochrome
+pub zenav1_svt::avif::StillInputFormat::Yuv420
+pub zenav1_svt::avif::StillInputFormat::Yuv444
+impl core::clone::Clone for zenav1_svt::avif::StillInputFormat
+pub fn zenav1_svt::avif::StillInputFormat::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::avif::StillInputFormat
+impl core::cmp::PartialEq for zenav1_svt::avif::StillInputFormat
+pub fn zenav1_svt::avif::StillInputFormat::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::avif::StillInputFormat
+pub fn zenav1_svt::avif::StillInputFormat::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::avif::StillInputFormat
+impl core::marker::StructuralPartialEq for zenav1_svt::avif::StillInputFormat
+impl core::marker::Freeze for zenav1_svt::avif::StillInputFormat
+impl core::marker::Send for zenav1_svt::avif::StillInputFormat
+impl core::marker::Sync for zenav1_svt::avif::StillInputFormat
+impl core::marker::Unpin for zenav1_svt::avif::StillInputFormat
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::StillInputFormat
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::StillInputFormat
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::StillInputFormat
+#[non_exhaustive] pub enum zenav1_svt::avif::StillSuitability
+pub zenav1_svt::avif::StillSuitability::Uncalibrated
+impl core::clone::Clone for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::policy::StillSuitability
+impl core::cmp::PartialEq for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::StillSuitability
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::StillSuitability
+impl core::marker::Freeze for zenav1_svt::policy::StillSuitability
+impl core::marker::Send for zenav1_svt::policy::StillSuitability
+impl core::marker::Sync for zenav1_svt::policy::StillSuitability
+impl core::marker::Unpin for zenav1_svt::policy::StillSuitability
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::StillSuitability
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::StillSuitability
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::StillSuitability
+pub struct zenav1_svt::avif::AvifEncoder
+impl zenav1_svt::avif::AvifEncoder
+pub const fn zenav1_svt::avif::AvifEncoder::bit_depth(&self) -> u8
+pub fn zenav1_svt::avif::AvifEncoder::chroma_subsampling(&self) -> zenav1_svt::avif::ChromaSubsampling
+pub fn zenav1_svt::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_stop(&self, &zenpixels::planar::PlanarView<'_>, &dyn enough::Stop) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u32) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn zenav1_svt::avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
+pub const fn zenav1_svt::avif::AvifEncoder::lossless(&self) -> bool
+pub fn zenav1_svt::avif::AvifEncoder::new() -> Self
+pub const fn zenav1_svt::avif::AvifEncoder::quality(&self) -> f32
+pub fn zenav1_svt::avif::AvifEncoder::quality_to_qp_static(f32) -> u8
+pub fn zenav1_svt::avif::AvifEncoder::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn zenav1_svt::avif::AvifEncoder::resolve_still_policy(&self) -> core::result::Result<zenav1_svt::avif::ResolvedStillPolicy, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::resolved_native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub const fn zenav1_svt::avif::AvifEncoder::speed(&self) -> zenav1_svt::policy::Speed
+pub fn zenav1_svt::avif::AvifEncoder::tune(&self) -> svtav1_encoder::tune::SvtTune
+pub fn zenav1_svt::avif::AvifEncoder::validate_configuration(&self) -> core::result::Result<(), whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::validate_configuration_for_input(&self, u32, u32, zenav1_svt::avif::StillInputFormat) -> core::result::Result<(), whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::with_bit_depth(self, u8) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_bt2020_hlg(self) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_bt2020_pq(self) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_bt709(self) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_chroma_subsampling(self, zenav1_svt::avif::ChromaSubsampling) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_display_p3(self) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_lossless(self, bool) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_metadata(self, svtav1_types::metadata::MetadataType, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_num_threads(self, core::option::Option<usize>) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_policy(self, zenav1_svt::policy::EncodingPolicy) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_qm(self, bool) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_quality(self, f32) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_sharpness(self, i8) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_speed(self, impl core::convert::Into<zenav1_svt::policy::Speed>) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_srgb(self) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_timeout(self, core::time::Duration) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_variance_boost(self, bool, u8) -> Self
+impl core::clone::Clone for zenav1_svt::avif::AvifEncoder
+pub fn zenav1_svt::avif::AvifEncoder::clone(&self) -> Self
+impl core::default::Default for zenav1_svt::avif::AvifEncoder
+pub fn zenav1_svt::avif::AvifEncoder::default() -> Self
+impl core::fmt::Debug for zenav1_svt::avif::AvifEncoder
+pub fn zenav1_svt::avif::AvifEncoder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for zenav1_svt::avif::AvifEncoder
+impl core::marker::Send for zenav1_svt::avif::AvifEncoder
+impl core::marker::Sync for zenav1_svt::avif::AvifEncoder
+impl core::marker::Unpin for zenav1_svt::avif::AvifEncoder
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::AvifEncoder
+impl !core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::AvifEncoder
+impl !core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::AvifEncoder
+pub struct zenav1_svt::avif::Effort(_)
+impl zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+pub fn zenav1_svt::policy::Effort::new(f32) -> core::result::Result<Self, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub const fn zenav1_svt::policy::Effort::value(self) -> f32
+impl core::clone::Clone for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::eq(&self, &Self) -> bool
+impl core::convert::From<zenav1_svt::policy::Effort> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(zenav1_svt::policy::Effort) -> Self
+impl core::fmt::Debug for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::Effort
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::Effort
+impl core::marker::Freeze for zenav1_svt::policy::Effort
+impl core::marker::Send for zenav1_svt::policy::Effort
+impl core::marker::Sync for zenav1_svt::policy::Effort
+impl core::marker::Unpin for zenav1_svt::policy::Effort
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::Effort
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::Effort
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::Effort
+#[non_exhaustive] pub struct zenav1_svt::avif::EncodedAvif
+impl zenav1_svt::avif::EncodedAvif
+pub fn zenav1_svt::avif::EncodedAvif::bit_depth(&self) -> u8
+pub fn zenav1_svt::avif::EncodedAvif::data(&self) -> &[u8]
+pub fn zenav1_svt::avif::EncodedAvif::height(&self) -> u32
+pub fn zenav1_svt::avif::EncodedAvif::into_data(self) -> alloc::vec::Vec<u8>
+pub fn zenav1_svt::avif::EncodedAvif::width(&self) -> u32
+impl core::clone::Clone for zenav1_svt::avif::EncodedAvif
+pub fn zenav1_svt::avif::EncodedAvif::clone(&self) -> Self
+impl core::fmt::Debug for zenav1_svt::avif::EncodedAvif
+pub fn zenav1_svt::avif::EncodedAvif::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for zenav1_svt::avif::EncodedAvif
+impl core::marker::Send for zenav1_svt::avif::EncodedAvif
+impl core::marker::Sync for zenav1_svt::avif::EncodedAvif
+impl core::marker::Unpin for zenav1_svt::avif::EncodedAvif
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::EncodedAvif
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::EncodedAvif
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::EncodedAvif
+#[non_exhaustive] pub struct zenav1_svt::avif::ResolvedStillPolicy
+impl zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn zenav1_svt::avif::ResolvedStillPolicy::native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub fn zenav1_svt::avif::ResolvedStillPolicy::policy(&self) -> core::option::Option<zenav1_svt::policy::EncodingPolicy>
+pub fn zenav1_svt::avif::ResolvedStillPolicy::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn zenav1_svt::avif::ResolvedStillPolicy::requested_effort(&self) -> core::option::Option<zenav1_svt::policy::Effort>
+pub fn zenav1_svt::avif::ResolvedStillPolicy::requested_speed(&self) -> zenav1_svt::policy::Speed
+pub fn zenav1_svt::avif::ResolvedStillPolicy::suitability(&self) -> zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::avif::ResolvedStillPolicy::version(&self) -> u32
+impl core::clone::Clone for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::StructuralPartialEq for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Freeze for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Send for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Sync for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Unpin for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::ResolvedStillPolicy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::ResolvedStillPolicy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::ResolvedStillPolicy
+pub mod zenav1_svt::policy
+#[non_exhaustive] pub enum zenav1_svt::policy::EncodingPolicy
+pub zenav1_svt::policy::EncodingPolicy::SvtParity(svtav1_encoder::reference::SvtReference)
+pub zenav1_svt::policy::EncodingPolicy::Zen
+impl zenav1_svt::policy::EncodingPolicy
+pub const fn zenav1_svt::policy::EncodingPolicy::svt_parity() -> Self
+impl core::clone::Clone for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::policy::EncodingPolicy
+impl core::cmp::PartialEq for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::policy::EncodingPolicy
+pub fn zenav1_svt::policy::EncodingPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::EncodingPolicy
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Freeze for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Send for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Sync for zenav1_svt::policy::EncodingPolicy
+impl core::marker::Unpin for zenav1_svt::policy::EncodingPolicy
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::EncodingPolicy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::EncodingPolicy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::EncodingPolicy
+#[non_exhaustive] pub enum zenav1_svt::policy::Speed
+pub zenav1_svt::policy::Speed::Avif(u8)
+pub zenav1_svt::policy::Speed::Effort(zenav1_svt::policy::Effort)
+pub zenav1_svt::policy::Speed::Preset(svtav1_encoder::speed_config::NativePreset)
+impl zenav1_svt::policy::Speed
+pub const zenav1_svt::policy::Speed::BALANCED: Self
+pub const zenav1_svt::policy::Speed::DEFAULT: Self
+pub const zenav1_svt::policy::Speed::FASTEST: Self
+pub const zenav1_svt::policy::Speed::RESEARCH: Self
+pub const zenav1_svt::policy::Speed::SLOWEST: Self
+pub const fn zenav1_svt::policy::Speed::avif(u8) -> Self
+pub fn zenav1_svt::policy::Speed::effort(f32) -> core::result::Result<Self, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub const fn zenav1_svt::policy::Speed::preset(i8) -> core::option::Option<Self>
+pub const fn zenav1_svt::policy::Speed::requested_effort(self) -> core::option::Option<zenav1_svt::policy::Effort>
+pub fn zenav1_svt::policy::Speed::resolved_native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+impl core::clone::Clone for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::eq(&self, &Self) -> bool
+impl core::convert::From<svtav1_encoder::speed_config::NativePreset> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(svtav1_encoder::speed_config::NativePreset) -> Self
+impl core::convert::From<u8> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(u8) -> Self
+impl core::convert::From<zenav1_svt::policy::Effort> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(zenav1_svt::policy::Effort) -> Self
+impl core::default::Default for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::default() -> Self
+impl core::fmt::Debug for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::Speed
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::Speed
+impl core::marker::Freeze for zenav1_svt::policy::Speed
+impl core::marker::Send for zenav1_svt::policy::Speed
+impl core::marker::Sync for zenav1_svt::policy::Speed
+impl core::marker::Unpin for zenav1_svt::policy::Speed
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::Speed
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::Speed
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::Speed
+#[non_exhaustive] pub enum zenav1_svt::policy::StillSuitability
+pub zenav1_svt::policy::StillSuitability::Uncalibrated
+impl core::clone::Clone for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::policy::StillSuitability
+impl core::cmp::PartialEq for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::policy::StillSuitability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::StillSuitability
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::StillSuitability
+impl core::marker::Freeze for zenav1_svt::policy::StillSuitability
+impl core::marker::Send for zenav1_svt::policy::StillSuitability
+impl core::marker::Sync for zenav1_svt::policy::StillSuitability
+impl core::marker::Unpin for zenav1_svt::policy::StillSuitability
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::StillSuitability
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::StillSuitability
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::StillSuitability
+pub struct zenav1_svt::policy::Effort(_)
+impl zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::native_preset(self) -> svtav1_encoder::speed_config::NativePreset
+pub fn zenav1_svt::policy::Effort::new(f32) -> core::result::Result<Self, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub const fn zenav1_svt::policy::Effort::value(self) -> f32
+impl core::clone::Clone for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::eq(&self, &Self) -> bool
+impl core::convert::From<zenav1_svt::policy::Effort> for zenav1_svt::policy::Speed
+pub fn zenav1_svt::policy::Speed::from(zenav1_svt::policy::Effort) -> Self
+impl core::fmt::Debug for zenav1_svt::policy::Effort
+pub fn zenav1_svt::policy::Effort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::policy::Effort
+impl core::marker::StructuralPartialEq for zenav1_svt::policy::Effort
+impl core::marker::Freeze for zenav1_svt::policy::Effort
+impl core::marker::Send for zenav1_svt::policy::Effort
+impl core::marker::Sync for zenav1_svt::policy::Effort
+impl core::marker::Unpin for zenav1_svt::policy::Effort
+impl core::marker::UnsafeUnpin for zenav1_svt::policy::Effort
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::policy::Effort
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::policy::Effort
+#[non_exhaustive] pub struct zenav1_svt::policy::ResolvedStillPolicy
+impl zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn zenav1_svt::avif::ResolvedStillPolicy::native_preset(&self) -> svtav1_encoder::speed_config::NativePreset
+pub fn zenav1_svt::avif::ResolvedStillPolicy::policy(&self) -> core::option::Option<zenav1_svt::policy::EncodingPolicy>
+pub fn zenav1_svt::avif::ResolvedStillPolicy::reference(&self) -> svtav1_encoder::reference::SvtReference
+pub fn zenav1_svt::avif::ResolvedStillPolicy::requested_effort(&self) -> core::option::Option<zenav1_svt::policy::Effort>
+pub fn zenav1_svt::avif::ResolvedStillPolicy::requested_speed(&self) -> zenav1_svt::policy::Speed
+pub fn zenav1_svt::avif::ResolvedStillPolicy::suitability(&self) -> zenav1_svt::policy::StillSuitability
+pub fn zenav1_svt::avif::ResolvedStillPolicy::version(&self) -> u32
+impl core::clone::Clone for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::avif::ResolvedStillPolicy
+pub fn zenav1_svt::avif::ResolvedStillPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::StructuralPartialEq for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Freeze for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Send for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Sync for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::Unpin for zenav1_svt::avif::ResolvedStillPolicy
+impl core::marker::UnsafeUnpin for zenav1_svt::avif::ResolvedStillPolicy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::ResolvedStillPolicy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::ResolvedStillPolicy

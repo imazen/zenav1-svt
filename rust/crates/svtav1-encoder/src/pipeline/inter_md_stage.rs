@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn build_inter_md_frame<'a>(
         preset: i8,
@@ -166,7 +166,7 @@ impl EncodePipeline {
                     // 72 cells by construction.
                     src: sb_input,
                     src_stride: in_stride,
-                    ref_frame_type_arr: &inter_ref_types,
+                    ref_frame_type_arr: inter_ref_types,
                     search,
                     // The `md_subpel`-shape view of the same nmv storage —
                     // `nmv`'s `approx_inter_rate` zero arm applies here too.
@@ -310,9 +310,7 @@ impl EncodePipeline {
                     // (the same `false` `sig_deriv_multi_processes`
                     // passes at multi_processes.rs).
                     max_can_count: crate::port_enc_mode_config::leaf::get_max_can_count(
-                        i8::try_from(preset).unwrap_or(i8::MAX),
-                        false,
-                        reference,
+                        preset, false, reference,
                     ),
                 })
             }

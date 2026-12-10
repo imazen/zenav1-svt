@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn build_inter_syntax_state(
         &self,
@@ -54,7 +54,7 @@ impl EncodePipeline {
                 enable_masked_compound: seq_tools.enable_masked_compound,
                 enable_jnt_comp: seq_tools.enable_jnt_comp,
                 enable_order_hint: seq_tools.enable_order_hint,
-                order_hint_bits: u32::from(crate::entropy::obu::ORDER_HINT_BITS),
+                order_hint_bits: crate::entropy::obu::ORDER_HINT_BITS,
                 is_motion_mode_switchable: sigs.is_motion_mode_switchable,
                 allow_warped_motion: sigs.allow_warped_motion,
                 allow_high_precision_mv: sigs.allow_high_precision_mv != 0,
@@ -279,7 +279,7 @@ impl EncodePipeline {
                             for t in &tpl {
                                 if t.ref_frame_offset != 0 || t.mfmv0.as_int() != crate::intrabc_mvp::INVALID_MV {
                                     valid += 1;
-                                    hash = (hash ^ (t.mfmv0.as_int() as u32 as u64))
+                                    hash = (hash ^ (t.mfmv0.as_int() as u64))
                                         .wrapping_mul(1099511628211);
                                     hash = (hash ^ u64::from(t.ref_frame_offset))
                                         .wrapping_mul(1099511628211);
@@ -348,7 +348,7 @@ impl EncodePipeline {
     #[inline(always)]
     pub(super) fn derive_sb_inter_lambda(
         &self,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         sc_arm: crate::sc_detect::ScArm,
         pic_decision: &Option<crate::port_picstruct::PicParams>,
         temporal_layer: u8,
@@ -522,7 +522,7 @@ impl EncodePipeline {
     pub(super) fn derive_pd0_min_sq(
         &self,
         display_order: u64,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         pic_decision: &Option<crate::port_picstruct::PicParams>,
         w: usize,
         h: usize,
@@ -572,7 +572,7 @@ impl EncodePipeline {
                 // refused), so under the older references the shortcut is
                 // the dims check anyway.
                 let ref_same_size = |rf: &crate::picture::ReferenceFrame| {
-                    rf.width == self.width as u32 && rf.height == self.height as u32
+                    rf.width == self.width && rf.height == self.height
                 };
                 let ref_l0_adj = last_ref_slot
                     .filter(|_| {
@@ -715,7 +715,7 @@ impl EncodePipeline {
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn derive_ref_gm_field(
         &self,
@@ -754,7 +754,7 @@ impl EncodePipeline {
         // `frm_hdr.coded_lossless` — C's `mimic_only_tx_4x4` input.
         coded_lossless: bool,
     ) -> Option<Lpd1FrameIn> {
-        let lpd1_frame = md_config_signals
+        md_config_signals
             .as_ref()
             .zip(pipeline_md_inputs.as_ref())
             .map(|(mc, p)| {
@@ -788,8 +788,7 @@ impl EncodePipeline {
                     approx_inter_rate: mc.approx_inter_rate,
                     intra_level: mc.intra_level,
                 }
-            });
-        lpd1_frame
+            })
     }
 
     #[inline(always)]
@@ -809,7 +808,7 @@ impl EncodePipeline {
             .as_ref()
             .filter(|rf| {
                 self.superres_denom.is_none()
-                    || (rf.width == self.width as u32 && rf.height == self.height as u32)
+                    || (rf.width == self.width && rf.height == self.height)
             })
             .map(|rf| {
                 let mut mn = rf.sb_min_sq_size.clone();
@@ -826,7 +825,7 @@ impl EncodePipeline {
                     })
                     .filter(|rf| {
                         self.superres_denom.is_none()
-                            || (rf.width == self.width as u32 && rf.height == self.height as u32)
+                            || (rf.width == self.width && rf.height == self.height)
                     });
                 if let Some(l1) = l1 {
                     for (m, v) in mn.iter_mut().zip(l1.sb_min_sq_size.iter()) {

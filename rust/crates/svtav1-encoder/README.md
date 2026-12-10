@@ -1,10 +1,12 @@
 # zenav1-svt-encoder
 
+This is an internal implementation crate of `zenav1-svt` with no semver
+stability guarantee. Depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt)
+for the supported API.
+
 This crate implements the AV1 encoding pipeline behind
 [`zenav1-svt`](https://crates.io/crates/zenav1-svt). It includes mode
 decision, entropy coding, and rate control.
-
-Application callers should generally use the high-level [`zenav1-svt`](https://crates.io/crates/zenav1-svt) crate (`svtav1::avif::AvifEncoder`), or reach `svtav1_encoder::pipeline::EncodePipeline` for raw planar / `zenpixels::PlanarView` encoding and C-parity reference selection.
 
 ## Features
 

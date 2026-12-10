@@ -1417,7 +1417,9 @@ pub fn pad_and_decimate_filtered_pic<'p>(
     let mut v = v;
 
     // Refine the non-8 padding.
-    if (input_pic.width - pad_right) % 8 != 0 || (input_pic.height - pad_bottom) % 8 != 0 {
+    if !(input_pic.width - pad_right).is_multiple_of(8)
+        || !(input_pic.height - pad_bottom).is_multiple_of(8)
+    {
         pre::pad_picture_to_multiple_of_min_blk_size_dimensions(
             color_format,
             pad_right,

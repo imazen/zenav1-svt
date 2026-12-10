@@ -87,7 +87,7 @@ fn rate_estimator_counts() {
     q[scan[2] as usize] = 1; // msb(2)=1, +1 -> 2
     let eob = 3;
     let rate = rate_estimator(&q, eob, TxSize::Tx16x16);
-    assert_eq!(rate, (3 + 1 + 3 + 0 + 2) << 9);
+    assert_eq!(rate, (3 + 1 + 3 + 2) << 9);
 }
 
 /// `tpl_qindex` without enable_tpl_qps: quantizer_to_qindex[qp] + offset,

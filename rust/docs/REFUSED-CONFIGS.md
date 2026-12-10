@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **188
+**9 CAPABILITY refusals** (unimplemented — this is DEBT) and **202
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **7** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -60,6 +60,12 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/entropy/obu.rs` | frame is too large to tile: MAX_TILE_AREA forces more tiles than MAX_TILE_ROWS (64) tile rows can supply at this width |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | frame is too wide to tile: AV1 caps a tile at MAX_TILE_WIDTH (4096 px) and a frame at MAX_TILE_COLS (64) tile columns, so the widest encodable frame is 64 * 4096 = 262144 px |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) requires 4:4:4 subsampling in AV1 (mono/4:2:0 have non-zero subsampling) |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain AR coefficients must fit signed eight bits |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain chroma offsets must fit nine bits |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain denoise strength must be in 0..=50 |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain scaling point count exceeds the AV1 limit |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain scaling point intensities must strictly increase |
+| `crates/svtav1-encoder/src/film_grain_config.rs` | film grain shift or AR lag is outside the AV1 range |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | a minimum QM level must not exceed its maximum |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | ac_bias must be between 0.0 and 8.0 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | cdef_scaling must be between 1 and 30 |
@@ -157,12 +163,10 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane dimensions do not match pipeline frame dimensions |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane subsampling divisors do not match the expected chroma layout |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | bit depth must be 8 or 10 |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | failed to materialize strided plane bytes |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | monochrome PlanarView requires a monochrome pipeline (no 4:2:0/4:4:4 chroma configured) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires CICP matrix_coefficients == 0 (Identity/RGB) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires ChromaFormat::Yuv444 on the pipeline |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | single-plane PlanarView must have PlaneRole::Y |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | u16 plane data could not be accessed as aligned u16 samples |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported bit depth / chroma format combination |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
@@ -213,10 +217,10 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | cclv needs a field, primaries in -5000000..=5000000, and min <= avg <= max |
 | `svtav1/src/animation.rs` | crop rectangle must be nonempty and within the image |
 | `svtav1/src/animation.rs` | encode_animation_planar accepts monochrome [Y] or 4:2:0 [Y, Cb, Cr] (+ optional Alpha) |
+| `svtav1/src/animation.rs` | metadata payload must not be empty |
 | `svtav1/src/animation.rs` | premultiplied animation requires alpha |
 | `svtav1/src/animation.rs` | repeated animation duration overflow |
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
-| `svtav1/src/animation.rs` | u16 animation plane data must be aligned |
 | `svtav1/src/avif.rs` | 10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless |
 | `svtav1/src/avif.rs` | AvifEncoder::encode_planar supports 4:2:0 or 4:4:4 chroma subsampling only |
 | `svtav1/src/avif.rs` | C film grain requires 8/10-bit 4:2:0 |
@@ -242,3 +246,13 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/avif.rs` | native preset is outside Mainline431's validated range -1..=13 |
 | `svtav1/src/avif.rs` | tune 5 (VMAF) still extension requires 8-bit color input (C refuses monochrome and all-intra tune 5, enc_settings.c:656) |
 | `svtav1/src/avif.rs` | tune 5 (VMAF) still extension requires 8-bit input (C refuses all-intra tune 5 at every depth, enc_settings.c:656) |
+| `svtav1/src/rgba.rs` | all animation frames must have identical dimensions |
+| `svtav1/src/rgba.rs` | all animation frames must share the same color space, transfer, and signal range |
+| `svtav1/src/rgba.rs` | an RGBA image must contain width * height * 4 bytes |
+| `svtav1/src/rgba.rs` | an animation needs at least one frame |
+| `svtav1/src/rgba.rs` | every frame must be width * height * 4 bytes |
+| `svtav1/src/rgba.rs` | packed AVIF requires 8-bit output and RGB conversion cannot be lossless |
+| `svtav1/src/rgba.rs` | packed AVIF requires SampleType::U8 with BitPacking::Full |
+| `svtav1/src/rgba.rs` | packed AVIF requires full-range RGB inputs |
+| `svtav1/src/rgba.rs` | packed AVIF requires straight or opaque alpha |
+| `svtav1/src/rgba.rs` | packed AVIF supports Gray, Rgb, Rgba, Bgr, and Bgra channel orders |

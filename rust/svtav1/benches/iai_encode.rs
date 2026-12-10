@@ -30,8 +30,8 @@
 
 use iai_callgrind::{library_benchmark, library_benchmark_group, main};
 use std::hint::black_box;
-use svtav1::pipeline::EncodePipeline;
-use svtav1::pipeline::{RcConfig, RcMode};
+use svtav1_encoder::pipeline::EncodePipeline;
+use svtav1_encoder::rate_control::{RcConfig, RcMode};
 
 const W: usize = 512;
 const H: usize = 512;
@@ -41,7 +41,7 @@ const CELL_YUV: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/perfgap/1
 
 /// The full cell: decoded I420 planes + a fresh pipeline, built outside the
 /// measured region (iai does not count `#[bench]` argument evaluation).
-fn setup_cell() -> (Vec<u8>, Vec<u8>, Vec<u8>, EncodePipeline) {
+fn setup_cell() -> (Vec<u8>, Vec<u8>, Vec<u8>, EncodePipeline<'static>) {
     let bytes = std::fs::read(CELL_YUV).expect("read 1014.yuv");
     let ysz = W * H;
     let csz = (W / 2) * (H / 2);

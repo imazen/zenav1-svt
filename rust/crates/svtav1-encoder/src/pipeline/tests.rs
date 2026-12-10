@@ -727,7 +727,7 @@ fn superres_refuses_mono_inter_and_hbd_denoise() {
         .with_bit_depth(10)
         .with_superres(12)
         .with_chroma_420(true);
-    g.film_grain.denoise_strength = 25;
+    g.film_grain = g.film_grain.with_strength(25);
     let err = g
         .try_encode_frame_420_hbd(&y10, &c10, &c10, 64)
         .expect_err("bd10 superres + denoise must refuse");

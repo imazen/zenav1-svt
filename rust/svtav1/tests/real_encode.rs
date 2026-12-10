@@ -4,7 +4,7 @@
 //! These are NOT toy tests. They encode realistic content and verify
 //! the full pipeline produces correct, measurable output.
 
-use svtav1::avif::{AvifEncoder, ChromaSubsampling};
+use zenav1_svt::avif::{AvifEncoder, ChromaSubsampling};
 
 // =============================================================================
 // Test image generators — realistic content patterns
@@ -276,7 +276,7 @@ fn encode_and_get_recon(
         }
     }
 
-    (result.data, recon)
+    (result.into_data(), recon)
 }
 
 // =============================================================================
@@ -410,7 +410,7 @@ fn encode_non_power_of_two_dimensions() {
         let result = enc
             .encode_y8(&pixels, w as u32, h as u32, w as u32)
             .unwrap_or_else(|_| panic!("encode {w}x{h} should succeed"));
-        assert!(!result.data.is_empty(), "{w}x{h} should produce output");
+        assert!(!result.data().is_empty(), "{w}x{h} should produce output");
     }
 }
 
@@ -423,13 +423,13 @@ fn encode_various_sizes() {
         let result = enc
             .encode_y8(&pixels, size as u32, size as u32, size as u32)
             .unwrap_or_else(|_| panic!("encode {size}x{size} should succeed"));
-        assert!(!result.data.is_empty(), "{size}x{size}: empty output");
+        assert!(!result.data().is_empty(), "{size}x{size}: empty output");
         // For larger images, compressed should be smaller than raw
         if size >= 32 {
             assert!(
-                result.data.len() < size * size * 2,
+                result.data().len() < size * size * 2,
                 "{size}x{size}: bitstream {} unreasonably large vs raw {}",
-                result.data.len(),
+                result.data().len(),
                 size * size
             );
         }
@@ -453,8 +453,8 @@ fn encode_yuv420_real_content() {
         .encode_yuv420(&y, &u, &v, width as u32, height as u32, width as u32)
         .expect("YUV420 encode should succeed");
 
-    assert!(!result.data.is_empty());
-    eprintln!("yuv420 64x64 q=60: {} bytes", result.data.len());
+    assert!(!result.data().is_empty());
+    eprintln!("yuv420 64x64 q=60: {} bytes", result.data().len());
 }
 
 /// Quality direction test (2026-07-13 revision, wave2/entropy-c-parity).
@@ -489,7 +489,7 @@ fn quality_vs_bitrate_monotonic() {
         let result = enc
             .encode_y8(&pixels, width as u32, height as u32, width as u32)
             .unwrap();
-        let size = result.data.len();
+        let size = result.data().len();
 
         let qp = AvifEncoder::quality_to_qp_static(quality);
         let rc = svtav1_encoder::rate_control::RcConfig {
@@ -575,12 +575,12 @@ fn qm_enabled_changes_output() {
     // QM should change the output (different coefficient scaling)
     // They might be the same if QM isn't wired through to encode_block yet,
     // but at minimum both should succeed
-    assert!(!result_no_qm.data.is_empty());
-    assert!(!result_qm.data.is_empty());
+    assert!(!result_no_qm.data().is_empty());
+    assert!(!result_qm.data().is_empty());
     eprintln!(
         "QM test: no_qm={} bytes, qm={} bytes",
-        result_no_qm.data.len(),
-        result_qm.data.len()
+        result_no_qm.data().len(),
+        result_qm.data().len()
     );
 }
 
@@ -1167,19 +1167,19 @@ fn avif_quality_sweep() {
     for q in [20.0f32, 50.0, 80.0, 95.0] {
         let enc = AvifEncoder::new().with_quality(q).with_speed(8);
         let result = enc.encode_y8(&pixels, 64, 64, 64).unwrap();
-        assert!(!result.data.is_empty(), "q={q}: empty output");
-        eprintln!("  quality {q:.0}: {} bytes", result.data.len());
+        assert!(!result.data().is_empty(), "q={q}: empty output");
+        eprintln!("  quality {q:.0}: {} bytes", result.data().len());
 
         // Higher quality should produce equal or larger output
         if prev_size > 0 {
             assert!(
-                result.data.len() >= prev_size / 2,
+                result.data().len() >= prev_size / 2,
                 "q={q}: output {} much smaller than prev {}",
-                result.data.len(),
+                result.data().len(),
                 prev_size
             );
         }
-        prev_size = result.data.len();
+        prev_size = result.data().len();
     }
 }
 
@@ -1194,12 +1194,12 @@ fn avif_speed_sweep() {
         let start = std::time::Instant::now();
         let result = enc.encode_y8(&pixels, 128, 128, 128).unwrap();
         let elapsed = start.elapsed();
-        assert!(!result.data.is_empty());
-        timings.push((speed, elapsed, result.data.len()));
+        assert!(!result.data().is_empty());
+        timings.push((speed, elapsed, result.data().len()));
         eprintln!(
             "  speed {speed}: {:.1}ms, {} bytes",
             elapsed.as_secs_f64() * 1000.0,
-            result.data.len()
+            result.data().len()
         );
     }
 
@@ -1241,20 +1241,20 @@ fn avif_yuv420_encode() {
     let v = vec![128u8; 32 * 32];
     let enc = AvifEncoder::new().with_quality(60.0);
     let result = enc.encode_yuv420(&y, &u, &v, 64, 64, 64).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
 
     // YUV420 output should be 3 length-prefixed plane bitstreams
-    assert!(result.data.len() > 12, "too short for 3 planes");
+    assert!(result.data().len() > 12, "too short for 3 planes");
     let luma_len = u32::from_le_bytes([
-        result.data[0],
-        result.data[1],
-        result.data[2],
-        result.data[3],
+        result.data()[0],
+        result.data()[1],
+        result.data()[2],
+        result.data()[3],
     ]);
     assert!(luma_len > 0, "luma plane should be non-empty");
     eprintln!(
         "YUV420: {} total bytes, luma={} bytes",
-        result.data.len(),
+        result.data().len(),
         luma_len
     );
 }
@@ -1270,13 +1270,13 @@ fn avif_encode_real_sizes() {
             .encode_y8(&pixels, w as u32, h as u32, w as u32)
             .unwrap();
         let elapsed = start.elapsed();
-        let bpp = result.data.len() as f64 * 8.0 / (w * h) as f64;
+        let bpp = result.data().len() as f64 * 8.0 / (w * h) as f64;
         eprintln!(
             "  {w}x{h}: {} bytes ({bpp:.2} bpp), {:.1}ms",
-            result.data.len(),
+            result.data().len(),
             elapsed.as_secs_f64() * 1000.0
         );
-        assert!(!result.data.is_empty());
+        assert!(!result.data().is_empty());
     }
 }
 

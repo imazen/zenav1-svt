@@ -502,8 +502,10 @@ pub fn ra_mctf_filter(
     }
 
     // `mctf_frame_st`: me_type, then the TF signal derivation.
-    let mut me_ctx = MeContext::default();
-    me_ctx.me_type = MeType::Mctf;
+    let mut me_ctx = MeContext {
+        me_type: MeType::Mctf,
+        ..MeContext::default()
+    };
     let (hme_f, hme_l0, hme_l1, hme_l2) = tf_enable_hme_flags(ctrls.hme_me_level);
     let signals = sig_deriv_me_tf(
         ctrls.hme_me_level,
@@ -1116,30 +1118,30 @@ pub fn ra_mctf_filter(
     }
 
     let mut filt_to_unfilt_diff = None;
-    if centre.slice_type == SliceType::I {
-        if let Some(saved) = &centre_buf.saved_y {
-            let (org, stride) = (centre_buf.pa.full.org, centre_buf.pa.full.stride);
-            let dist = tf::filt_unfilt_dist(
-                scs.aligned_width,
-                scs.aligned_height,
-                scs.sb_size as u32,
-                stride,
-                scs.aligned_width as usize,
-                |f_off, f_stride, u_off, u_stride, w, h| {
-                    svtav1_dsp::pic_operators::spatial_full_distortion_kernel(
-                        &centre_buf.pa.full.buf[org..],
-                        f_off,
-                        f_stride,
-                        saved,
-                        u_off,
-                        u_stride,
-                        w as usize,
-                        h as usize,
-                    )
-                },
-            );
-            filt_to_unfilt_diff = Some(dist);
-        }
+    if centre.slice_type == SliceType::I
+        && let Some(saved) = &centre_buf.saved_y
+    {
+        let (org, stride) = (centre_buf.pa.full.org, centre_buf.pa.full.stride);
+        let dist = tf::filt_unfilt_dist(
+            scs.aligned_width,
+            scs.aligned_height,
+            scs.sb_size as u32,
+            stride,
+            scs.aligned_width as usize,
+            |f_off, f_stride, u_off, u_stride, w, h| {
+                svtav1_dsp::pic_operators::spatial_full_distortion_kernel(
+                    &centre_buf.pa.full.buf[org..],
+                    f_off,
+                    f_stride,
+                    saved,
+                    u_off,
+                    u_stride,
+                    w as usize,
+                    h as usize,
+                )
+            },
+        );
+        filt_to_unfilt_diff = Some(dist);
     }
 
     let motion_direction = tf_motion_direction(me_ctx.tf_tot_horz_blks, me_ctx.tf_tot_vert_blks);

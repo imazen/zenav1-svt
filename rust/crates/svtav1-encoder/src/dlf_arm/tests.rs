@@ -28,8 +28,8 @@ fn level3_copies_the_reference_levels_without_searching() {
         dlf_dist_dev: 40,
     }];
     let i = base(&refs, 3);
-    assert_eq!(i.ctrls.dlf_avg, true);
-    assert_eq!(i.ctrls.use_ref_avg_y, true);
+    assert!(i.ctrls.dlf_avg);
+    assert!(i.ctrls.use_ref_avg_y);
     let mut searched = 0;
     let p = pick_filter_level_full_image(&i, |_, _, _| {
         searched += 1;
