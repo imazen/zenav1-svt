@@ -338,7 +338,7 @@ fn assert_non_flat(enabled: bool, rgb: &[u8], path: &str, ox: usize, oy: usize) 
         return;
     }
     let first = &rgb[0..3];
-    if rgb.chunks_exact(3).all(|px| px == first) {
+    if rgb.as_chunks::<3>().0.iter().all(|px| px == first) {
         panic!(
             "SVTAV1_ASSERT_NONFLAT: the crop at ({ox},{oy}) of {path} is a single \
              colour {first:02x?}. A screen-content gate cannot reach palette or \

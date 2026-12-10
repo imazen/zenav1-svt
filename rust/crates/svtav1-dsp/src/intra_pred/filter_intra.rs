@@ -105,7 +105,7 @@ pub fn predict_filter_intra(
     // `dst[(r - 1) * stride + (c - 1)]`.
     assert!(dst.len() >= (height - 1) * dst_stride + width);
     assert!(left.len() >= height);
-    assert!(above.len() >= width + 1);
+    assert!(above.len() > width);
     incant!(
         predict_filter_intra_impl(dst, dst_stride, above, left, width, height, mode),
         [v3, neon, scalar]

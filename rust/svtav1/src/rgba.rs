@@ -1,26 +1,13 @@
 //! RGBA in, AVIF out — the shortest path from decoded pixels to a file.
 //!
-//! Everything else in this crate speaks planar 4:2:0 because that is what the
-//! encoder codes. Callers arriving from a decoder (GIF, PNG, an MP4's video
-//! track) have interleaved RGBA, and the conversion between the two is the
-//! same handful of steps every time: BT.601 limited-range luma/chroma, 2x2
-//! chroma averaging, and an alpha plane only when some pixel is not opaque.
-//!
-//! This module is that conversion plus the two entry points that use it, so a
-//! caller converting an animation writes a loop over their decoder and one
-//! call rather than a colour-space implementation.
-//!
-//! # Colour
-//!
-//! BT.601 limited range (Y 16..235, chroma 16..240), which is what
-//! [`crate::avif::AvifEncoder`]'s default CICP describes. Set a different
-//! colour space on the encoder and the SAMPLES here still carry BT.601
-//! primaries — the CICP would then be describing something the samples are
-//! not. Convert yourself and use the planar entry points if you need another
-//! matrix.
+//! Converts full-range RGB to BT.601 limited-range 4:2:0 with 2×2 chroma
+//! averaging. Color primaries and transfer come from the pixel format when
+//! available. Alpha is omitted when all pixels are opaque.
 
+use crate::At;
 use crate::avif::animation::{AnimationFrame, AnimationTiming, MonochromeAnimationFrame};
-use crate::avif::{AvifEncoder, EncodeError};
+use crate::avif::{AvifEncoder, EncodeError, StillInputFormat, buffer_error, mux_error};
+use enough::{Stop, Unstoppable};
 use zenpixels::{AlphaMode, BitPacking, ChannelOrder, PixelView, SampleType};
 
 /// One RGBA frame of an animation, and how long it is shown.
@@ -100,6 +87,90 @@ fn read_rgb_pixel(row: &[u8], col: usize, order: ChannelOrder) -> (i32, i32, i32
     }
 }
 
+fn check_stop(stop: &dyn Stop) -> Result<(), At<EncodeError>> {
+    stop.check()
+        .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))
+}
+
+fn plane_capacity(len: usize) -> Result<Vec<u8>, At<EncodeError>> {
+    let mut plane = Vec::new();
+    plane.try_reserve_exact(len).map_err(|_| {
+        whereat::at!(EncodeError::Pipeline(
+            svtav1_types::EncodeError::AllocFailed {
+                requested_bytes: len as u64,
+                context: "packed AVIF conversion plane",
+            }
+        ))
+    })?;
+    Ok(plane)
+}
+
+fn packed_order(view: &PixelView<'_>) -> Result<ChannelOrder, At<EncodeError>> {
+    let format = view.format();
+    let layout = format.layout();
+    if layout.sample() != SampleType::U8
+        || layout.packing().canonicalize(SampleType::U8) != BitPacking::Full
+    {
+        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+            "packed AVIF requires SampleType::U8 with BitPacking::Full",
+        )));
+    }
+    if format.color().alpha() == AlphaMode::Premultiplied {
+        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+            "packed AVIF requires straight or opaque alpha",
+        )));
+    }
+    match layout.order() {
+        ChannelOrder::Gray => Ok(ChannelOrder::Gray),
+        order @ (ChannelOrder::Rgb
+        | ChannelOrder::Rgba
+        | ChannelOrder::Bgr
+        | ChannelOrder::Bgra) => {
+            if format.color().range() == Some(zenpixels::SignalRange::Narrow) {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "packed AVIF requires full-range RGB inputs",
+                )));
+            }
+            Ok(order)
+        }
+        _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
+            "packed AVIF supports Gray, Rgb, Rgba, Bgr, and Bgra channel orders",
+        ))),
+    }
+}
+
+fn mono_cicp(base: zenpixels::Cicp, color: &zenpixels::ColorSpace) -> zenpixels::Cicp {
+    match color {
+        zenpixels::ColorSpace::Gray {
+            transfer, range, ..
+        } => zenpixels::Cicp::new(
+            base.color_primaries,
+            transfer.to_cicp().unwrap_or(base.transfer_characteristics),
+            base.matrix_coefficients,
+            *range == zenpixels::SignalRange::Full,
+        ),
+        other => match other.to_cicp_lossy() {
+            Some(projected) => zenpixels::Cicp::new(
+                projected.color_primaries,
+                projected.transfer_characteristics,
+                base.matrix_coefficients,
+                projected.full_range,
+            ),
+            None => base,
+        },
+    }
+}
+
+fn bt601_cicp(base: zenpixels::Cicp, color: Option<zenpixels::Cicp>) -> zenpixels::Cicp {
+    let color = color.unwrap_or(base);
+    zenpixels::Cicp::new(
+        color.color_primaries,
+        color.transfer_characteristics,
+        6,
+        false,
+    )
+}
+
 /// BT.601 limited-range RGB -> Y'CbCr with 2x2 chroma averaging, plus the
 /// alpha plane when the image actually uses it.
 ///
@@ -110,16 +181,18 @@ fn strided_to_planar<'a>(
     height: usize,
     order: ChannelOrder,
     opaque_alpha: bool,
+    stop: &dyn Stop,
     row_fn: impl Fn(usize) -> &'a [u8],
-) -> Planar {
-    let mut y = vec![0u8; width * height];
+) -> Result<Planar, At<EncodeError>> {
+    let mut y = plane_capacity(width * height)?;
     let cw = width.div_ceil(2);
     let ch = height.div_ceil(2);
-    let mut u = vec![0u8; cw * ch];
-    let mut v = vec![0u8; cw * ch];
+    let mut u = plane_capacity(cw * ch)?;
+    let mut v = plane_capacity(cw * ch)?;
     let mut any_transparent = false;
 
     for r in 0..height {
+        check_stop(stop)?;
         let row = row_fn(r);
         for c in 0..width {
             let (pr, pg, pb, pa) = read_rgb_pixel(row, c, order);
@@ -127,11 +200,11 @@ fn strided_to_planar<'a>(
                 any_transparent |= pa != 255;
             }
             // BT.601: Y = 16 + (65.738 R + 129.057 G + 25.064 B) / 256.
-            y[r * width + c] =
-                (((66 * pr + 129 * pg + 25 * pb + 128) >> 8) + 16).clamp(0, 255) as u8;
+            y.push((((66 * pr + 129 * pg + 25 * pb + 128) >> 8) + 16).clamp(0, 255) as u8);
         }
     }
     for cr in 0..ch {
+        check_stop(stop)?;
         let row0 = row_fn((cr * 2).min(height - 1));
         let row1 = row_fn((cr * 2 + 1).min(height - 1));
         for cc in 0..cw {
@@ -147,39 +220,192 @@ fn strided_to_planar<'a>(
                 }
             }
             let (r, g, b) = (sr / n, sg / n, sb / n);
-            u[cr * cw + cc] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
-            v[cr * cw + cc] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
+            u.push((((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8);
+            v.push((((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(0, 255) as u8);
         }
     }
-    let alpha = (any_transparent && !opaque_alpha).then(|| {
-        let mut a = Vec::with_capacity(width * height);
+    let alpha = if any_transparent {
+        let mut a = plane_capacity(width * height)?;
         for r in 0..height {
+            check_stop(stop)?;
             let row = row_fn(r);
             for c in 0..width {
                 let (_, _, _, pa) = read_rgb_pixel(row, c, order);
                 a.push(pa);
             }
         }
-        a
-    });
-    Planar { y, u, v, alpha }
+        Some(a)
+    } else {
+        None
+    };
+    Ok(Planar { y, u, v, alpha })
 }
 
-fn to_planar(rgba: &[u8], width: usize, height: usize) -> Planar {
+fn to_planar(rgba: &[u8], width: usize, height: usize) -> Result<Planar, At<EncodeError>> {
     let row_bytes = width * 4;
-    strided_to_planar(width, height, ChannelOrder::Rgba, false, |r| {
-        &rgba[r * row_bytes..(r + 1) * row_bytes]
-    })
+    strided_to_planar(
+        width,
+        height,
+        ChannelOrder::Rgba,
+        false,
+        &Unstoppable,
+        |r| &rgba[r * row_bytes..(r + 1) * row_bytes],
+    )
 }
 
 impl AvifEncoder {
+    /// Encode tightly packed, straight-alpha sRGB RGBA8 as a still AVIF file.
+    /// The byte slice must contain exactly `width * height * 4` bytes.
+    pub fn encode_rgba(
+        &self,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, At<EncodeError>> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if expected != Some(rgba.len()) {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
+                width,
+                height,
+                reason: "an RGBA image must contain width * height * 4 bytes",
+            }));
+        }
+        let view = PixelView::from_bytes(rgba, width, height, &zenpixels::formats::RGBA8_SRGB)
+            .map_err(buffer_error)?;
+        self.encode_pixels(&view)
+    }
+
+    /// Encode a packed pixel view as a still AVIF file.
+    ///
+    /// Supports strided 8-bit Gray and full-range RGB, RGBA, BGR, and BGRA.
+    /// RGB converts to BT.601 limited-range 4:2:0. An alpha auxiliary image
+    /// encodes straight alpha losslessly and is omitted for opaque inputs.
+    /// Use planar encoding to preserve source RGB samples losslessly.
+    pub fn encode_pixels(&self, view: &PixelView<'_>) -> Result<Vec<u8>, At<EncodeError>> {
+        self.encode_pixels_with_stop(view, &Unstoppable)
+    }
+
+    /// Encode a still AVIF with a borrowed stop, polled during conversion
+    /// and encoding. An owned stop installed on the encoder also applies.
+    pub fn encode_pixels_with_stop(
+        &self,
+        view: &PixelView<'_>,
+        stop: &dyn Stop,
+    ) -> Result<Vec<u8>, At<EncodeError>> {
+        let active_stop = self.packed_stop(stop);
+        check_stop(&active_stop)?;
+        let (width, height) = (view.width(), view.height());
+        let order = packed_order(view)?;
+        let monochrome = order == ChannelOrder::Gray;
+        let input = if monochrome {
+            StillInputFormat::Monochrome
+        } else {
+            StillInputFormat::Yuv420
+        };
+        if self.bit_depth() != 8 || (!monochrome && self.lossless()) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "packed AVIF requires 8-bit output and RGB conversion cannot be lossless",
+            )));
+        }
+        let color = view.format().color();
+        let cicp = if monochrome {
+            mono_cicp(self.cicp(), color)
+        } else {
+            bt601_cicp(self.cicp(), color.to_cicp_lossy())
+        };
+        self.validate_still_input(width, height, input, cicp)?;
+        let (encoded, alpha) = if monochrome {
+            let packed;
+            let (samples, stride) = if let Some(strided) = view.as_strided() {
+                strided
+            } else {
+                let mut rows = plane_capacity(width as usize * height as usize)?;
+                for row in view.rows() {
+                    check_stop(&active_stop)?;
+                    rows.extend_from_slice(row);
+                }
+                packed = rows;
+                (packed.as_slice(), width as usize)
+            };
+            let gray = zenpixels::PlaneView::new(
+                samples,
+                width,
+                height,
+                if height == 1 { width as usize } else { stride },
+                zenpixels::PlaneFormat::new(zenpixels::PlaneRole::Y, SampleType::U8),
+            )
+            .map_err(buffer_error)?;
+            let planar =
+                zenpixels::PlanarView::new(width, height, &[gray]).map_err(buffer_error)?;
+            let encoded = self
+                .clone()
+                .with_cicp(cicp)
+                .encode_planar_with_stop(&planar, stop)?;
+            (encoded, None)
+        } else {
+            let p = strided_to_planar(
+                width as usize,
+                height as usize,
+                order,
+                color.alpha() == AlphaMode::Opaque,
+                &active_stop,
+                |r| view.row(r as u32),
+            )?;
+            let frame = AnimationFrame {
+                y: &p.y,
+                u: &p.u,
+                v: &p.v,
+                y_stride: width as usize,
+                alpha: None,
+                duration: 1,
+            };
+            let planar = frame.as_planar_view(width, height)?;
+            let encoded = self
+                .clone()
+                .with_cicp(cicp)
+                .encode_planar_with_stop(&planar, stop)?;
+            let alpha = if let Some(samples) = &p.alpha {
+                let frame = MonochromeAnimationFrame {
+                    y: samples,
+                    y_stride: width as usize,
+                    alpha: None,
+                    duration: 1,
+                };
+                let planar = frame.as_planar_view(width, height)?;
+                Some(
+                    AvifEncoder::new()
+                        .with_speed(crate::avif::Speed::FASTEST)
+                        .with_lossless(true)
+                        .with_color_space(2, 2, 2, true)
+                        .encode_planar_with_stop(&planar, &active_stop)?,
+                )
+            } else {
+                None
+            };
+            (encoded, alpha)
+        };
+        check_stop(&active_stop)?;
+        zenavif_serialize::Aviffy::new()
+            .set_monochrome(monochrome)
+            .try_to_vec(
+                encoded.data(),
+                alpha.as_ref().map(crate::avif::EncodedAvif::data),
+                width,
+                height,
+                8,
+            )
+            .map_err(mux_error)
+    }
+
     /// Encode RGBA8 frames as an animated AVIF, ready to write to a file.
     ///
     /// Durations are milliseconds; the track runs at a 1000 Hz timescale so
     /// they are carried exactly rather than rounded into a coarser tick.
     ///
     /// ```no_run
-    /// # use svtav1::{avif::AvifEncoder, rgba::RgbaFrame};
+    /// # use zenav1_svt::{avif::AvifEncoder, rgba::RgbaFrame};
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let (w, h) = (64u32, 64u32);
     /// # let decoded: Vec<(Vec<u8>, u32)> = vec![];
@@ -196,26 +422,26 @@ impl AvifEncoder {
         frames: &[RgbaFrame<'_>],
         width: u32,
         height: u32,
-    ) -> Result<Vec<u8>, EncodeError> {
+    ) -> Result<Vec<u8>, At<EncodeError>> {
         if frames.is_empty() {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width,
                 height,
                 reason: "an animation needs at least one frame",
-            });
+            }));
         }
         let (w, h) = (width as usize, height as usize);
         let want = w.checked_mul(h).and_then(|n| n.checked_mul(4));
         let mut planes = Vec::with_capacity(frames.len());
         for f in frames {
             if want != Some(f.rgba.len()) {
-                return Err(EncodeError::InvalidDimensions {
+                return Err(whereat::at!(EncodeError::InvalidDimensions {
                     width,
                     height,
                     reason: "every frame must be width * height * 4 bytes",
-                });
+                }));
             }
-            planes.push(to_planar(f.rgba, w, h));
+            planes.push(to_planar(f.rgba, w, h)?);
         }
         // An alpha track is per-SEQUENCE, not per-frame: if any frame uses
         // alpha they all carry a plane, or the track would be ragged.
@@ -233,7 +459,9 @@ impl AvifEncoder {
                 duration: f.duration_ms.max(1),
             })
             .collect();
-        self.encode_animation_yuv420(&anim, width, height, AnimationTiming { timescale: 1000 })
+        self.clone()
+            .with_cicp(bt601_cicp(self.cicp(), None))
+            .encode_animation_yuv420(&anim, width, height, AnimationTiming { timescale: 1000 })
     }
 
     /// Encode [`PixelAnimationFrame`]s (strided 8-bit `Rgb`, `Rgba`, `Bgr`,
@@ -250,13 +478,13 @@ impl AvifEncoder {
     pub fn encode_pixels_animation(
         &self,
         frames: &[PixelAnimationFrame<'_>],
-    ) -> Result<Vec<u8>, EncodeError> {
+    ) -> Result<Vec<u8>, At<EncodeError>> {
         if frames.is_empty() {
-            return Err(EncodeError::InvalidDimensions {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width: 0,
                 height: 0,
                 reason: "an animation needs at least one frame",
-            });
+            }));
         }
         let width = frames[0].pixels.width();
         let height = frames[0].pixels.height();
@@ -271,89 +499,36 @@ impl AvifEncoder {
         for f in frames {
             let v = &f.pixels;
             if v.width() != width || v.height() != height {
-                return Err(EncodeError::InvalidDimensions {
+                return Err(whereat::at!(EncodeError::InvalidDimensions {
                     width: v.width(),
                     height: v.height(),
                     reason: "all animation frames must have identical dimensions",
-                });
+                }));
             }
-            let fmt = v.format();
-            let layout = fmt.layout();
-            if fmt.color().alpha() == AlphaMode::Premultiplied {
-                return Err(EncodeError::UnsupportedConfig(
-                    "encode_pixels_animation requires straight or opaque alpha (AlphaMode::Premultiplied is not supported)",
-                ));
-            }
-            if fmt.color().clone().with_alpha(AlphaMode::None) != first_color_no_alpha {
-                return Err(EncodeError::UnsupportedConfig(
+            if v.format().color().clone().with_alpha(AlphaMode::None) != first_color_no_alpha {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "all animation frames must share the same color space, transfer, and signal range",
-                ));
+                )));
             }
-            if layout.sample() != SampleType::U8
-                || layout.packing().canonicalize(SampleType::U8) != BitPacking::Full
-            {
-                return Err(EncodeError::UnsupportedConfig(
-                    "encode_pixels_animation requires SampleType::U8 with BitPacking::Full",
-                ));
-            }
-            match layout.order() {
-                ChannelOrder::Gray => {}
-                ChannelOrder::Rgb | ChannelOrder::Rgba | ChannelOrder::Bgr | ChannelOrder::Bgra => {
-                    if fmt.color().range() == Some(zenpixels::SignalRange::Narrow) {
-                        return Err(EncodeError::UnsupportedConfig(
-                            "encode_pixels_animation requires full-range RGB inputs; convert narrow-range RGB to full range first",
-                        ));
-                    }
-                    all_gray = false;
-                }
-                _ => {
-                    return Err(EncodeError::UnsupportedConfig(
-                        "encode_pixels_animation supports Gray, Rgb, Rgba, Bgr, and Bgra channel orders",
-                    ));
-                }
-            }
+            all_gray &= packed_order(v)? == ChannelOrder::Gray;
         }
         let (w, h) = (width as usize, height as usize);
         let base_cicp = self.cicp();
         if all_gray {
-            let mono_cicp = match frames[0].pixels.format().color() {
-                zenpixels::ColorSpace::Gray {
-                    transfer, range, ..
-                } => zenpixels::Cicp::new(
-                    base_cicp.color_primaries,
-                    transfer
-                        .to_cicp()
-                        .unwrap_or(base_cicp.transfer_characteristics),
-                    base_cicp.matrix_coefficients,
-                    *range == zenpixels::SignalRange::Full,
-                ),
-                other => match other.to_cicp_lossy() {
-                    Some(projected) => zenpixels::Cicp::new(
-                        projected.color_primaries,
-                        projected.transfer_characteristics,
-                        base_cicp.matrix_coefficients,
-                        projected.full_range,
-                    ),
-                    None => base_cicp,
-                },
-            };
-            let enc = self.clone().with_cicp(mono_cicp);
-            let tight: Vec<Vec<u8>> = frames
+            let enc = self
+                .clone()
+                .with_cicp(mono_cicp(base_cicp, frames[0].pixels.format().color()));
+            let luma = frames
                 .iter()
-                .map(|f| {
-                    let mut buf = Vec::with_capacity(w * h);
-                    for r in 0..height {
-                        buf.extend_from_slice(f.pixels.row(r));
-                    }
-                    buf
-                })
-                .collect();
-            let mono: Vec<MonochromeAnimationFrame<'_>> = tight
+                .map(|f| f.pixels.to_strided_bytes())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(buffer_error)?;
+            let mono: Vec<MonochromeAnimationFrame<'_>> = luma
                 .iter()
                 .zip(frames)
-                .map(|(y, f)| MonochromeAnimationFrame {
+                .map(|((y, stride), f)| MonochromeAnimationFrame {
                     y,
-                    y_stride: w,
+                    y_stride: if height == 1 { w } else { *stride },
                     alpha: None,
                     duration: f.duration_ms.max(1),
                 })
@@ -370,9 +545,14 @@ impl AvifEncoder {
             let fmt = f.pixels.format();
             let order = fmt.layout().order();
             let opaque_alpha = fmt.color().alpha() == AlphaMode::Opaque;
-            planes.push(strided_to_planar(w, h, order, opaque_alpha, |r| {
-                f.pixels.row(r as u32)
-            }));
+            planes.push(strided_to_planar(
+                w,
+                h,
+                order,
+                opaque_alpha,
+                &Unstoppable,
+                |r| f.pixels.row(r as u32),
+            )?);
         }
         let any_alpha = planes.iter().any(|p| p.alpha.is_some());
         let opaque = if any_alpha {
@@ -393,13 +573,9 @@ impl AvifEncoder {
             })
             .collect();
         // `strided_to_planar` produces BT.601 limited-range YCbCr samples; match CICP to the samples.
-        let (cp, tc) = first_color_cicp
-            .map(|c| (c.color_primaries, c.transfer_characteristics))
-            .unwrap_or((
-                base_cicp.color_primaries,
-                base_cicp.transfer_characteristics,
-            ));
-        let bt601_enc = self.clone().with_color_space(cp, tc, 6, false);
+        let bt601_enc = self
+            .clone()
+            .with_cicp(bt601_cicp(base_cicp, first_color_cicp));
         bt601_enc.encode_animation_yuv420(&anim, width, height, AnimationTiming { timescale: 1000 })
     }
 }

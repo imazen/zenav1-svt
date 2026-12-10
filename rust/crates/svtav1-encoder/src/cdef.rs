@@ -132,6 +132,7 @@ impl CdefPick {
     }
 }
 
+///
 /// C-exact port of `svt_pick_cdef_from_qp` (enc_cdef.c:823) for a KEY frame
 /// (`frame_type == KEY_FRAME`, so C's `is_intra` is true and the inter arm at
 /// :845-852 is unreachable here), plus the `CDEF_DAMPING_FROM_QP` damping
@@ -176,6 +177,7 @@ impl CdefPick {
 ///   quadratic terms take over. MEASURED: the two arms disagree at 252/256
 ///   bd8 qindexes and 251/256 bd10 qindexes, so this flag is a real
 ///   frame-header byte divergence, not a rounding nicety.
+///
 /// C-exact port of `svt_pick_cdef_from_qp` (`enc_cdef.c:837-886`) across all
 /// three arms (`is_screen_content`, `!is_intra` inter, `is_intra`), plus the
 /// `CDEF_DAMPING_FROM_QP` damping derivation (`enc_cdef.c:909`).

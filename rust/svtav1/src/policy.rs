@@ -2,15 +2,18 @@
 //!
 //! Version 1 resolves effort and compatibility speed to native search buckets.
 //! It does not claim fractional adaptive search or calibrated runtime/quality estimates.
-use crate::avif::{NativePreset, SvtReference, ZenEnhancements};
+use crate::At;
+use crate::avif::{EncodeError, NativePreset, SvtReference};
+
+pub use crate::avif::ResolvedStillPolicy;
 
 /// Checked ordinal work preference (`0.0..=1.0`). Higher permits more work, not more seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Effort(f32);
 impl Effort {
-    pub fn new(value: f32) -> Result<Self, &'static str> {
+    pub fn new(value: f32) -> Result<Self, At<EncodeError>> {
         if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-            return Err("effort must be finite and in 0..=1");
+            return Err(whereat::at!(EncodeError::InvalidEffort { value }));
         }
         Ok(Self(if value == 0.0 { 0.0 } else { value }))
     }
@@ -66,7 +69,7 @@ impl Speed {
     }
 
     /// Construct from a checked normalized work preference (`0.0..=1.0`).
-    pub fn effort(value: f32) -> Result<Self, &'static str> {
+    pub fn effort(value: f32) -> Result<Self, At<EncodeError>> {
         Effort::new(value).map(Self::Effort)
     }
 
@@ -154,19 +157,4 @@ impl EncodingPolicy {
 pub enum StillSuitability {
     /// No representative calibrated RD/time estimate is available for routing.
     Uncalibrated,
-}
-
-/// Resolved search policy. Full pixel/config identity is the wrapper's concern.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct ResolvedStillPolicy {
-    pub version: u32,
-    /// None preserves the legacy constructor contract.
-    pub policy: Option<EncodingPolicy>,
-    pub reference: SvtReference,
-    pub requested_speed: Speed,
-    pub requested_effort: Option<Effort>,
-    pub native_preset: NativePreset,
-    pub enhancements: ZenEnhancements,
-    pub suitability: StillSuitability,
 }

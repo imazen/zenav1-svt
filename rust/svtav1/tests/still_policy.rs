@@ -1,4 +1,4 @@
-use svtav1::avif::{
+use zenav1_svt::avif::{
     AvifEncoder, Effort, EncodingPolicy, NativePreset, Speed, SvtReference, ZenEnhancement,
 };
 
@@ -15,10 +15,10 @@ fn effort_is_checked_and_reports_native_buckets() {
             .with_speed(e)
             .resolve_still_policy()
             .unwrap();
-        assert!(plan.native_preset.value() <= previous);
-        previous = plan.native_preset.value();
-        assert_eq!(plan.requested_effort, Some(e));
-        assert_eq!(plan.requested_speed, Speed::Effort(e));
+        assert!(plan.native_preset().value() <= previous);
+        previous = plan.native_preset().value();
+        assert_eq!(plan.requested_effort(), Some(e));
+        assert_eq!(plan.requested_speed(), Speed::Effort(e));
     }
     assert_eq!(previous, -1);
 }
@@ -58,8 +58,11 @@ fn effort_resolution_reaches_the_actual_encoder_and_legacy_setters_replace_it() 
             automatic
                 .encode_yuv420(&y, &uv, &uv, 32, 32, 32)
                 .unwrap()
-                .data,
-            native.encode_yuv420(&y, &uv, &uv, 32, 32, 32).unwrap().data
+                .into_data(),
+            native
+                .encode_yuv420(&y, &uv, &uv, 32, 32, 32)
+                .unwrap()
+                .into_data()
         );
         assert_eq!(
             automatic
@@ -81,8 +84,8 @@ fn effort_resolution_reaches_the_actual_encoder_and_legacy_setters_replace_it() 
 
 #[test]
 fn support_query_matches_real_grain_mono_and_reference_refusals() {
-    use svtav1::avif::StillInputFormat;
-    use svtav1::pipeline::FilmGrainConfig;
+    use zenav1_svt::avif::FilmGrainConfig;
+    use zenav1_svt::avif::StillInputFormat;
     let y: Vec<u8> = (0..17 * 19)
         .map(|i| ((i * 29 + i / 17) % 256) as u8)
         .collect();
@@ -94,16 +97,10 @@ fn support_query_matches_real_grain_mono_and_reference_refusals() {
             .with_reference(SvtReference::Mainline431),
         AvifEncoder::new()
             .with_speed(10)
-            .with_film_grain(FilmGrainConfig {
-                denoise_strength: 51,
-                ..Default::default()
-            }),
+            .with_film_grain(FilmGrainConfig::denoise(51)),
         AvifEncoder::new()
             .with_speed(10)
-            .with_film_grain(FilmGrainConfig {
-                denoise_strength: 25,
-                ..Default::default()
-            }),
+            .with_film_grain(FilmGrainConfig::denoise(25)),
         AvifEncoder::new()
             .with_speed(NativePreset::RESEARCH)
             .with_enhancement(ZenEnhancement::DeepSearch),
@@ -132,4 +129,44 @@ fn support_query_matches_real_grain_mono_and_reference_refusals() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn planar_still_polls_borrowed_stop_inside_the_pipeline() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zenav1_svt::avif::EncodeError;
+    use zenav1_svt::enough::{Stop, StopReason};
+    use zenpixels::{PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType};
+
+    struct Budget<'a>(&'a AtomicUsize);
+    impl Stop for Budget<'_> {
+        fn check(&self) -> Result<(), StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) >= 8 {
+                Err(StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let calls = AtomicUsize::new(0);
+    let luma = [80u8; 256 * 256];
+    let plane = PlaneView::from_samples(
+        &luma,
+        256,
+        256,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
+    let view = PlanarView::new(256, 256, &[plane]).unwrap();
+    let error = AvifEncoder::new()
+        .with_speed(10)
+        .encode_planar_with_stop(&view, &Budget(&calls))
+        .unwrap_err();
+    assert!(matches!(
+        error.error(),
+        EncodeError::Cancelled(StopReason::Cancelled)
+    ));
+    assert!(error.frames().count() >= 2);
+    assert!(calls.load(Ordering::Relaxed) >= 9);
 }

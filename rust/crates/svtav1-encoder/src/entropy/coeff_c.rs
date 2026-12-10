@@ -1787,7 +1787,7 @@ mod tx_class_tests {
                 "tx_type {tx_type} maps to class {class}, outside 0..=2"
             );
         }
-        assert!(TX_CLASS_UNREACHABLE > TX_CLASS_VERT);
+        const { assert!(TX_CLASS_UNREACHABLE > TX_CLASS_VERT) };
     }
 
     /// The const-generic context helpers must agree with the runtime-dispatch

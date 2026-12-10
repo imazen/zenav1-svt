@@ -64,7 +64,7 @@ fn with_low_bits(s: &[u8], stride: usize) -> Vec<u16> {
         .collect()
 }
 
-fn pipeline(preset: u8, qp: u8) -> EncodePipeline {
+fn pipeline(preset: u8, qp: u8) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode: RcMode::Cqp,
         qp,

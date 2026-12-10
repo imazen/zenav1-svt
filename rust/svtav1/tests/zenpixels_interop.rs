@@ -1,10 +1,13 @@
-use svtav1::avif::{
+use svtav1_encoder::pipeline::EncodePipeline;
+use svtav1_encoder::rate_control::{RcConfig, RcMode};
+use svtav1_types::chroma::ChromaFormat;
+use zenav1_svt::avif::{
     AvifEncoder, ChromaSubsampling, EncodeError, EncodingPolicy, NativePreset, StillInputFormat,
     SvtReference, SvtTune,
 };
-use svtav1::pipeline::{
-    BitPacking, ChromaFormat, Cicp, EncodePipeline, MatrixCoefficients, PlanarView, PlaneFormat,
-    PlaneRole, PlaneView, RcConfig, RcMode, SampleStride, SampleType, SignalRange,
+use zenpixels::{
+    BitPacking, Cicp, MatrixCoefficients, PlanarView, PlaneFormat, PlaneRole, PlaneView,
+    SampleStride, SampleType, SignalRange,
 };
 
 fn pattern_u8(w: usize, h: usize, bias: usize) -> Vec<u8> {
@@ -43,24 +46,26 @@ fn chroma_and_cicp_roundtrips_and_refusals() {
         ChromaFormat::Yuv422,
         ChromaFormat::Yuv444,
     ] {
-        let zp: svtav1::zenpixels::ChromaSubsampling = fmt.into();
+        let zp: zenav1_svt::zenpixels::ChromaSubsampling = fmt.into();
         assert_eq!(ChromaFormat::try_from(zp).unwrap(), fmt);
     }
     assert!(matches!(
-        ChromaFormat::try_from(svtav1::zenpixels::ChromaSubsampling::Yuv440),
-        Err(svtav1::pipeline::EncodeError::UnsupportedConfig(_))
+        ChromaFormat::try_from(zenav1_svt::zenpixels::ChromaSubsampling::Yuv440),
+        Err(svtav1_types::EncodeError::UnsupportedConfig(_))
     ));
     assert!(matches!(
-        ChromaFormat::try_from(svtav1::zenpixels::ChromaSubsampling::Yuv411),
-        Err(svtav1::pipeline::EncodeError::UnsupportedConfig(_))
+        ChromaFormat::try_from(zenav1_svt::zenpixels::ChromaSubsampling::Yuv411),
+        Err(svtav1_types::EncodeError::UnsupportedConfig(_))
     ));
 
     for cs in [ChromaSubsampling::Yuv420, ChromaSubsampling::Yuv444] {
-        let zp: svtav1::zenpixels::ChromaSubsampling = cs.into();
+        let zp: zenav1_svt::zenpixels::ChromaSubsampling = cs.into();
         assert_eq!(ChromaSubsampling::try_from(zp).unwrap(), cs);
     }
     assert!(matches!(
-        ChromaSubsampling::try_from(svtav1::zenpixels::ChromaSubsampling::Mono),
+        ChromaSubsampling::try_from(zenav1_svt::zenpixels::ChromaSubsampling::Mono)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -113,7 +118,7 @@ fn encode_planar_8bit_mono_420_444_match_strided_with_poison_padding() {
     let mono_view = PlanarView::new(w as u32, h as u32, &[y_view]).unwrap();
     let mono_planar = enc.encode_planar(&mono_view).unwrap();
     let mono_raw = enc.encode_y8(&y, w as u32, h as u32, w as u32).unwrap();
-    assert_eq!(mono_planar.data, mono_raw.data);
+    assert_eq!(mono_planar.into_data(), mono_raw.into_data());
 
     // 4:2:0
     let cb_view = PlaneView::from_samples_strided(
@@ -146,8 +151,8 @@ fn encode_planar_8bit_mono_420_444_match_strided_with_poison_padding() {
             &yp, ys as u32, &up, us as u32, &vp, vs as u32, w as u32, h as u32,
         )
         .unwrap();
-    assert_eq!(res_420.data, res_420_tight.data);
-    assert_eq!(res_420.data, res_420_strided.data);
+    assert_eq!(res_420.data(), res_420_tight.into_data());
+    assert_eq!(res_420.data(), res_420_strided.into_data());
 
     // 4:4:4
     let u444 = pattern_u8(w, h, 77);
@@ -180,7 +185,7 @@ fn encode_planar_8bit_mono_420_444_match_strided_with_poison_padding() {
     let res_444_raw = enc444
         .encode_yuv444([&y, &u444, &v444], w as u32, h as u32, [w as u32; 3])
         .unwrap();
-    assert_eq!(res_444.data, res_444_raw.data);
+    assert_eq!(res_444.into_data(), res_444_raw.into_data());
 }
 
 #[test]
@@ -232,8 +237,31 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
     let tight_view_420 =
         PlanarView::new(w as u32, h as u32, &[y_tight_pv, cb_tight_pv, cr_tight_pv]).unwrap();
     assert_eq!(
-        encoded_420.data,
-        enc10.encode_planar(&tight_view_420).unwrap().data
+        encoded_420.data(),
+        enc10.encode_planar(&tight_view_420).unwrap().into_data()
+    );
+
+    let mut luma_bands = zenpixels::PlaneBuf::new_banded(
+        w as u32,
+        h as u32,
+        y_fmt,
+        zenpixels::BandSizing::RowsPerBand(8),
+    )
+    .unwrap();
+    let mut luma_view = luma_bands.as_view_mut();
+    for (row, samples) in y.chunks_exact(w).enumerate() {
+        luma_view
+            .row_as_mut::<u16>(row as u32)
+            .unwrap()
+            .copy_from_slice(samples);
+    }
+    let banded_luma = luma_bands.as_view();
+    assert!(banded_luma.is_banded());
+    let banded_view_420 =
+        PlanarView::new(w as u32, h as u32, &[banded_luma, cb_pv, cr_pv]).unwrap();
+    assert_eq!(
+        encoded_420.data(),
+        enc10.encode_planar(&banded_view_420).unwrap().into_data()
     );
 
     let mut raw_pipe = EncodePipeline::new(
@@ -253,7 +281,7 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
     .with_cicp(enc10.cicp());
     raw_pipe.hdr.tune = SvtTune::Psnr.to_raw();
     let raw_tight = raw_pipe.try_encode_frame_420_hbd(&y, &u, &v, w).unwrap();
-    assert_eq!(encoded_420.data, raw_tight);
+    assert_eq!(encoded_420.data(), raw_tight);
 
     // 10-bit Ratchet 4:4:4 still via encode_planar (encode_yuv444 refuses 10-bit).
     let u444 = pattern_u16_10(w, h, 31);
@@ -285,13 +313,13 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
         .with_speed(NativePreset::new(8).unwrap())
         .with_chroma_subsampling(ChromaSubsampling::Yuv444);
     let r444 = enc10_ratchet444.encode_planar(&view_444).unwrap();
-    assert_eq!(r444.bit_depth, 10);
+    assert_eq!(r444.bit_depth(), 10);
     assert_eq!(
-        r444.data,
+        r444.into_data(),
         enc10_ratchet444
             .encode_planar(&tight_view_444)
             .unwrap()
-            .data
+            .into_data()
     );
     assert!(
         enc10_ratchet444
@@ -302,7 +330,7 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
     // Monochrome 10-bit PlanarView
     let mono10 = PlanarView::new(w as u32, h as u32, &[y_pv]).unwrap();
     let enc_mono10 = AvifEncoder::new().with_bit_depth(10).with_speed(8);
-    assert!(!enc_mono10.encode_planar(&mono10).unwrap().data.is_empty());
+    assert!(!enc_mono10.encode_planar(&mono10).unwrap().data().is_empty());
 }
 
 #[test]
@@ -336,12 +364,12 @@ fn planar_rgb_identity_444_routes_gbr_and_preserves_lossless_channels() {
 
     let rgb_view = PlanarView::new(w as u32, h as u32, &[r_pv, g_pv, b_pv])
         .unwrap()
-        .with_color(svtav1::zenpixels::ColorSpace::SRGB)
+        .with_color(zenav1_svt::zenpixels::ColorSpace::SRGB)
         .with_matrix_coefficients(MatrixCoefficients::IDENTITY)
         .with_range_override(SignalRange::Full);
     let bgr_order_view = PlanarView::new(w as u32, h as u32, &[b_pv, g_pv, r_pv])
         .unwrap()
-        .with_color(svtav1::zenpixels::ColorSpace::SRGB)
+        .with_color(zenav1_svt::zenpixels::ColorSpace::SRGB)
         .with_matrix_coefficients(MatrixCoefficients::IDENTITY)
         .with_range_override(SignalRange::Full);
 
@@ -351,7 +379,7 @@ fn planar_rgb_identity_444_routes_gbr_and_preserves_lossless_channels() {
         .with_speed(8);
     let encoded = enc.encode_planar(&rgb_view).unwrap();
     let encoded_reordered = enc.encode_planar(&bgr_order_view).unwrap();
-    assert_eq!(encoded.data, encoded_reordered.data);
+    assert_eq!(encoded.data(), encoded_reordered.into_data());
 
     // Must be byte-identical to GBR ordering via raw EncodePipeline and reconstruct lossless planes.
     let mut pipe = EncodePipeline::new(
@@ -370,7 +398,7 @@ fn planar_rgb_identity_444_routes_gbr_and_preserves_lossless_channels() {
     .with_cicp(Cicp::SRGB)
     .with_recon_output(true);
     let raw = pipe.try_encode_planar(&rgb_view).unwrap();
-    assert_eq!(encoded.data, raw);
+    assert_eq!(encoded.data(), raw);
     let (rg, rb, rr) = pipe.last_recon.as_ref().unwrap();
     assert_eq!(rg.as_slice(), g.as_slice());
     assert_eq!(rb.as_slice(), b.as_slice());
@@ -412,7 +440,10 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
         )
         .unwrap();
         assert!(matches!(
-            enc10.encode_planar(&view),
+            enc10
+                .encode_planar(&view)
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::UnsupportedConfig(_))
         ));
     }
@@ -454,7 +485,9 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
     )
     .unwrap();
     assert!(matches!(
-        enc8.encode_planar(&view_with_alpha),
+        enc8.encode_planar(&view_with_alpha)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -490,7 +523,10 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
     .with_matrix_coefficients(MatrixCoefficients::BT709);
     let enc444 = AvifEncoder::new().with_chroma_subsampling(ChromaSubsampling::Yuv444);
     assert!(matches!(
-        enc444.encode_planar(&rgb_bt709),
+        enc444
+            .encode_planar(&rgb_bt709)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -543,24 +579,36 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
     let y420_srgb_view = PlanarView::new(w as u32, h as u32, &[y_srgb, cb_srgb, cr_srgb]).unwrap();
     let enc_srgb = AvifEncoder::new().with_cicp(Cicp::SRGB);
     assert!(matches!(
-        enc_srgb.encode_planar(&y420_srgb_view),
+        enc_srgb
+            .encode_planar(&y420_srgb_view)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     // Monochrome AV1 has implicit subsampling (1, 1) and must also reject MC_IDENTITY (0).
     let mono_srgb_view = PlanarView::new(w as u32, h as u32, &[y_srgb]).unwrap();
     assert!(matches!(
-        enc_srgb.encode_planar(&mono_srgb_view),
+        enc_srgb
+            .encode_planar(&mono_srgb_view)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     assert!(matches!(
-        enc_srgb.encode_y8(&y8, w as u32, h as u32, w as u32),
+        enc_srgb
+            .encode_y8(&y8, w as u32, h as u32, w as u32)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     let y420_id_view = y420_srgb_view
         .clone()
         .with_matrix_coefficients(MatrixCoefficients::IDENTITY);
     assert!(matches!(
-        AvifEncoder::new().encode_planar(&y420_id_view),
+        AvifEncoder::new()
+            .encode_planar(&y420_id_view)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -594,7 +642,10 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
         .with_color_space(1, 13, 0, false);
     assert!(matches!(
-        enc444_limited_srgb.encode_planar(&limited_srgb_view),
+        enc444_limited_srgb
+            .encode_planar(&limited_srgb_view)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 }
@@ -602,12 +653,12 @@ fn planar_rejects_invalid_packing_roles_matrix_and_configs() {
 #[cfg(feature = "avif-container")]
 #[test]
 fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
-    use svtav1::avif::animation::{
+    use zenav1_svt::avif::animation::{
         AnimationFrame, AnimationOptions, AnimationTiming, MonochromeAnimationFrame,
         PlanarAnimationFrame,
     };
-    use svtav1::rgba::PixelAnimationFrame;
-    use svtav1::zenpixels::{ColorSpace, PixelFormat, PixelView, formats};
+    use zenav1_svt::rgba::PixelAnimationFrame;
+    use zenav1_svt::zenpixels::{ColorSpace, PixelFormat, PixelView, formats};
 
     let (w, h) = (24usize, 18usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
@@ -867,14 +918,16 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
 
     // Premultiplied PixelView is rejected cleanly rather than compositing dark.
     let premul_fmt = PixelFormat::RGBA8_SRGB
-        .with_alpha(svtav1::zenpixels::AlphaMode::Premultiplied)
+        .with_alpha(zenav1_svt::zenpixels::AlphaMode::Premultiplied)
         .unwrap();
     let premul_frames = [PixelAnimationFrame {
         pixels: PixelView::new(&bgra0, w as u32, h as u32, bgra_stride, &premul_fmt).unwrap(),
         duration_ms: 50,
     }];
     assert!(matches!(
-        enc.encode_pixels_animation(&premul_frames),
+        enc.encode_pixels_animation(&premul_frames)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -942,18 +995,20 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
             ],
             AnimationTiming { timescale: 1000 },
             &AnimationOptions::default(),
-        ),
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
     // PlanarView::effective_alpha() must agree with AnimationOptions::premultiplied_alpha and across frames.
     let premul_view0 = full_view0
         .clone()
-        .with_alpha_override(svtav1::zenpixels::AlphaMode::Premultiplied);
+        .with_alpha_override(zenav1_svt::zenpixels::AlphaMode::Premultiplied);
     let premul_view1 = make_420_alpha_view(w, h, cw, ch, &y1, w, &u0, cw, &v0, cw, &a1, w)
         .with_matrix_coefficients(MatrixCoefficients::BT709)
         .with_range_override(SignalRange::Full)
-        .with_alpha_override(svtav1::zenpixels::AlphaMode::Premultiplied);
+        .with_alpha_override(zenav1_svt::zenpixels::AlphaMode::Premultiplied);
     assert!(matches!(
         enc.encode_animation_planar(
             &[
@@ -968,11 +1023,12 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
             ],
             AnimationTiming { timescale: 1000 },
             &AnimationOptions::default(),
-        ),
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
-    let mut premul_opts = AnimationOptions::default();
-    premul_opts.premultiplied_alpha = true;
+    let premul_opts = AnimationOptions::new().with_premultiplied_alpha(true);
     let premul_anim = enc
         .encode_animation_planar(
             &[
@@ -997,7 +1053,7 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
     let straight_view1 = make_420_alpha_view(w, h, cw, ch, &y1, w, &u0, cw, &v0, cw, &a1, w)
         .with_matrix_coefficients(MatrixCoefficients::BT709)
         .with_range_override(SignalRange::Full)
-        .with_alpha_override(svtav1::zenpixels::AlphaMode::Straight);
+        .with_alpha_override(zenav1_svt::zenpixels::AlphaMode::Straight);
     assert!(matches!(
         enc.encode_animation_planar(
             &[
@@ -1012,7 +1068,9 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
             ],
             AnimationTiming { timescale: 1000 },
             &premul_opts,
-        ),
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     assert!(matches!(
@@ -1023,7 +1081,9 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
             }],
             AnimationTiming { timescale: 1000 },
             &premul_opts,
-        ),
+        )
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1033,7 +1093,7 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
         make_420_alpha_view(w, h, cw, ch, &y1, w, &u0, cw, &v0, cw, &zero_alpha, w)
             .with_matrix_coefficients(MatrixCoefficients::BT709)
             .with_range_override(SignalRange::Full)
-            .with_alpha_override(svtav1::zenpixels::AlphaMode::Opaque);
+            .with_alpha_override(zenav1_svt::zenpixels::AlphaMode::Opaque);
     let opaque_anim = enc
         .encode_animation_planar(
             &[PlanarAnimationFrame {
@@ -1088,6 +1148,40 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
     ];
     let _ = ColorSpace::SRGB; // ensure import stays used if features vary
     let gray_bytes = enc.encode_pixels_animation(&gray_frames).unwrap();
+    let gray_tight = [
+        PixelAnimationFrame {
+            pixels: PixelView::from_bytes(&y0, w as u32, h as u32, &gray_fmt).unwrap(),
+            duration_ms: 40,
+        },
+        gray_frames[1].clone(),
+    ];
+    assert_eq!(
+        gray_bytes,
+        enc.encode_pixels_animation(&gray_tight).unwrap()
+    );
+    let mut gray_bands = zenpixels::PixelBuf::new_banded(
+        w as u32,
+        h as u32,
+        gray_fmt.clone(),
+        zenpixels::BandSizing::RowsPerBand(8),
+    )
+    .unwrap();
+    for (row, samples) in y0.chunks_exact(w).enumerate() {
+        gray_bands.row_mut(row as u32).copy_from_slice(samples);
+    }
+    let gray_banded_frame = gray_bands.as_view();
+    assert!(gray_banded_frame.is_banded());
+    let gray_banded = [
+        PixelAnimationFrame {
+            pixels: gray_banded_frame,
+            duration_ms: 40,
+        },
+        gray_frames[1].clone(),
+    ];
+    assert_eq!(
+        gray_bytes,
+        enc.encode_pixels_animation(&gray_banded).unwrap()
+    );
     let gray_parser = zenavif_parse::AvifParser::from_bytes(&gray_bytes).unwrap();
     assert_eq!(gray_parser.animation_info().unwrap().frame_count, 2);
     assert_eq!(
@@ -1114,7 +1208,9 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
                 pixels: PixelView::new(&y1, w as u32, h as u32, w, &gray_narrow_fmt).unwrap(),
                 duration_ms: 40,
             },
-        ]),
+        ])
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1127,17 +1223,19 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
             pixels: PixelView::new(&rgb_buf, w as u32, h as u32, rgb_stride, &narrow_rgb_fmt)
                 .unwrap(),
             duration_ms: 40,
-        }]),
+        }])
+        .as_ref()
+        .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 }
 
 #[test]
 fn avif_encoder_builders_getters_and_planar_validation() {
-    use svtav1::avif::ZenEnhancement;
-    use svtav1::pipeline::{FilmGrainConfig, ForkConfig};
-    use svtav1::policy::Effort;
-    use svtav1::zenpixels::PixelFormat;
+    use zenav1_svt::avif::ZenEnhancement;
+    use zenav1_svt::avif::{FilmGrainConfig, ForkConfig};
+    use zenav1_svt::policy::Effort;
+    use zenav1_svt::zenpixels::PixelFormat;
 
     // Color preset helpers + Cicp getter/setter
     let p3 = AvifEncoder::new().with_display_p3();
@@ -1170,13 +1268,16 @@ fn avif_encoder_builders_getters_and_planar_validation() {
     assert_eq!(cfg.fork().enable_variance_boost, Some(true));
     assert_eq!(cfg.fork().variance_boost_strength, Some(3));
     let resolved = cfg.resolve_still_policy().unwrap();
-    assert_eq!(resolved.requested_effort, Some(effort));
-    assert_eq!(resolved.native_preset, effort.native_preset());
+    assert_eq!(resolved.requested_effort(), Some(effort));
+    assert_eq!(resolved.native_preset(), effort.native_preset());
 
     let cfg_444 = cfg.with_chroma_subsampling(ChromaSubsampling::Yuv444);
     assert_eq!(cfg_444.chroma_subsampling(), ChromaSubsampling::Yuv444);
     assert!(matches!(
-        cfg_444.resolve_still_policy(),
+        cfg_444
+            .resolve_still_policy()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1185,20 +1286,23 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_reference(SvtReference::Mainline431)
         .with_speed(NativePreset::new(-2).unwrap());
     assert!(matches!(
-        bad_mainline.validate_configuration(),
+        bad_mainline
+            .validate_configuration()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
     // Film grain on 4:4:4 refused
-    let fg = FilmGrainConfig {
-        denoise_strength: 10,
-        ..FilmGrainConfig::default()
-    };
+    let fg = FilmGrainConfig::denoise(10);
     let fg_444 = AvifEncoder::new()
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
         .with_film_grain(fg);
     assert!(matches!(
-        fg_444.validate_configuration(),
+        fg_444
+            .validate_configuration()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1208,7 +1312,10 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
         .with_bit_depth(10);
     assert!(matches!(
-        mainline_10_444.validate_configuration(),
+        mainline_10_444
+            .validate_configuration()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     let ratchet_10_444_p9 = AvifEncoder::new()
@@ -1217,7 +1324,10 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_bit_depth(10)
         .with_speed(NativePreset::new(9).unwrap());
     assert!(matches!(
-        ratchet_10_444_p9.validate_configuration(),
+        ratchet_10_444_p9
+            .validate_configuration()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1248,7 +1358,10 @@ fn avif_encoder_builders_getters_and_planar_validation() {
     .unwrap();
     let view_422 = PlanarView::new(w as u32, h as u32, &[y_pv, cb_422, cr_422]).unwrap();
     assert!(matches!(
-        AvifEncoder::new().encode_planar(&view_422),
+        AvifEncoder::new()
+            .encode_planar(&view_422)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     let a_pv = PlaneView::from_samples(
@@ -1260,7 +1373,10 @@ fn avif_encoder_builders_getters_and_planar_validation() {
     .unwrap();
     let view_ya = PlanarView::new(w as u32, h as u32, &[y_pv, a_pv]).unwrap();
     assert!(matches!(
-        AvifEncoder::new().encode_planar(&view_ya),
+        AvifEncoder::new()
+            .encode_planar(&view_ya)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
@@ -1275,7 +1391,7 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .encode_planar(&gray_view)
         .unwrap();
     assert_eq!(
-        parse_still_sh_color_config(&mono.data),
+        parse_still_sh_color_config(mono.data()),
         (true, 9, 13, 9, true)
     );
     let mono_explicit_13 = AvifEncoder::new()
@@ -1288,8 +1404,8 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_color_space(9, 16, 9, true)
         .encode_y8(&y, w as u32, h as u32, w as u32)
         .unwrap();
-    assert_eq!(mono.data, mono_explicit_13.data);
-    assert_ne!(mono.data, mono_explicit_16.data);
+    assert_eq!(mono.data(), mono_explicit_13.into_data());
+    assert_ne!(mono.data(), mono_explicit_16.into_data());
 }
 
 fn parse_still_sh_color_config(obu: &[u8]) -> (bool, u8, u8, u8, bool) {

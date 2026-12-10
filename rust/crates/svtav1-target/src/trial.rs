@@ -356,7 +356,7 @@ fn trial_pipeline(
     preset: u8,
     qp: u8,
     bit_depth: u8,
-) -> EncodePipeline {
+) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode: RcMode::Cqp,
         qp,

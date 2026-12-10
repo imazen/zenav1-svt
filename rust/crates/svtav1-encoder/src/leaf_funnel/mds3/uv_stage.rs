@@ -30,7 +30,8 @@ pub(super) fn chroma_complexity_is_luma(
     // the tx-shortcut gate is on — not just the intra CfL lane.
     // chroma_complexity == COMPONENT_LUMA iff neither the SAD arm
     // (chroma SAD > 2*luma SAD) nor the variance arm (th=150) fired.
-    let chroma_luma = if has_uv
+
+    if has_uv
         && cfg.tx_shortcut.chroma_detector_level != 0
         && (cfg.tx_shortcut.apply_pf_on_coeffs != 0 || use_tx_shortcuts_mds3)
     {
@@ -162,8 +163,7 @@ pub(super) fn chroma_complexity_is_luma(
         !sad && !var
     } else {
         true // COMPONENT_LUMA — no detector ran
-    };
-    chroma_luma
+    }
 }
 
 #[inline(always)]

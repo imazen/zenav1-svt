@@ -1112,37 +1112,35 @@ pub fn tpl_mc_flow_dispenser_sb_generic(
             0
         };
 
-        if !disable_intra_pred || ctx.tpl_data.is_ref {
-            if eob != 0 {
-                let _ = svtav1_dsp::txfm_dispatch::inv_transform_recon8bit_in_place(
-                    &dqcoeff,
-                    size,
-                    &mut recon.y[dst_mb_offset..],
-                    dst_buffer_stride << subsample_tx,
-                    tx_size,
-                    TxType::DctDct,
-                    u32::from(eob),
-                    false,
-                );
-                // populate the subsampled rows with a copy of the neighbour.
-                // `copy_within`, not a `[u8; MAX_TPL_SIZE]` staging array: the
-                // TPL block is 16 wide on small frames, and `try_into` of a
-                // 16-sample row into a 32-array panicked (130x98, RA + aq_mode
-                // 2, presets 9 and 12; found 2026-09-26 by video_paths.rs).
-                if subsample_tx == 2 {
-                    for i in (0..size).step_by(4) {
-                        for k in 1..=3usize {
-                            let src_row = dst_mb_offset + i * dst_buffer_stride;
-                            let dst_row = dst_mb_offset + (i + k) * dst_buffer_stride;
-                            recon.y.copy_within(src_row..src_row + size, dst_row);
-                        }
-                    }
-                } else if subsample_tx == 1 {
-                    for i in (0..size).step_by(2) {
+        if (!disable_intra_pred || ctx.tpl_data.is_ref) && eob != 0 {
+            let _ = svtav1_dsp::txfm_dispatch::inv_transform_recon8bit_in_place(
+                &dqcoeff,
+                size,
+                &mut recon.y[dst_mb_offset..],
+                dst_buffer_stride << subsample_tx,
+                tx_size,
+                TxType::DctDct,
+                u32::from(eob),
+                false,
+            );
+            // populate the subsampled rows with a copy of the neighbour.
+            // `copy_within`, not a `[u8; MAX_TPL_SIZE]` staging array: the
+            // TPL block is 16 wide on small frames, and `try_into` of a
+            // 16-sample row into a 32-array panicked (130x98, RA + aq_mode
+            // 2, presets 9 and 12; found 2026-09-26 by video_paths.rs).
+            if subsample_tx == 2 {
+                for i in (0..size).step_by(4) {
+                    for k in 1..=3usize {
                         let src_row = dst_mb_offset + i * dst_buffer_stride;
-                        let dst_row = dst_mb_offset + (i + 1) * dst_buffer_stride;
+                        let dst_row = dst_mb_offset + (i + k) * dst_buffer_stride;
                         recon.y.copy_within(src_row..src_row + size, dst_row);
                     }
+                }
+            } else if subsample_tx == 1 {
+                for i in (0..size).step_by(2) {
+                    let src_row = dst_mb_offset + i * dst_buffer_stride;
+                    let dst_row = dst_mb_offset + (i + 1) * dst_buffer_stride;
+                    recon.y.copy_within(src_row..src_row + size, dst_row);
                 }
             }
         }

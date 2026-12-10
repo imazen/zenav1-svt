@@ -454,7 +454,7 @@ pub fn lpd1_detector_post_pd0(
 ) {
     use crate::port_enc_mode_config::common::{LPD1_LEVELS, REGULAR_PD1};
     for pd1_lvl in (0..LPD1_LEVELS as i32).rev() {
-        if pd1_lvl <= pd1_lvl_refinement - 1 {
+        if pd1_lvl < pd1_lvl_refinement {
             break;
         }
         if i32::from(ctrls.pd1_level) != pd1_lvl {
@@ -503,15 +503,16 @@ pub fn lpd1_detector_post_pd0(
         // `int32_t`; the port's [`svtav1_types::motion::Mv`] is `i16`, so a
         // `max_mv_length` above 32767 (level 5/6's `2048*16`) can never trip —
         // the widened compare is faithful for every threshold that fits.
-        if let Some(b) = root.blk {
-            if b.is_inter && ctrls.rows[lvl].max_mv_length != u16::MAX {
-                let max_mv = i32::from(ctrls.rows[lvl].max_mv_length);
-                if i32::from(b.mv0.x) > max_mv || i32::from(b.mv0.y) > max_mv {
-                    ctrls.pd1_level = (pd1_lvl - 1) as i8;
-                }
-                if b.bipred && (i32::from(b.mv1.x) > max_mv || i32::from(b.mv1.y) > max_mv) {
-                    ctrls.pd1_level = (pd1_lvl - 1) as i8;
-                }
+        if let Some(b) = root.blk
+            && b.is_inter
+            && ctrls.rows[lvl].max_mv_length != u16::MAX
+        {
+            let max_mv = i32::from(ctrls.rows[lvl].max_mv_length);
+            if i32::from(b.mv0.x) > max_mv || i32::from(b.mv0.y) > max_mv {
+                ctrls.pd1_level = (pd1_lvl - 1) as i8;
+            }
+            if b.bipred && (i32::from(b.mv1.x) > max_mv || i32::from(b.mv1.y) > max_mv) {
+                ctrls.pd1_level = (pd1_lvl - 1) as i8;
             }
         }
 
@@ -539,7 +540,7 @@ pub fn lpd1_detector_skip_pd0(
 ) {
     use crate::port_enc_mode_config::common::{LPD1_LEVELS, REGULAR_PD1};
     for pd1_lvl in (0..LPD1_LEVELS as i32).rev() {
-        if pd1_lvl <= pd1_lvl_refinement - 1 {
+        if pd1_lvl < pd1_lvl_refinement {
             break;
         }
         if i32::from(ctrls.pd1_level) != pd1_lvl {
@@ -603,9 +604,8 @@ pub fn lpd1_detector_skip_pd0(
                 .left_me_8x8_cost_variance
                 .wrapping_add(sb.top_me_8x8_cost_variance)
                 .wrapping_shl(u32::from(shift));
-            if shift_ok && sb.me_64x64_distortion > dist_sum {
-                ctrls.pd1_level = (pd1_lvl - 1) as i8;
-            } else if shift_ok && sb.me_8x8_cost_variance > var_sum {
+            if shift_ok && (sb.me_64x64_distortion > dist_sum || sb.me_8x8_cost_variance > var_sum)
+            {
                 ctrls.pd1_level = (pd1_lvl - 1) as i8;
             } else if ctrls.rows[lvl].use_ref_info != 0 {
                 // Neighbouring SBs.

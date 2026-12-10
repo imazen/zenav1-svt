@@ -50,7 +50,7 @@
 //!   keep MD luma and run the independent chroma pass on Ratchet stills.
 
 use super::*;
-use crate::partition::PartitionTree;
+use crate::{intra_edge::TileMi, partition::PartitionTree};
 use svtav1_types::partition::PartitionType;
 
 /// C `ep_luma_dc_sign_level_coeff_na`: the `(dc_sign << 6) | cul` byte per
@@ -60,13 +60,54 @@ use svtav1_types::partition::PartitionType;
 pub(crate) struct EncPassCul {
     above: Vec<u8>,
     left: Vec<u8>,
+    smooth_modes: Option<EncPassSmoothModes>,
+}
+
+/// Smooth flags from preceding leaves in the encode pass. The compact mode
+/// decision arrays have already been overwritten by later leaves within the
+/// superblock, so they cannot supply the neighbours for this second walk.
+struct EncPassSmoothModes {
+    above: Vec<u8>,
+    left: Vec<u8>,
 }
 
 impl EncPassCul {
-    pub(crate) fn new(w_px: usize, h_px: usize) -> Self {
-        Self {
-            above: vec![0xFF; w_px.div_ceil(4)],
-            left: vec![0xFF; h_px.div_ceil(4)],
+    pub(crate) fn new(w_px: usize, h_px: usize, track_modes: bool) -> crate::EncodeResult<Self> {
+        let (cols, rows) = (w_px.div_ceil(4), h_px.div_ceil(4));
+        let smooth_modes = if track_modes {
+            Some(EncPassSmoothModes {
+                above: crate::vecpool::try_zeroed_vec::<u8>(cols)?,
+                left: crate::vecpool::try_zeroed_vec::<u8>(rows)?,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            above: vec![0xFF; cols],
+            left: vec![0xFF; rows],
+            smooth_modes,
+        })
+    }
+
+    /// AV1 selects the second edge filter type when either available
+    /// neighbour uses a smooth intra mode. Coordinates are in plane pixels.
+    fn filt_type(&self, x: usize, y: usize, tile: TileMi, ss: usize) -> i32 {
+        let Some(modes) = &self.smooth_modes else {
+            return 0;
+        };
+        let above_smooth = y > tile.top_px(ss) && modes.above[x / 4] != 0;
+        let left_smooth = x > tile.left_px(ss) && modes.left[y / 4] != 0;
+        i32::from(above_smooth || left_smooth)
+    }
+
+    fn record_mode(&mut self, x: usize, y: usize, w: usize, h: usize, mode: Option<u8>) {
+        if let Some(modes) = &mut self.smooth_modes {
+            let smooth = u8::from(matches!(mode, Some(9..=11)));
+            let (col, row) = (x / 4, y / 4);
+            let right = (col + w / 4).min(modes.above.len());
+            let bottom = (row + h / 4).min(modes.left.len());
+            modes.above[col..right].fill(smooth);
+            modes.left[row..bottom].fill(smooth);
         }
     }
     fn above_span(&self, x: usize, w: usize) -> &[u8] {
@@ -163,7 +204,7 @@ pub(crate) fn encode_pass_luma_sb(
     frame: &FunnelFrame,
     rates: &MdRates,
     rdoq: RdoqCtrls,
-    filt_modes: &crate::pipeline::EntropyCtx,
+    tile: TileMi,
     cul: &mut EncPassCul,
     chroma: Option<ChromaEnc<'_>>,
     sb_x: usize,
@@ -199,7 +240,7 @@ pub(crate) fn encode_pass_luma_sb(
         rdoq,
         frame,
         rates,
-        filt_modes,
+        tile,
         cul,
         chroma.as_mut(),
         PartitionType::None,
@@ -221,7 +262,7 @@ fn encode_pass_node(
     rdoq: RdoqCtrls,
     frame: &FunnelFrame,
     rates: &MdRates,
-    filt_modes: &crate::pipeline::EntropyCtx,
+    tile: TileMi,
     cul: &mut EncPassCul,
     chroma: Option<&mut ChromaEnc<'_>>,
     parent_partition: PartitionType,
@@ -241,7 +282,7 @@ fn encode_pass_node(
             rdoq,
             frame,
             rates,
-            filt_modes,
+            tile,
             cul,
             chroma,
             parent_partition,
@@ -274,7 +315,7 @@ fn encode_pass_node(
                     rdoq,
                     frame,
                     rates,
-                    filt_modes,
+                    tile,
                     cul,
                     chroma.as_deref_mut(),
                     match partition_type {
@@ -347,7 +388,7 @@ fn encode_pass_leaf(
     rdoq: RdoqCtrls,
     frame: &FunnelFrame,
     rates: &MdRates,
-    filt_modes: &crate::pipeline::EntropyCtx,
+    tile: TileMi,
     cul: &mut EncPassCul,
     chroma: Option<&mut ChromaEnc<'_>>,
     parent_partition: PartitionType,
@@ -364,10 +405,18 @@ fn encode_pass_leaf(
         rdoq,
         frame,
         rates,
-        filt_modes,
+        tile,
         cul,
         parent_partition,
     )?;
+    let intra = !d.is_inter && !d.use_intrabc;
+    cul.record_mode(
+        x,
+        y,
+        usize::from(d.width),
+        usize::from(d.height),
+        intra.then_some(d.intra_mode),
+    );
     // C runs the chroma txb loop after the leaf's luma txbs
     // (coding_loop.c:881-1004) — the CfL arm below reads the ep LUMA
     // recon this leaf just wrote.
@@ -384,7 +433,7 @@ fn encode_pass_leaf(
             frame,
             rates,
             rdoq,
-            filt_modes,
+            tile,
             parent_partition,
         )?;
     }
@@ -404,7 +453,7 @@ fn encode_pass_luma_leaf(
     rdoq: RdoqCtrls,
     frame: &FunnelFrame,
     rates: &MdRates,
-    filt_modes: &crate::pipeline::EntropyCtx,
+    tile: TileMi,
     cul: &mut EncPassCul,
     parent_partition: PartitionType,
 ) -> crate::EncodeResult<()> {
@@ -442,12 +491,9 @@ fn encode_pass_luma_leaf(
         frame_w: frame.frame_w_px,
         frame_h: frame.frame_h_px,
         sb_mi_size: frame.sb_mi_size,
-        tile: filt_modes.tile_mi,
+        tile,
     };
-    // C's encode pass reads `blk_ptr->block_mi.filt_type` — `get_filt_type`
-    // over the committed coded modes, which the funnel's live EntropyCtx
-    // holds once the SB's walk is done.
-    let filt = filt_modes.filt_type_y(x, y);
+    let filt = cul.filt_type(x, y, tile, 0);
     let intra_dir = if d.filter_intra_mode != FI_NONE {
         usize::from(FIMODE_TO_INTRADIR[d.filter_intra_mode as usize])
     } else {
@@ -916,7 +962,7 @@ fn encode_pass_chroma_leaf(
     frame: &FunnelFrame,
     rates: &MdRates,
     rdoq: RdoqCtrls,
-    filt_modes: &crate::pipeline::EntropyCtx,
+    tile: TileMi,
     parent_partition: PartitionType,
 ) -> crate::EncodeResult<()> {
     let (bw, bh) = (usize::from(d.width), usize::from(d.height));
@@ -926,17 +972,15 @@ fn encode_pass_chroma_leaf(
     // A sub-8 leaf can carry MD chroma buffers without owning the
     // chroma samples. C sets has_uv from is_chroma_reference before
     // running the encode-pass chroma loop and stamping its neighbours.
-    if d.chroma_dec.is_none()
-        || (ratchet_still
-            && !crate::intrabc::is_chroma_reference(
-                (y / 4) as i32,
-                (x / 4) as i32,
-                (bw / 4) as i32,
-                (bh / 4) as i32,
-                ss as i32,
-                ss as i32,
-            ))
-    {
+    let owns_chroma = crate::intrabc::is_chroma_reference(
+        (y / 4) as i32,
+        (x / 4) as i32,
+        (bw / 4) as i32,
+        (bh / 4) as i32,
+        ss as i32,
+        ss as i32,
+    );
+    if d.chroma_dec.is_none() || (ratchet_still && !owns_chroma) {
         return Ok(());
     }
     // ROUND_UV pair geometry — the eval path's chroma origin/dims
@@ -951,6 +995,14 @@ fn encode_pass_chroma_leaf(
         )
     };
     let (cw, chh) = ((bw >> ss).max(4), (bh >> ss).max(4));
+    let filt_uv = chroma.cb_cul.filt_type(cx, cy, tile, ss);
+    if owns_chroma {
+        let intra = !d.is_inter && !d.use_intrabc;
+        // U and V share one coded intra mode and one smooth-neighbour map.
+        chroma
+            .cb_cul
+            .record_mode(cx, cy, cw, chh, intra.then_some(d.uv_mode));
+    }
 
     // Ratchet's intra EncDec predicts and quantizes UV independently of
     // the luma palette (coding_loop.c:881–1004), including on IBC frames.
@@ -975,7 +1027,7 @@ fn encode_pass_chroma_leaf(
             frame_w: frame.frame_w_px,
             frame_h: frame.frame_h_px,
             sb_mi_size: frame.sb_mi_size,
-            tile: filt_modes.tile_mi,
+            tile,
         }
     } else {
         UnitGeom {
@@ -988,10 +1040,9 @@ fn encode_pass_chroma_leaf(
             frame_w: frame.frame_w_px,
             frame_h: frame.frame_h_px,
             sb_mi_size: frame.sb_mi_size,
-            tile: filt_modes.tile_mi,
+            tile,
         }
     };
-    let filt_uv = filt_modes.filt_type_uv(x, y);
     let ctx_plane = usize::from(ratchet_still);
     if ss == 0 && uv_tx_count(cw, chh) > 1 {
         return encode_pass_chroma_leaf_multi(

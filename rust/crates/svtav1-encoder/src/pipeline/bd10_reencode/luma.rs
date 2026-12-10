@@ -263,7 +263,7 @@ pub(in super::super) fn bd10_reencode_luma(
         let lambda = sb_lambda10.map_or(lambda_bd10, |m| u64::from(m[sb_idx].full_10bit));
         // `rdoq_ctrls->enabled` is per-SB too — a light-PD1 arm zeroes the
         // level, which fp-quantizes instead of running the trellis.
-        let rdoq_level = if sb_enc_rdoq.map_or(true, |m| m[sb_idx]) {
+        let rdoq_level = if sb_enc_rdoq.is_none_or(|m| m[sb_idx]) {
             rdoq_level
         } else {
             0

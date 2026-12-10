@@ -8,6 +8,17 @@ use super::*;
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{BitPacking, PlanarView, PlaneRole, PlaneView, SampleType};
 
+/// Map declared 4:2:0 sample locations to AV1 sequence header codes.
+pub fn av1_chroma_sample_position(siting: zenpixels::ChromaSiting) -> Result<u8, &'static str> {
+    use zenpixels::ChromaSiting;
+    match siting {
+        ChromaSiting::Unknown => Ok(0),
+        ChromaSiting::Left => Ok(1),
+        ChromaSiting::TopLeft => Ok(2),
+        _ => Err("AV1 cannot signal the declared 4:2:0 chroma siting"),
+    }
+}
+
 /// Resolved role layout of a validated [`PlanarView`].
 enum PlaneKind<'a> {
     /// Single-plane monochrome (`PlaneRole::Y`).
@@ -27,23 +38,24 @@ enum PlaneKind<'a> {
     },
 }
 
-fn plane_sample_stride_u16(plane: PlaneView<'_>) -> EncodeResult<(&[u16], usize)> {
-    let stride_bytes = plane.stride_bytes();
-    if !stride_bytes.is_multiple_of(2) {
-        return Err(whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "u16 plane stride_bytes must be a multiple of 2",
-        }));
-    }
-    let samples = bytemuck::try_cast_slice::<u8, u16>(plane.data()).map_err(|_| {
-        whereat::at!(EncodeError::InvalidDimensions {
-            width: plane.width(),
-            height: plane.height(),
-            reason: "u16 plane data is not 2-byte aligned or has an odd byte length",
-        })
-    })?;
-    Ok((samples, stride_bytes / 2))
+fn plane_bytes_stride(plane: PlaneView<'_>) -> EncodeResult<(alloc::borrow::Cow<'_, [u8]>, usize)> {
+    plane.to_strided_bytes().map_err(|error| {
+        error
+            .map_error(EncodeError::Buffer)
+            .at()
+            .at_crate(crate::at_crate_info())
+    })
+}
+
+fn plane_sample_stride_u16(
+    plane: PlaneView<'_>,
+) -> EncodeResult<(alloc::borrow::Cow<'_, [u16]>, usize)> {
+    plane.to_strided_samples::<u16>().map_err(|error| {
+        error
+            .map_error(EncodeError::Buffer)
+            .at()
+            .at_crate(crate::at_crate_info())
+    })
 }
 
 fn check_sample_packing(plane: PlaneView<'_>, bit_depth: u8) -> EncodeResult<()> {
@@ -193,8 +205,13 @@ fn classify_planar_view<'a>(
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// Encode one frame from a [`zenpixels::PlanarView`].
+    ///
+    /// The pipeline's configured CICP applies to the whole sequence. Set it
+    /// with [`Self::with_cicp`] before submitting the first frame. Strided
+    /// planes are borrowed and banded planes are packed before encoding.
+    /// A declared 4:2:0 chroma siting must match [`Self::with_chroma_sample_position`].
     ///
     /// Supports:
     /// - 1 plane (`PlaneRole::Y`) when the pipeline is configured for monochrome;
@@ -235,10 +252,13 @@ impl EncodePipeline {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
                 }
                 match self.bit_depth {
-                    8 => self.try_encode_frame(y.data(), y.stride_bytes()),
+                    8 => {
+                        let (yd, y_st) = plane_bytes_stride(y)?;
+                        self.try_encode_frame(&yd, y_st)
+                    }
                     10 => {
                         let (ys, y_st) = plane_sample_stride_u16(y)?;
-                        self.try_encode_frame_hbd(ys, y_st)
+                        self.try_encode_frame_hbd(&ys, y_st)
                     }
                     _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
                         "bit depth must be 8 or 10",
@@ -246,6 +266,17 @@ impl EncodePipeline {
                 }
             }
             PlaneKind::Ycbcr { y, u, v, format } => {
+                if format == ChromaFormat::Yuv420
+                    && view.chroma_siting() != zenpixels::ChromaSiting::Unknown
+                {
+                    let declared = av1_chroma_sample_position(view.chroma_siting())
+                        .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
+                    if self.chroma_sample_position != declared {
+                        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                            "PlanarView chroma siting must match the configured sequence sample position",
+                        )));
+                    }
+                }
                 let configured = self.chroma_format.unwrap_or(ChromaFormat::Yuv400);
                 if configured != format {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -285,42 +316,36 @@ impl EncodePipeline {
         format: ChromaFormat,
     ) -> EncodeResult<Vec<u8>> {
         match (self.bit_depth, format) {
-            (8, ChromaFormat::Yuv420) => self.try_encode_frame_420_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv420) => {
+                let (d0, st0) = plane_bytes_stride(p0)?;
+                let (d1, st1) = plane_bytes_stride(p1)?;
+                let (d2, st2) = plane_bytes_stride(p2)?;
+                self.try_encode_frame_420_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv420) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_420_hbd_strided(y, ys, u, us, v, vs)
+                self.try_encode_frame_420_hbd_strided(&y, ys, &u, us, &v, vs)
             }
-            (8, ChromaFormat::Yuv444) => self.try_encode_frame_444_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv444) => {
+                let (d0, st0) = plane_bytes_stride(p0)?;
+                let (d1, st1) = plane_bytes_stride(p1)?;
+                let (d2, st2) = plane_bytes_stride(p2)?;
+                self.try_encode_frame_444_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv444) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_444_hbd_strided(y, ys, u, us, v, vs)
+                self.try_encode_frame_444_hbd_strided(&y, ys, &u, us, &v, vs)
             }
-            (8, ChromaFormat::Yuv422) => self.try_encode_frame_422_strided(
-                p0.data(),
-                p0.stride_bytes(),
-                p1.data(),
-                p1.stride_bytes(),
-                p2.data(),
-                p2.stride_bytes(),
-            ),
+            (8, ChromaFormat::Yuv422) => {
+                let (d0, st0) = plane_bytes_stride(p0)?;
+                let (d1, st1) = plane_bytes_stride(p1)?;
+                let (d2, st2) = plane_bytes_stride(p2)?;
+                self.try_encode_frame_422_strided(&d0, st0, &d1, st1, &d2, st2)
+            }
             (10, ChromaFormat::Yuv422) => Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) [C: rejects]",
             ))),

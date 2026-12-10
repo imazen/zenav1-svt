@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn derive_inter_signal(
         &self,
@@ -226,7 +226,8 @@ impl EncodePipeline {
         frame_metadata: Option<&[crate::pipeline::OwnedMetadata]>,
     ) -> Vec<u8> {
         let frame_metadata = frame_metadata.unwrap_or(&self.metadata);
-        let bitstream = {
+
+        {
             let mut bs = alloc::vec::Vec::new();
             bs.extend_from_slice(&crate::entropy::obu::write_temporal_delimiter());
             // The sequence header is written once, on the key frame — C emits
@@ -419,8 +420,7 @@ impl EncodePipeline {
                 &frame_payload,
             ));
             bs
-        };
-        bitstream
+        }
     }
 
     #[inline(always)]
@@ -568,7 +568,7 @@ impl EncodePipeline {
         padded_ref: alloc::boxed::Box<crate::picture::PaddedRef>,
         coded_area_pct: (u8, u8, u8),
     ) -> ReferenceFrame {
-        let ref_frame = ReferenceFrame {
+        ReferenceFrame {
             padded: Some(padded_ref),
             // C `EbReferenceObject::global_motion` — what a later frame that
             // names this picture in `primary_ref_frame` delta-codes against.
@@ -719,7 +719,6 @@ impl EncodePipeline {
             // compares a LATER frame's layer against it). 0 on every flat
             // low-delay frame.
             temporal_layer,
-        };
-        ref_frame
+        }
     }
 }

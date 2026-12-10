@@ -295,7 +295,7 @@ pub(crate) fn obmc_nb_spans(
 }
 
 /// `block_mi.interinter_comp` → the masked arm's `InterInterCompoundData`
-/// + the DIFFWTD `mask_type`, and `dist_wtd_comp_weight_assign`'s outputs
+/// and the DIFFWTD `mask_type`, and `dist_wtd_comp_weight_assign`'s outputs
 /// for ref 1's convolve (enc_inter_prediction.c:3253-3264 — ref 0 is
 /// `bck_frame_index`, ref 1 `fwd_frame_index`, `order_idx` 0). Shared by
 /// the inject-time prediction and the IFS/MDS3 rebuild: C's driver runs

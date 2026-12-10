@@ -48,9 +48,6 @@ std = ["zenav1-svt-types/std", "zenav1-svt-dsp/std", "zenpixels/std"]
 # arms this crate's `incant!` lists name are actually compiled; whether they
 # RUN is a run-time `X64V4Token::summon()` (CPUID) decision.
 avx512 = ["archmage/avx512", "magetypes/avx512", "zenav1-svt-dsp/avx512"]
-unsafe_encoding = ["zenav1-svt-dsp/unchecked_dsp", "unchecked_entropy"]
-# Bounds-check elision in the entropy coder hot loops (former entropy-crate feature).
-unchecked_entropy = []
 # Prints every symbol written to stderr — for differential debugging against
 # a gdb-instrumented reference decoder / the identity harness. Requires std.
 symtrace = ["std"]

@@ -292,10 +292,10 @@ fn the_two_sides_are_not_mirror_images() {
         // halves one dimension of the same square and takes the neighbour's
         // extent for the other). A NON-square one is not, because the halved
         // dimension comes from `bsize` and the other from the neighbour.
-        if let (Some(ga), Some(gl)) = (a.first(), l.first()) {
-            if (ga.bw, ga.bh) != (gl.bh, gl.bw) {
-                shapes_are_not_transposes += 1;
-            }
+        if let (Some(ga), Some(gl)) = (a.first(), l.first())
+            && (ga.bw, ga.bh) != (gl.bh, gl.bw)
+        {
+            shapes_are_not_transposes += 1;
         }
     }
     assert!(

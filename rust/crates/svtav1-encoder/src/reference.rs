@@ -99,6 +99,11 @@ impl SvtReference {
                  ported [C: accepts]",
             );
         }
+        if hdr.noise_adaptive_filtering != 2 {
+            return Err(
+                "noise_adaptive_filtering overrides are not implemented; use 2 (tune defaults) [C: accepts]",
+            );
+        }
         match self {
             Self::Ratchet => {
                 if hdr.mode != SvtHdrMode::HdrFork {
@@ -125,7 +130,6 @@ impl SvtReference {
             || hdr.tx_bias != 0
             || hdr.complex_hvs != 0
             || hdr.noise_norm_strength != 0
-            || hdr.noise_adaptive_filtering != 2
             || hdr.cdef_scaling != 15
             || hdr.noise_strength != 0
             || hdr.noise_strength_chroma != -1

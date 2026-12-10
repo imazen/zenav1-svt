@@ -19,11 +19,11 @@ repository = "https://github.com/imazen/zenav1-svt"
 # Package names carry the `zenav1-svt-` prefix; each crate keeps a SHORT
 # `[lib] name` (`svtav1_types`, ...) so interior `use svtav1_types::…` paths
 # stay stable across the rename.
-zenav1-svt-types = { version = "0.1.0", path = "crates/svtav1-types", default-features = false }
-zenav1-svt-dsp = { version = "0.1.0", path = "crates/svtav1-dsp", default-features = false }
-zenav1-svt-encoder = { version = "0.1.0", path = "crates/svtav1-encoder", default-features = false }
+zenav1-svt-types = { version = "=0.1.0", path = "crates/svtav1-types", default-features = false }
+zenav1-svt-dsp = { version = "=0.1.0", path = "crates/svtav1-dsp", default-features = false }
+zenav1-svt-encoder = { version = "=0.1.0", path = "crates/svtav1-encoder", default-features = false }
 
-zenpixels = { version = "0.5.0", default-features = false }
+zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
 
 archmage = "0.9.33"
 magetypes = "0.9.33"
@@ -33,7 +33,7 @@ magetypes = "0.9.33"
 # tracing (`whereat`). `enough`/`whereat` stay no_std (default-features off);
 # `almost-enough` keeps its default `std` feature to expose `StopToken`.
 enough = { version = "0.4.5", default-features = false }
-almost-enough = "0.4.4"
+almost-enough = "0.4.5"
 whereat = { version = "0.1.5", default-features = false }
 # Stack-backed temporaries for the mode-decision hot path. heaptrack on the
 # canonical cell: 84.9 % of the port's 6,851,798 allocations are <= 128 B,
@@ -84,9 +84,3 @@ too_many_arguments = "allow"
 needless_range_loop = "allow"
 # OBU header tests use binary literals for readability
 unusual_byte_groupings = "allow"
-
-# Match zencodec's prerelease zenpixels cohort until its APIs reach crates.io.
-[patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
-
-# SIMD primitives used by the port are published in archmage/magetypes 0.9.33.

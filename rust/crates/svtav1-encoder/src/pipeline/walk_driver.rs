@@ -1,7 +1,11 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep the stage outputs visible together at the signature"
+    )]
     pub(super) fn entropy_walk(
         reference: crate::reference::SvtReference,
         preset: i8,
@@ -9,7 +13,7 @@ impl EncodePipeline {
         chroma_format: Option<svtav1_types::chroma::ChromaFormat>,
         bit_depth: u8,
         chroma: Option<(&[u8], &[u8])>,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         is_key: bool,
         sc_arm: crate::sc_detect::ScArm,
         pic_decision: &Option<crate::port_picstruct::PicParams>,

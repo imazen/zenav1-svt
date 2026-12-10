@@ -1,7 +1,11 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep the stage outputs visible together at the signature"
+    )]
     pub(super) fn decide_and_encode_tiles(
         hdr: &crate::hdr_mode::HdrForkConfig,
         speed_config: &SpeedConfig,
@@ -17,7 +21,7 @@ impl EncodePipeline {
         stale_vars: Option<Vec<crate::pd0::SbVariance>>,
         hbd_used: &mut bool,
         hbd_used_flag: core::sync::atomic::AtomicBool,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         md_lambda_base_update_type: Option<crate::port_rc_process::FrameUpdateType>,
         md_lambda_factor_update_type: crate::port_rc_process::FrameUpdateType,
         md_alt_lambda_factors: bool,
@@ -159,7 +163,7 @@ impl EncodePipeline {
             hdr.tune == crate::tune::TUNE_IQ,
             hdr.sharpness,
             lambda,
-            &speed_config,
+            speed_config,
             ref_frame_data,
             crate::port_picstruct::is_highest_layer(temporal_layer, frame_hier),
             temporal_layer,
@@ -219,7 +223,7 @@ impl EncodePipeline {
         let mut tree_slots: Vec<Option<crate::partition::PartitionTree>> =
             (0..sb_cols * sb_rows).map(|_| None).collect();
         let mut sb_enc_rdoq: Vec<bool> =
-            vec![c_quant.as_ref().map_or(false, |q| q.rdoq_level != 0); sb_cols * sb_rows];
+            vec![c_quant.as_ref().is_some_and(|q| q.rdoq_level != 0); sb_cols * sb_rows];
         let encdec_luma_ready = tile_recons
             .iter()
             .all(|tile| tile.2.as_ref().is_some_and(|canvas| canvas.encdec_luma));

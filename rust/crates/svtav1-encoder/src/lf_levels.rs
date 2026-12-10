@@ -448,8 +448,10 @@ mod tests {
     #[test]
     fn segment_feature_shifts_the_level() {
         let lf = params(20);
-        let mut seg = SegmentationParams::default();
-        seg.segmentation_enabled = true;
+        let mut seg = SegmentationParams {
+            segmentation_enabled: true,
+            ..SegmentationParams::default()
+        };
         seg.feature_enabled[3][SEG_LVL_LF_LUT[0][0]] = 1;
         seg.feature_data[3][SEG_LVL_LF_LUT[0][0]] = -8;
         let t = loop_filter_frame_init(&lf, &seg, 0, 1, LoopFilterLevels::default());

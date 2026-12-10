@@ -2,18 +2,19 @@
 use crate::entropy::obu::FilmGrainParams;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FilmGrainConfig {
     /// C film_grain_denoise_strength, 0..=50; zero disables estimation.
-    pub denoise_strength: u8,
+    denoise_strength: u8,
     /// Replace source pixels with the Wiener result when model fitting succeeds.
-    pub denoise_apply: bool,
+    denoise_apply: bool,
     /// C adaptive_film_grain: choose 8/16/32 blocks by input resolution.
-    pub adaptive: bool,
+    adaptive: bool,
     /// C fgs_table. Takes precedence over photon noise and denoising. The
     /// encoder assigns the per-picture seed and forces apply_grain, as C does.
-    pub table: Option<FilmGrainParams>,
+    table: Option<FilmGrainParams>,
     /// C ignore_ref: force INTER update_parameters even for equal tables.
-    pub ignore_ref: bool,
+    ignore_ref: bool,
 }
 impl Default for FilmGrainConfig {
     fn default() -> Self {
@@ -27,19 +28,90 @@ impl Default for FilmGrainConfig {
     }
 }
 impl FilmGrainConfig {
+    /// Start with grain disabled and adaptive block sizes enabled.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Estimate and signal grain with the given strength (0–50).
+    pub fn denoise(strength: u8) -> Self {
+        Self::new().with_strength(strength)
+    }
+
+    /// Set estimation strength. Zero disables estimation.
+    pub fn with_strength(mut self, strength: u8) -> Self {
+        self.denoise_strength = strength;
+        self
+    }
+
+    /// Replace the input with its denoised version when model fitting succeeds.
+    pub fn with_denoise_apply(mut self, apply: bool) -> Self {
+        self.denoise_apply = apply;
+        self
+    }
+
+    /// Choose estimation block size based on the image resolution.
+    pub fn with_adaptive(mut self, adaptive: bool) -> Self {
+        self.adaptive = adaptive;
+        self
+    }
+
+    /// Signal an inter-frame parameter update even when tables match.
+    pub fn with_ignore_ref(mut self, ignore_ref: bool) -> Self {
+        self.ignore_ref = ignore_ref;
+        self
+    }
+
+    /// Use a supplied AV1 grain model in place of grain estimation.
+    #[cfg(any(feature = "__expert", test))]
+    pub fn with_table(mut self, table: FilmGrainParams) -> Self {
+        self.table = Some(table);
+        self
+    }
+
+    /// The configured estimation strength.
+    pub fn strength(&self) -> u8 {
+        self.denoise_strength
+    }
+
+    pub fn denoise_apply(&self) -> bool {
+        self.denoise_apply
+    }
+
+    pub fn adaptive(&self) -> bool {
+        self.adaptive
+    }
+
+    pub fn ignore_ref(&self) -> bool {
+        self.ignore_ref
+    }
+
+    /// Borrow an explicitly supplied AV1 grain model for replay or fingerprinting.
+    #[cfg(feature = "__expert")]
+    pub fn table(&self) -> Option<&FilmGrainParams> {
+        self.supplied_table()
+    }
+
+    pub(crate) fn supplied_table(&self) -> Option<&FilmGrainParams> {
+        self.table.as_ref()
+    }
+
     pub fn enabled(&self) -> bool {
         self.denoise_strength > 0 || self.table.is_some()
     }
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.denoise_strength > 50 {
-            return Err("film grain denoise strength must be in 0..=50");
-        }
-        if let Some(p) = &self.table {
-            validate_parameters(p)?;
-        }
-        Ok(())
-    }
 }
+
+/// Validate the internal film-grain settings before encoding.
+pub fn validate_config(config: &FilmGrainConfig) -> Result<(), &'static str> {
+    if config.denoise_strength > 50 {
+        return Err("film grain denoise strength must be in 0..=50");
+    }
+    if let Some(p) = &config.table {
+        validate_parameters(p)?;
+    }
+    Ok(())
+}
+
 pub fn validate_parameters(p: &FilmGrainParams) -> Result<(), &'static str> {
     if p.num_y_points > 14 || p.num_cb_points > 10 || p.num_cr_points > 10 {
         return Err("film grain scaling point count exceeds the AV1 limit");

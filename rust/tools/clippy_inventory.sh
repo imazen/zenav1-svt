@@ -6,10 +6,8 @@
 #
 # WHY A PINNED INVENTORY RATHER THAN `-D warnings`
 #
-# The workspace carries 39 pre-existing clippy occurrences across 25 lints
-# (measured 2026-09-09). A `-D warnings` job cannot land green today, and the
-# alternatives usually reached for -- `|| true`, `continue-on-error` -- produce a
-# check that CANNOT FAIL, which is worse than no check at all.
+# The baseline records the warnings produced by the pinned CI toolchain.
+# It can be empty when strict Clippy is clean.
 #
 # So this pins the SET OF LINT KINDS. A lint name that is not in the baseline is
 # red. A name in the baseline that no longer fires is also red, with a message
@@ -49,7 +47,14 @@ cargo clippy --workspace --locked --all-targets >"$LOG" 2>&1 || {
 
 CURRENT="${TMPDIR:-/tmp}/clippy_inventory.$$.txt"
 # Kinds only (see WHY KINDS AND NOT COUNTS above); counts kept for the report.
-grep -oE 'clippy::[a-z_]+' "$LOG" | sort | uniq -c | awk '{printf "%s %s\n", $2, $1}' | sort >"${CURRENT}.counted"
+awk '{
+    line = $0
+    while (match(line, /clippy::[a-z_]+/)) {
+        counts[substr(line, RSTART, RLENGTH)]++
+        line = substr(line, RSTART + RLENGTH)
+    }
+}
+END { for (kind in counts) print kind, counts[kind] }' "$LOG" | sort >"${CURRENT}.counted"
 awk '{print $1}' "${CURRENT}.counted" | sort -u >"$CURRENT"
 
 if [ "$MODE" != "--check" ]; then
@@ -67,7 +72,7 @@ if [ "$MODE" != "--check" ]; then
 fi
 
 [ -f "$BASELINE" ] || { echo "clippy_inventory: no baseline; run $0 with no args" >&2; exit 2; }
-grep -v '^#' "$BASELINE" | sort >"${CURRENT}.base"
+awk '!/^#/ && NF' "$BASELINE" | sort >"${CURRENT}.base"
 
 if diff -u "${CURRENT}.base" "$CURRENT" >"${CURRENT}.diff"; then
     echo "clippy_inventory: current ($(wc -l <"$CURRENT") lint kinds; $(awk '{s+=$2} END {print s+0}' "${CURRENT}.counted") occurrences on this host)"

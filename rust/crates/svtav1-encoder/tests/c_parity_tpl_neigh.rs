@@ -113,6 +113,6 @@ fn neighbor_samples_dc_copies_real_edge() {
     assert_eq!(left[0], buf[origin - STRIDE - 1]);
     for i in 0..bs {
         assert_eq!(above[1 + i], buf[origin - STRIDE + i], "above[{i}]");
-        assert_eq!(left[1 + i], buf[origin + (i + 0) * STRIDE - 1], "left[{i}]");
+        assert_eq!(left[1 + i], buf[origin + i * STRIDE - 1], "left[{i}]");
     }
 }

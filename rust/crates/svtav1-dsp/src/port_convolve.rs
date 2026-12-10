@@ -282,23 +282,23 @@ pub fn convolve_2d_sr(
 
     let x_filter = filter_x.subpel_kernel(subpel_x_q4);
     #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if w >= 16 {
-        if let Some(token) = X64V4Token::summon() {
-            convolve_2d_sr_v4(
-                token,
-                src,
-                dst,
-                dst_stride,
-                w,
-                h,
-                x_filter,
-                filter_y.subpel_kernel(subpel_y_q4),
-                conv_params.round_0,
-                conv_params.round_1,
-                bits,
-            );
-            return;
-        }
+    if w >= 16
+        && let Some(token) = X64V4Token::summon()
+    {
+        convolve_2d_sr_v4(
+            token,
+            src,
+            dst,
+            dst_stride,
+            w,
+            h,
+            x_filter,
+            filter_y.subpel_kernel(subpel_y_q4),
+            conv_params.round_0,
+            conv_params.round_1,
+            bits,
+        );
+        return;
     }
     #[cfg(target_arch = "x86_64")]
     if let Some(token) = X64V3Token::summon() {
@@ -550,11 +550,11 @@ pub fn convolve_y_sr(
     let fo_vert = (SUBPEL_TAPS / 2 - 1) as i32;
     let y_filter = filter_y.subpel_kernel(subpel_y_q4);
     #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if w >= 16 {
-        if let Some(token) = X64V4Token::summon() {
-            convolve_y_sr_v4(token, src, dst, dst_stride, w, h, y_filter);
-            return;
-        }
+    if w >= 16
+        && let Some(token) = X64V4Token::summon()
+    {
+        convolve_y_sr_v4(token, src, dst, dst_stride, w, h, y_filter);
+        return;
     }
     #[cfg(target_arch = "x86_64")]
     if let Some(token) = X64V3Token::summon() {
@@ -668,21 +668,21 @@ pub fn convolve_x_sr(
     let bits = FILTER_BITS - conv_params.round_0;
     let x_filter = filter_x.subpel_kernel(subpel_x_q4);
     #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if w >= 16 {
-        if let Some(token) = X64V4Token::summon() {
-            convolve_x_sr_v4(
-                token,
-                src,
-                dst,
-                dst_stride,
-                w,
-                h,
-                x_filter,
-                conv_params.round_0,
-                bits,
-            );
-            return;
-        }
+    if w >= 16
+        && let Some(token) = X64V4Token::summon()
+    {
+        convolve_x_sr_v4(
+            token,
+            src,
+            dst,
+            dst_stride,
+            w,
+            h,
+            x_filter,
+            conv_params.round_0,
+            bits,
+        );
+        return;
     }
     #[cfg(target_arch = "x86_64")]
     if let Some(token) = X64V3Token::summon() {
@@ -1962,22 +1962,21 @@ pub fn jnt_convolve_2d(
         && conv_params.dst_stride >= w
         && conv_buf.len() >= conv_params.dst_stride * h
         && (!conv_params.do_average || dst.len() >= (h - 1) * dst_stride + w)
+        && let Some(token) = X64V4Token::summon()
     {
-        if let Some(token) = X64V4Token::summon() {
-            jnt_convolve_2d_v4(
-                token,
-                src,
-                dst,
-                dst_stride,
-                conv_buf,
-                w,
-                h,
-                filter_x.subpel_kernel(subpel_x_q4),
-                filter_y.subpel_kernel(subpel_y_q4),
-                conv_params,
-            );
-            return;
-        }
+        jnt_convolve_2d_v4(
+            token,
+            src,
+            dst,
+            dst_stride,
+            conv_buf,
+            w,
+            h,
+            filter_x.subpel_kernel(subpel_x_q4),
+            filter_y.subpel_kernel(subpel_y_q4),
+            conv_params,
+        );
+        return;
     }
     let cb_stride = conv_params.dst_stride;
     let im_h = h + SUBPEL_TAPS - 1;
@@ -2046,21 +2045,20 @@ pub fn jnt_convolve_y(
         && conv_params.dst_stride >= w
         && conv_buf.len() >= conv_params.dst_stride * h
         && (!conv_params.do_average || dst.len() >= (h - 1) * dst_stride + w)
+        && let Some(token) = X64V4Token::summon()
     {
-        if let Some(token) = X64V4Token::summon() {
-            jnt_convolve_y_v4(
-                token,
-                src,
-                dst,
-                dst_stride,
-                conv_buf,
-                w,
-                h,
-                filter_y.subpel_kernel(subpel_y_q4),
-                conv_params,
-            );
-            return;
-        }
+        jnt_convolve_y_v4(
+            token,
+            src,
+            dst,
+            dst_stride,
+            conv_buf,
+            w,
+            h,
+            filter_y.subpel_kernel(subpel_y_q4),
+            conv_params,
+        );
+        return;
     }
     let cb_stride = conv_params.dst_stride;
     let fo_vert = (SUBPEL_TAPS / 2 - 1) as i32;
@@ -2118,21 +2116,20 @@ pub fn jnt_convolve_x(
         && conv_params.dst_stride >= w
         && conv_buf.len() >= conv_params.dst_stride * h
         && (!conv_params.do_average || dst.len() >= (h - 1) * dst_stride + w)
+        && let Some(token) = X64V4Token::summon()
     {
-        if let Some(token) = X64V4Token::summon() {
-            jnt_convolve_x_v4(
-                token,
-                src,
-                dst,
-                dst_stride,
-                conv_buf,
-                w,
-                h,
-                filter_x.subpel_kernel(subpel_x_q4),
-                conv_params,
-            );
-            return;
-        }
+        jnt_convolve_x_v4(
+            token,
+            src,
+            dst,
+            dst_stride,
+            conv_buf,
+            w,
+            h,
+            filter_x.subpel_kernel(subpel_x_q4),
+            conv_params,
+        );
+        return;
     }
     let cb_stride = conv_params.dst_stride;
     let fo_horiz = (SUBPEL_TAPS / 2 - 1) as i32;
@@ -2190,11 +2187,10 @@ pub fn jnt_convolve_2d_copy(
         && conv_params.dst_stride >= w
         && conv_buf.len() >= conv_params.dst_stride * h
         && (!conv_params.do_average || dst.len() >= (h - 1) * dst_stride + w)
+        && let Some(token) = X64V4Token::summon()
     {
-        if let Some(token) = X64V4Token::summon() {
-            jnt_convolve_2d_copy_v4(token, src, dst, dst_stride, conv_buf, w, h, conv_params);
-            return;
-        }
+        jnt_convolve_2d_copy_v4(token, src, dst, dst_stride, conv_buf, w, h, conv_params);
+        return;
     }
     let cb_stride = conv_params.dst_stride;
     let bits = FILTER_BITS * 2 - conv_params.round_1 - conv_params.round_0;

@@ -1,7 +1,7 @@
 //! Production wiring tests: parameters, source replacement and DPB ownership.
 use super::*;
 use crate::film_grain_config::FilmGrainConfig;
-fn pipeline(depth: u8) -> EncodePipeline {
+fn pipeline(depth: u8) -> EncodePipeline<'static> {
     EncodePipeline::new(
         64,
         64,
@@ -56,11 +56,7 @@ fn denoiser_source_replacement_and_reference_grain_are_live() {
     assert_ne!(wide, denoised);
     for apply in [false, true] {
         let mut actual = pipeline(8);
-        actual.film_grain = FilmGrainConfig {
-            denoise_strength: 25,
-            denoise_apply: apply,
-            ..Default::default()
-        };
+        actual.film_grain = FilmGrainConfig::denoise(25).with_denoise_apply(apply);
         let bytes = encode(&mut actual, &s);
         let expected_input = if apply {
             denoised
@@ -70,7 +66,7 @@ fn denoiser_source_replacement_and_reference_grain_are_live() {
             s.clone()
         };
         let mut expected = pipeline(8);
-        expected.film_grain.table = Some(params.clone());
+        expected.film_grain = expected.film_grain.with_table(params.clone());
         let expected_bytes = encode(&mut expected, &expected_input);
         assert_eq!(bytes, expected_bytes, "source replacement apply={apply}");
         assert_eq!(actual.last_recon, expected.last_recon);
@@ -88,14 +84,13 @@ fn table_precedence_preserves_seed_and_skips_denoising() {
     let mut supplied = table();
     supplied.apply_grain = false;
     supplied.random_seed = 444;
-    p.film_grain = FilmGrainConfig {
-        table: Some(supplied.clone()),
-        denoise_strength: 50,
-        denoise_apply: true,
-        ..Default::default()
-    };
+    p.film_grain = FilmGrainConfig::denoise(50)
+        .with_table(supplied.clone())
+        .with_denoise_apply(true);
+    #[cfg(feature = "__expert")]
+    assert_eq!(p.film_grain.table(), Some(&supplied));
     let mut plain = pipeline(8);
-    plain.film_grain.table = Some(supplied);
+    plain.film_grain = plain.film_grain.with_table(supplied);
     assert_eq!(encode(&mut p, &s), encode(&mut plain, &s));
     let params = p.grain_references[0].as_ref().unwrap();
     assert!(params.apply_grain);
@@ -117,12 +112,9 @@ fn table_precedence_preserves_seed_and_skips_denoising() {
 fn failed_estimate_keeps_source_and_writes_apply_zero() {
     let s = [vec![128; 4096], vec![128; 1024], vec![128; 1024]];
     let mut p = pipeline(8);
-    p.film_grain = FilmGrainConfig {
-        denoise_strength: 25,
-        denoise_apply: true,
-        adaptive: false,
-        ..Default::default()
-    };
+    p.film_grain = FilmGrainConfig::denoise(25)
+        .with_denoise_apply(true)
+        .with_adaptive(false);
     encode(&mut p, &s);
     let mut plain = pipeline(8);
     encode(&mut plain, &s);
@@ -152,16 +144,12 @@ fn native_ten_bit_denoising_preserves_low_bits() {
     );
     assert!(params.apply_grain);
     let mut actual = pipeline(10);
-    actual.film_grain = FilmGrainConfig {
-        denoise_strength: 25,
-        denoise_apply: true,
-        ..Default::default()
-    };
+    actual.film_grain = FilmGrainConfig::denoise(25).with_denoise_apply(true);
     let a = actual
         .try_encode_frame_420_hbd(&s[0], &s[1], &s[2], 64)
         .unwrap();
     let mut expected = pipeline(10);
-    expected.film_grain.table = Some(params);
+    expected.film_grain = expected.film_grain.with_table(params);
     let b = expected
         .try_encode_frame_420_hbd(&denoised[0], &denoised[1], &denoised[2], 64)
         .unwrap();
@@ -184,8 +172,9 @@ fn grain_seed_matches_c_through_multiple_zero_wraps() {
 #[test]
 fn malformed_tables_are_rejected_before_frame_state_changes() {
     let mut p = pipeline(8);
-    p.film_grain.table = Some(table());
-    p.film_grain.table.as_mut().unwrap().num_y_points = 15;
+    let mut invalid = table();
+    invalid.num_y_points = 15;
+    p.film_grain = p.film_grain.with_table(invalid);
     let s = source();
     assert!(p.try_encode_frame_420(&s[0], &s[1], &s[2], 64).is_err());
     assert_eq!(p.frame_count, 0);
@@ -211,6 +200,6 @@ fn reference_reuse_preserves_c_list1_comparison_and_full_array_equality() {
     // C compares inactive entries too (all 14 scaling points, all 24 AR taps).
     p.grain_references[0].as_mut().unwrap().scaling_points_y[13][1] ^= 1;
     assert_eq!(p.film_grain_reference(&current, map, true), Some(6));
-    p.film_grain.ignore_ref = true;
+    p.film_grain = p.film_grain.with_ignore_ref(true);
     assert_eq!(p.film_grain_reference(&current, map, true), None);
 }

@@ -155,7 +155,7 @@ pub(crate) fn intra_ctrls(level: u8) -> (u8, u8, bool, bool) {
     // PredictionMode indices: DC 0, SMOOTH 9, SMOOTH_H 11, PAETH 12.
     let (mode_end, prune_best, prune_edge) = match level {
         0 => (0u8, false, false),
-        1 | 2 | 3 => (12u8, false, false),
+        1..=3 => (12u8, false, false),
         4 => (11u8, false, false),
         5 | 6 => (9u8, false, false),
         7 => (9u8, true, false),

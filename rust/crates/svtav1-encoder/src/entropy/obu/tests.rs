@@ -859,7 +859,7 @@ fn fh_loop_filter_level_bit_layout() {
 /// with real values: damping_minus_3 then cdef_bits=0 then one 6-bit
 /// strength per coded plane type — uv only for NumPlanes=3 (libaom
 /// setup_cdef reads uv iff num_planes > 1).
-
+///
 /// SH `enable_cdef = 0` is a hard decoder-side gate: the frame header must
 /// contain ZERO cdef_params() bits, not zero-valued cdef fields. At
 /// cdef_bits = 0 the block is 10 bits for mono (2 damping + 2 cdef_bits + 6

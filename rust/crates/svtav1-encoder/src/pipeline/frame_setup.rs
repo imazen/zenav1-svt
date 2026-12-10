@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn resolve_frame_me(
         &mut self,
@@ -15,7 +15,7 @@ impl EncodePipeline {
         sc_derivation: crate::sc_detect::ScDerivation,
         pa_cur: &Option<alloc::boxed::Box<crate::inter_me_arm::PaPicture>>,
     ) -> Option<crate::inter_me_arm::FrameMe> {
-        let frame_me = match tpl_in.as_mut().and_then(|f| f.frame_me.take()) {
+        match tpl_in.as_mut().and_then(|f| f.frame_me.take()) {
             me @ Some(_) => me,
             None => match (is_key, pa_cur.as_deref(), pic_decision.as_ref()) {
                 (false, Some(cur), Some(pic)) => {
@@ -125,8 +125,7 @@ impl EncodePipeline {
                 }
                 _ => None,
             },
-        };
-        frame_me
+        }
     }
 
     #[inline(always)]
@@ -255,7 +254,7 @@ impl EncodePipeline {
         frame_me: &Option<crate::inter_me_arm::FrameMe>,
         gm_estimation: Option<crate::port_global_me::GmEstimation>,
     ) -> Option<crate::port_global_me::GmModels> {
-        let gm_models = match gm_estimation.as_ref() {
+        match gm_estimation.as_ref() {
             Some(g) if !g.all_identity() => {
                 let me = frame_me.as_ref().expect("gm_estimation implies frame_me");
                 let ctrls = crate::port_enc_mode_config::ctrls::set_gm_controls(
@@ -433,8 +432,7 @@ impl EncodePipeline {
                 }
             }
             _ => Some(crate::port_global_me::GmModels::default()),
-        };
-        gm_models
+        }
     }
 
     #[inline(always)]
@@ -647,7 +645,7 @@ impl EncodePipeline {
 
     #[inline(always)]
     pub(super) fn derive_seq_tools(&self, is_single_frame: bool) -> crate::entropy::obu::SeqTools {
-        let seq_tools = {
+        {
             let mut t = crate::speed_config::seq_tools_for_preset(
                 self.speed_config.preset,
                 is_single_frame,
@@ -729,12 +727,11 @@ impl EncodePipeline {
                 t.enable_restoration = false;
             }
             t
-        };
-        seq_tools
+        }
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn derive_screen_content(
         &self,
@@ -751,7 +748,8 @@ impl EncodePipeline {
         // allintra one (:2346-2369) — which is what makes a video-mode
         // screen-content key frame set `frm_hdr->allow_intrabc` at M6, where
         // the still arm leaves it clear.
-        let sc_derivation = match self.hdr.screen_content_mode {
+
+        match self.hdr.screen_content_mode {
             Some(mode @ 0..=1) => {
                 // C forces every classification, not just the header flag.
                 // Keep the real preset for palette/IntraBC tool selection.
@@ -770,8 +768,7 @@ impl EncodePipeline {
                 )
             }
             _ => crate::sc_detect::derive_sc(sc_arm, sc_preset, encode_input, w, w, h),
-        };
-        sc_derivation
+        }
     }
 
     #[inline(always)]

@@ -43,7 +43,6 @@ __dead_code_audit = []
 default = ["avx512"]
 avx512 = ["archmage/avx512", "magetypes/avx512"]
 std = ["zenav1-svt-types/std"]
-unchecked_dsp = []
 
 # `perf_report` uses `svtav1_dsp::bench`, which is `#[cfg(feature = "std")]`.
 # Without this, a bare `cargo test -p zenav1-svt-dsp` fails to BUILD the

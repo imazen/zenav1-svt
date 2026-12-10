@@ -505,7 +505,6 @@ pub(super) fn energy_region(coeffs: &[i32], stride: usize, w: usize, h: usize) -
 }
 
 #[allow(clippy::too_many_arguments)]
-
 /// C `svt_get_qmpsnr_matrix` for this tx unit. The allocation is the port's
 /// uncached equivalent of C's encoder-init `qmpsnr_weights` table; it is inert
 /// unless the resolved Ratchet QM-PSNR switch is on.

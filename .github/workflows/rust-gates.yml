@@ -101,6 +101,16 @@ jobs:
       - name: Install toolchain deps
         run: |
           sudo apt-get update -q
+          if ! apt-cache show nasm >/dev/null 2>&1; then
+            codename=$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")
+            opts=""
+            if [ -f /usr/share/keyrings/ubuntu-archive-keyring.gpg ]; then
+              opts="[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] "
+            fi
+            printf 'deb %shttp://archive.ubuntu.com/ubuntu %s main universe\ndeb %shttp://archive.ubuntu.com/ubuntu %s-updates main universe\n' "$opts" "$codename" "$opts" "$codename" \
+              | sudo tee /etc/apt/sources.list.d/ubuntu-fallback.list >/dev/null
+            sudo apt-get update -q
+          fi
           # libavif-bin provides `avifdec`. Four of the nine avif::animation
           # tests shell out to it to decode what they just muxed (the three
           # synthetic ones plus the real-video round trip added 2026-09-10).
@@ -1249,12 +1259,8 @@ jobs:
   # require it) and every other CI job uses `stable`, so before this job nothing
   # ever exercised the declared floor.
   #
-  # clippy is a PINNED PER-LINT INVENTORY, not `-D warnings`: the workspace
-  # carries 39 pre-existing occurrences across 25 lints, so `-D warnings` cannot
-  # land green, and `|| true` / continue-on-error would be a check that cannot
-  # fail. See tools/clippy_inventory.sh for why it must touch the crate roots
-  # first (cargo does not re-emit warnings for crates it did not recompile, so a
-  # naive `cargo clippy` on a warm cache reports ZERO and is vacuously green).
+  # The Clippy inventory tracks warning kinds on the pinned toolchain.
+  # The script touches crate roots so warm caches cannot hide warnings.
   lint:
     if: github.repository_owner == 'imazen'
     name: fmt + clippy inventory + MSRV floor (1.98)

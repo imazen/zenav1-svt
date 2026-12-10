@@ -1411,8 +1411,10 @@ pub(super) fn traced_tf_window_noise_carry() {
 pub(super) fn traced_filt_to_unfilt_diff_carry() {
     let mut ctx = pp::PicDecisionCtx::new();
     assert_eq!(ctx.filt_to_unfilt_diff, u32::MAX, "~0 until the first I");
-    let mut pic = pp::PicParams::default();
-    pic.slice_type = pp::SliceType::B;
+    let mut pic = pp::PicParams {
+        slice_type: pp::SliceType::B,
+        ..pp::PicParams::default()
+    };
     pp::tf_inherit_filt_to_unfilt_diff(&ctx, &mut pic);
     assert_eq!(pic.filt_to_unfilt_diff, u32::MAX);
     // The filter measured a real difference on this pic (MCTF-C's write).

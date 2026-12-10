@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// The LD+CBR frame qindex and per-SB plan — C's `RC_INPUT` task body for
     /// `rc_cfg.mode == AOM_CBR` (rc_process.c:833-877):
     /// `rc_init_frame_stats` → `svt_av1_rc_process_rate_allocation` →

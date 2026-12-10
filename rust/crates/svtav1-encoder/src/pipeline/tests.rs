@@ -345,6 +345,13 @@ fn untileable_frames_are_rejected_before_frame_work() {
         assert!(limits.untileable_reason(0).is_some());
         assert!(limits.untileable_reason(1).is_none());
     }
+    let mut p = EncodePipeline::new(65537, 16, 8, RcConfig::default(), 0, 1);
+    let error = p.encode_frame_impl(&[], 0, None, None).unwrap_err();
+    assert!(matches!(
+        error.error(),
+        EncodeError::InvalidDimensions { .. }
+    ));
+    assert!(error.to_string().contains("1..=65536"), "{error}");
 }
 
 #[test]
@@ -727,7 +734,7 @@ fn superres_refuses_mono_inter_and_hbd_denoise() {
         .with_bit_depth(10)
         .with_superres(12)
         .with_chroma_420(true);
-    g.film_grain.denoise_strength = 25;
+    g.film_grain = g.film_grain.with_strength(25);
     let err = g
         .try_encode_frame_420_hbd(&y10, &c10, &c10, 64)
         .expect_err("bd10 superres + denoise must refuse");
@@ -2871,6 +2878,22 @@ fn config_check_knob_and_sb_validation_boundaries() {
     p = mk_base();
     p.rc_config.aq_mode = 1;
     assert!(p.knob_config_error().is_some());
+
+    let mut p = mk_base();
+    p.rc_config.qp = 64;
+    assert!(p.knob_config_error().unwrap().contains("RcConfig::qp"));
+
+    let mut p = mk_base();
+    p.rc_config.temporal_layers = 2;
+    assert!(p.knob_config_error().unwrap().contains("GOP"));
+
+    let mut p = mk_base();
+    p.rc_config.framerate = f64::NAN;
+    assert!(p.knob_config_error().unwrap().contains("framerate"));
+
+    let mut p = mk_base();
+    p.hdr.luminance_qp_bias = 40;
+    assert!(p.knob_config_error().unwrap().contains("random-access"));
 
     // Lossless config checks: 10-bit inter QP 0 refused, superres + QP 0 refused
     let inter_10 = EncodePipeline::new(16, 16, 8, RcConfig::default(), 0, 8)

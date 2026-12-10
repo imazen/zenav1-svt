@@ -278,21 +278,21 @@ pub(crate) fn commit_leaf(
     // winner is always `skip` for the coefficient-context neighbours.
     let skip = committed_skm || !cand.block_has_coeff;
     #[cfg(feature = "std")]
-    if crate::dbgenv::windbg() {
-        if let Some(i) = cand.inter.as_deref() {
-            eprintln!(
-                "RWIN blk=({abs_x},{abs_y}) {w}x{h} imode={} rf={:?} mv=({},{}) drl={} skip={skip} skm={} bhc={} cost={} yd={}",
-                i.mode as u8,
-                i.ref_frame,
-                i.mv[0].y,
-                i.mv[0].x,
-                i.drl_index,
-                i.skip_mode,
-                cand.block_has_coeff,
-                cand.mds3_cost,
-                cand.y_dist,
-            );
-        }
+    if crate::dbgenv::windbg()
+        && let Some(i) = cand.inter.as_deref()
+    {
+        eprintln!(
+            "RWIN blk=({abs_x},{abs_y}) {w}x{h} imode={} rf={:?} mv=({},{}) drl={} skip={skip} skm={} bhc={} cost={} yd={}",
+            i.mode as u8,
+            i.ref_frame,
+            i.mv[0].y,
+            i.mv[0].x,
+            i.drl_index,
+            i.skip_mode,
+            cand.block_has_coeff,
+            cand.mds3_cost,
+            cand.y_dist,
+        );
     }
     fx.ectx
         .record_block(abs_x, abs_y, w, h, cand.mode, cand.uv, skip);

@@ -377,7 +377,7 @@ fn predict_smooth_impl_v3(
     height: usize,
 ) {
     use magetypes::simd::generic::{i32x8, u8x32};
-    if width != 8 && (width < 16 || width % 16 != 0 || width > 128) {
+    if width != 8 && (width < 16 || !width.is_multiple_of(16) || width > 128) {
         predict_smooth_core(dst, dst_stride, above, left, width, height);
         return;
     }
@@ -649,7 +649,7 @@ fn predict_smooth_v_impl_v3(
     use magetypes::simd::generic::{i32x8, u8x32};
     // Same gate as the NEON arm: one i32x8 covers 8 columns, so widths that
     // are not a multiple of 8 stay scalar.
-    if width < 8 || width % 8 != 0 || width > 64 {
+    if width < 8 || !width.is_multiple_of(8) || width > 64 {
         predict_smooth_v_core(dst, dst_stride, above, left, height, width);
         return;
     }
@@ -797,7 +797,7 @@ fn predict_smooth_h_impl_v3(
     height: usize,
 ) {
     use magetypes::simd::generic::{i32x8, u8x32};
-    if width < 8 || width % 8 != 0 || width > 64 {
+    if width < 8 || !width.is_multiple_of(8) || width > 64 {
         predict_smooth_h_core(dst, dst_stride, above, left, width, height);
         return;
     }

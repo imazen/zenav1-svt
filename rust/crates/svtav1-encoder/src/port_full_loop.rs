@@ -132,7 +132,7 @@ mod tests {
     fn zbin_widening_is_70_over_128() {
         assert_eq!(100 + round_power_of_two(100 * 70, 7), 155);
         assert_eq!(40 + round_power_of_two(40 * 70, 7), 62);
-        assert_eq!(0 + round_power_of_two(0, 7), 0);
+        assert_eq!(round_power_of_two(0, 7), 0);
     }
 
     /// The retraction stops at the FIRST surviving coefficient, walking

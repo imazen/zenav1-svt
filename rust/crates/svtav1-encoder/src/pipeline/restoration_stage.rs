@@ -1,13 +1,13 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     #[inline(always)]
     pub(super) fn search_restoration(
         &self,
         chroma: Option<(&[u8], &[u8])>,
         hbd_source: &Option<HbdSource>,
         hbd_used: &mut bool,
-        stop: &almost_enough::StopToken,
+        stop: &dyn Stop,
         sc_arm: crate::sc_detect::ScArm,
         w: usize,
         fmt: svtav1_types::chroma::ChromaFormat,

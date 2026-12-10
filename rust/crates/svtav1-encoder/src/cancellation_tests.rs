@@ -588,7 +588,11 @@ fn multi_wave_tile_cancel_joins_active_wave_and_suppresses_later_waves() {
         fn check(&self) -> Result<(), enough::StopReason> {
             let tid = std::thread::current().id();
             if tid != self.0.main_tid {
-                self.0.worker_tids.lock().unwrap().insert(tid);
+                self.0
+                    .worker_tids
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(tid);
             }
             if self.0.count.fetch_add(1, Ordering::AcqRel) >= self.0.limit {
                 Err(enough::StopReason::Cancelled)
@@ -628,7 +632,12 @@ fn multi_wave_tile_cancel_joins_active_wave_and_suppresses_later_waves() {
     ctrl.try_encode_frame_420(&y, &uv, &uv, w)
         .expect("healthy 8-tile 4-wave encode");
     assert_eq!(
-        full_stop.0.worker_tids.lock().unwrap().len(),
+        full_stop
+            .0
+            .worker_tids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len(),
         8,
         "healthy 8-tile run with thread_count=2 must spawn 8 worker threads across 4 waves"
     );
@@ -661,7 +670,12 @@ fn multi_wave_tile_cancel_joins_active_wave_and_suppresses_later_waves() {
         .try_encode_frame_420(&y, &uv, &uv, w)
         .expect_err("wave 0 cancel must abort before launching waves 1..3");
     assert!(matches!(err.error(), EncodeError::Cancelled(_)));
-    let tids = cancel_stop.0.worker_tids.lock().unwrap().len();
+    let tids = cancel_stop
+        .0
+        .worker_tids
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len();
     assert!(
         (1..=2).contains(&tids),
         "wave 0 cancellation must spawn only 1..=2 wave-0 workers (got {tids})"

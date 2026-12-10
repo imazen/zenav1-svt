@@ -8,9 +8,9 @@
 //! implemented are refused by `SvtReference::validate_hdr_config`.
 //!
 //! `tune` is not here: the facade takes it typed (`AvifEncoder::with_tune`).
-//! The C options the port refuses at any non-default value
-//! (`luminance_qp_bias`, `hbd_mds`, `enable_qmpsnr`, `max_hierarchical_levels`)
-//! are not here either; `HdrForkConfig` carries them at C's defaults.
+//! The raw pipeline exposes `luminance_qp_bias`, `hbd_mds`, and
+//! `enable_qmpsnr` through [`HdrForkConfig`]. Dynamic
+//! `max_hierarchical_levels` remains unported.
 
 use crate::hdr_mode::HdrForkConfig;
 
@@ -72,9 +72,9 @@ fork_config! {
     max_tx_size: u8,
     /// `--scm`, 0 to 3.
     screen_content_mode: u8,
-    /// `--tf-strength`, 0 to 4.
+    /// `--tf-strength`, 0 to 4. Overrides require random access.
     tf_strength: u8,
-    /// `--kf-tf-strength`, 0 to 4.
+    /// `--kf-tf-strength`, 0 to 4. Overrides require random access.
     kf_tf_strength: u8,
     /// `--ac-bias`, 0.0 to 8.0.
     ac_bias: f64,
@@ -88,7 +88,7 @@ fork_config! {
     complex_hvs: u8,
     /// `--noise-norm-strength`, 0 to 4.
     noise_norm_strength: u8,
-    /// `--noise-adaptive-filtering`, 0 to 4.
+    /// `--noise-adaptive-filtering`. Only 2 (tune defaults) is implemented.
     noise_adaptive_filtering: u8,
     /// `--cdef-scaling`, 1 to 30.
     cdef_scaling: u8,
@@ -117,11 +117,15 @@ mod tests {
         ForkConfig::default().apply(&mut hdr);
         assert_eq!(hdr, base, "an empty override changes nothing");
 
-        let mut a = ForkConfig::default();
-        a.ac_bias = Some(1.5);
-        a.sharpness = Some(3);
-        let mut b = ForkConfig::default();
-        b.sharpness = Some(-2);
+        let a = ForkConfig {
+            ac_bias: Some(1.5),
+            sharpness: Some(3),
+            ..ForkConfig::default()
+        };
+        let b = ForkConfig {
+            sharpness: Some(-2),
+            ..ForkConfig::default()
+        };
         let m = a.merged(b);
         assert_eq!((m.ac_bias, m.sharpness), (Some(1.5), Some(-2)));
         m.apply(&mut hdr);

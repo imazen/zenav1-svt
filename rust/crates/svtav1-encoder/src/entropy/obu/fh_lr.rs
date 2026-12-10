@@ -51,7 +51,7 @@ pub(super) fn frame_header_bits_lr(
         wb.write_bit(false); // show_existing_frame = 0
         // frame_type: KEY_FRAME (0) or INTER_FRAME (1).
         wb.write_bits(u32::from(inter.is_some()), 2);
-        wb.write_bit(inter.map_or(true, |it| it.show_frame)); // show_frame
+        wb.write_bit(inter.is_none_or(|it| it.show_frame)); // show_frame
         if let Some(it) = inter {
             // showable_frame: read iff show_frame = 0 (C
             // entropy_coding.c:3344-3347). Every hidden picture this port

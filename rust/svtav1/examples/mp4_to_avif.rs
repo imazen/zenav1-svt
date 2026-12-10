@@ -27,8 +27,8 @@
 //! Only H.264 (`avc1`) video tracks are handled; anything else is reported by
 //! codec name rather than guessed at.
 
-use svtav1::avif::AvifEncoder;
-use svtav1::avif::animation::{AnimationFrame, AnimationTiming};
+use zenav1_svt::avif::AvifEncoder;
+use zenav1_svt::avif::animation::{AnimationFrame, AnimationTiming};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);

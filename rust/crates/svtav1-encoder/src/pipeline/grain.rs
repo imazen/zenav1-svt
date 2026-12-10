@@ -1,6 +1,6 @@
 use super::*;
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     pub(super) fn film_grain_seed(&self) -> u16 {
         // The zero transition restarts at 7391, so use the actual recurrence's
         // period rather than applying a one-frame correction after wrapping.
@@ -14,7 +14,7 @@ impl EncodePipeline {
         map: [u8; 7],
         is_b: bool,
     ) -> Option<u8> {
-        if self.film_grain.ignore_ref {
+        if self.film_grain.ignore_ref() {
             return None;
         }
         // C compares LIST_1[0] (BWDREF), but signals ALTREF's map index.
@@ -32,8 +32,7 @@ impl EncodePipeline {
     }
 
     pub(super) fn validate_film_grain(&self) -> EncodeResult<()> {
-        self.film_grain
-            .validate()
+        crate::film_grain_config::validate_config(&self.film_grain)
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         let enabled =
             self.film_grain.enabled() || (self.hdr.is_fork() && self.hdr.noise_strength > 0);
@@ -51,9 +50,9 @@ impl EncodePipeline {
         // picture than the one that gets coded. A supplied grain table or the
         // HDR-fork noise path never denoises (same early-out
         // `prepare_film_grain` takes), so they stay allowed.
-        let denoise_would_run = self.film_grain.table.is_none()
+        let denoise_would_run = self.film_grain.supplied_table().is_none()
             && !(self.hdr.is_fork() && self.hdr.noise_strength > 0)
-            && self.film_grain.denoise_strength > 0;
+            && self.film_grain.strength() > 0;
         if denoise_would_run && self.bit_depth == 10 && self.superres_denom.is_some() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "film-grain denoise with 10-bit superres is not implemented: the native-input \
@@ -79,13 +78,13 @@ impl EncodePipeline {
         y_stride: usize,
         chroma: StridedChroma<'_>,
     ) -> EncodeResult<Option<([Vec<u8>; 3], usize)>> {
-        if self.film_grain.table.is_some()
+        if self.film_grain.supplied_table().is_some()
             || (self.hdr.is_fork() && self.hdr.noise_strength > 0)
-            || self.film_grain.denoise_strength == 0
+            || self.film_grain.strength() == 0
         {
             return Ok(None);
         }
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
@@ -126,15 +125,15 @@ impl EncodePipeline {
             h,
             strides,
             self.bit_depth,
-            self.film_grain.denoise_strength,
-            self.film_grain.adaptive,
+            self.film_grain.strength(),
+            self.film_grain.adaptive(),
             self.film_grain_seed(),
         );
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
-        let apply = self.film_grain.denoise_apply && params.apply_grain;
+        let apply = self.film_grain.denoise_apply() && params.apply_grain;
         self.prepared_grain = Some(params);
         if !apply {
             return Ok(None);

@@ -43,6 +43,10 @@ pub(super) fn derive_stale_vars(
 }
 
 #[inline(always)]
+#[allow(
+    clippy::type_complexity,
+    reason = "Keep the stage outputs visible together at the signature"
+)]
 pub(super) fn build_sb_chroma(
     chroma: Option<StridedChroma<'_>>,
     fmt: svtav1_types::chroma::ChromaFormat,
@@ -90,6 +94,10 @@ pub(super) fn build_sb_chroma(
 }
 
 #[inline(always)]
+#[allow(
+    clippy::type_complexity,
+    reason = "Keep the stage outputs visible together at the signature"
+)]
 pub(super) fn build_hbd_sb(
     hbd_source: &Option<HbdSource>,
     w: usize,
@@ -138,12 +146,7 @@ pub(super) fn fill_canvas10(
     acw: usize,
     sb_size: usize,
     tile_grid: crate::entropy::obu::TileGrid,
-    tile_recons: &[(
-        Vec<u8>,
-        Vec<crate::partition::PartitionTree>,
-        Option<TileCanvas10>,
-        Vec<bool>,
-    )],
+    tile_recons: &[TileResult],
     canvas10: &mut Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
 ) {
     if let Some((cy, cu, cv)) = canvas10.as_mut() {
@@ -186,7 +189,7 @@ pub(super) fn derive_dlf_level(
     // video-arm ladder (`<= M2 -> 1`, `<= M5 -> 3`, `<= M9`/tail 7s).
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    let dlf_level = if is_single_frame {
+    if is_single_frame {
         // `get_dlf_level_allintra(dlf_enc_mode, fast_decode, resolution)`.
         crate::port_enc_mode_config::leaf::get_dlf_level_allintra(
             dlf_enc_mode,
@@ -215,6 +218,5 @@ pub(super) fn derive_dlf_level(
             dlf_ref_skip_percentage,
             reference,
         )
-    };
-    dlf_level
+    }
 }

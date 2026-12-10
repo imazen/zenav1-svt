@@ -1,18 +1,23 @@
 # zenav1-svt
 
-Safe Rust (`#![forbid(unsafe_code)]`) port of SVT-AV1 v4.3.1 (plus opt-in SVT-AV1-HDR "Ratchet" v4.3.1), exposing high-level AV1 still, `zenpixels 0.5` planar/pixel, and optional AVIF animated container encoding (`svtav1`).
+zenav1-svt encodes AV1 still images, animations, and video. It is a Rust port
+of the SVT-AV1 encoder.
 
 ## Features
 
-- **`default` (`["std"]`)**: raw AV1 OBU encoding (`AvifEncoder::encode_yuv420`, `encode_yuv420_strided`, `encode_yuv444`, `encode_y8`, `encode_planar`, plus `svtav1::pipeline::EncodePipeline`).
-- **`avif-container`**: ISO-BMFF AVIF container muxing (`encode_animation_yuv420`, `encode_animation_planar`, `encode_rgba_animation`, `encode_pixels_animation`) via `zenavif-serialize` (currently pinned to `zenavif-serialize 0.2.0` via git until published to crates.io).
-- **`zencodec`**: apply shared `EncodeParams` to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still. The optional integration tracks the prerelease zencodec 0.2 API.
+- **`default` (`["std", "avx512"]`)**: raw AV1 OBU encoding through `AvifEncoder`, with runtime SIMD dispatch.
+- **`std`**: compatibility flag. The facade uses the standard library even
+  with default features disabled. The supporting encoder and DSP crates can
+  build without it.
+- **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize`.
+- **`__expert`**: exposes the raw frame-by-frame pipeline without a semver stability guarantee.
+- **`zencodec`**: apply shared `EncodeParams` from zencodec 0.2 to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still.
 - **`fallible-alloc`**: returns `EncodeError` instead of aborting on large plane/frame OOM.
 
 ## Quick start
 
 ```rust,no_run
-use svtav1::avif::{AvifEncoder, SvtReference};
+use zenav1_svt::avif::{AvifEncoder, SvtReference};
 
 let w = 64u32;
 let h = 64u32;
@@ -24,10 +29,18 @@ let av1_obu = AvifEncoder::new()
     .with_speed(6)
     .with_reference(SvtReference::Mainline431)
     .encode_yuv420(&y, &uv, &uv, w, h, w)?;
-# Ok::<(), svtav1::avif::EncodeError>(())
+# Ok::<(), zenav1_svt::At<zenav1_svt::avif::EncodeError>>(())
 ```
 
-For `zenpixels::PlanarView` stills (monochrome, 8/10-bit 4:2:0, 8/10-bit Ratchet 4:4:4, and RGB Identity), use `AvifEncoder::encode_planar(&view)`.
+For `zenpixels 0.6` planar stills, use `AvifEncoder::encode_planar(&view)`.
+It accepts monochrome, 8/10-bit 4:2:0, 8-bit 4:4:4, and 10-bit Ratchet
+4:4:4 with the corresponding encoder settings. Use full-range 4:4:4 and
+the identity matrix for planar RGB. Strided views borrow input planes.
+For 4:2:0, planar views can signal left or top-left chroma siting in AV1.
+Banded planes are packed before encoding. With `avif-container`, use
+`encode_rgba` for tight RGBA8 or `encode_pixels` for a packed view to write
+a complete AVIF still with optional lossless alpha. Use `encode_planar_with_stop`
+or `encode_pixels_with_stop` to poll a borrowed cancellation source.
 
 ## Shared still parameters
 
@@ -41,7 +54,7 @@ With the `zencodec` feature enabled, resolve quality and effort alongside native
 | Decode complexity, alpha, streaming | Raw stills use normal decode complexity. Faster tiers require `SnapToSupported`. Raw stills carry one image without alpha and encode a complete frame. The operating point records accepted snaps and ignored hints. |
 
 ```rust,no_run
-use svtav1::{
+use zenav1_svt::{
     avif::{AvifEncoder, StillInputFormat, SvtEncodeParams, SvtReference},
     zencodec::{encode::{Effort, EncodeParams, Fidelity}, estimate::ImageCharacteristics},
     zenpixels::PixelFormat,
@@ -59,14 +72,32 @@ let encoded = encoder.encode_y8(&[128; 64 * 64], 64, 64, 64)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-This repository applies the zenpixels patch across its workspace. Downstream
-workspace roots enabling the zencodec feature need the same patch until its
-prerelease pixel APIs reach crates.io.
+## Still and animation tuning
 
-```toml
-[patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
-```
+Use `Speed::Avif` for the 1–10 AVIF scale, `Speed::Preset` for an exact
+SVT preset, or `Speed::Effort` for normalized still effort. `with_tune`,
+`with_sharpness`, `with_qm`, and `with_variance_boost` configure the
+selected reference's tuning. Use `with_film_grain` for supported 4:2:0
+encodes. The encoder validates the combined settings, including lossless
+restrictions.
+
+For animation, use `encode_animation_planar` with matching 8/10-bit
+4:2:0 or monochrome views. `AnimationOptions::with_keyframes` sets the keyframe
+interval. Use the raw pipeline for video and random-access GOPs. Its
+`RcConfig::aq_mode` controls TPL-based AQ, which is distinct from still
+variance boost.
+
+## Production Supply Chain
+
+The facade uses the workspace's types, DSP, and encoder crates,
+`zenpixels` for pixel views, `whereat` for error frames, and `enough`
+and `almost-enough` for cancellation. The implementation uses `bytemuck`
+for typed slice casts, `smallvec` for inline buffers, `spin` for
+synchronization, and `safe_unaligned_simd` for SIMD loads and stores.
+The `archmage` and `magetypes` SIMD APIs are internal. `zencodec` and
+`zenavif-serialize` are optional. The serializer uses `arrayvec` for
+fixed-capacity buffers. Independent C oracles and third-party parsers and
+decoders are development dependencies.
 
 ## License
 

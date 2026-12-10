@@ -7,42 +7,42 @@ pub(super) fn dump_gm(
     gm_estimation: Option<crate::port_global_me::GmEstimation>,
     gm_models: Option<crate::port_global_me::GmModels>,
 ) {
-    if crate::dbgenv::gmdbg() {
-        if let Some(g) = gm_estimation.as_ref() {
-            eprintln!(
-                "GMPORT poc={display_order} b64={} total_me_sad={} avg_me_sad={} \
+    if crate::dbgenv::gmdbg()
+        && let Some(g) = gm_estimation.as_ref()
+    {
+        eprintln!(
+            "GMPORT poc={display_order} b64={} total_me_sad={} avg_me_sad={} \
                      total_gm_sbs={} level={} ds={} searches={} all_identity={}",
-                frame_me.as_ref().map_or(0, |m| m.per_b64.len()),
-                frame_me.as_ref().map_or(0u32, |m| m
-                    .per_b64
-                    .iter()
-                    .fold(0u32, |a, b| a.wrapping_add(b.rc_me_distortion))),
-                g.average_me_sad,
-                g.total_gm_sbs,
-                g.estimation_level,
-                g.downsample_level,
-                g.max_searches,
-                u8::from(g.all_identity()),
-            );
-            eprintln!(
-                "GMPORTMODELS poc={display_order} searched={} is_gm_on={}",
-                // Did C's per-reference search actually RUN, or did the
-                // frame-level derivation short-circuit it?
-                u8::from(!g.all_identity() && gm_models.is_some()),
-                gm_models.as_ref().map_or(2u8, |m| u8::from(m.is_gm_on)),
-            );
-            if let Some(m) = gm_models.as_ref() {
-                for (l, row) in m.models.iter().enumerate() {
-                    for (r, wm) in row.iter().enumerate() {
-                        if wm.wm_type != svtav1_types::motion::TransformationType::Identity {
-                            eprintln!(
-                                "GMPORTREF poc={display_order} list={l} ref={r} wmtype={} \
+            frame_me.as_ref().map_or(0, |m| m.per_b64.len()),
+            frame_me.as_ref().map_or(0u32, |m| m
+                .per_b64
+                .iter()
+                .fold(0u32, |a, b| a.wrapping_add(b.rc_me_distortion))),
+            g.average_me_sad,
+            g.total_gm_sbs,
+            g.estimation_level,
+            g.downsample_level,
+            g.max_searches,
+            u8::from(g.all_identity()),
+        );
+        eprintln!(
+            "GMPORTMODELS poc={display_order} searched={} is_gm_on={}",
+            // Did C's per-reference search actually RUN, or did the
+            // frame-level derivation short-circuit it?
+            u8::from(!g.all_identity() && gm_models.is_some()),
+            gm_models.as_ref().map_or(2u8, |m| u8::from(m.is_gm_on)),
+        );
+        if let Some(m) = gm_models.as_ref() {
+            for (l, row) in m.models.iter().enumerate() {
+                for (r, wm) in row.iter().enumerate() {
+                    if wm.wm_type != svtav1_types::motion::TransformationType::Identity {
+                        eprintln!(
+                            "GMPORTREF poc={display_order} list={l} ref={r} wmtype={} \
                                      wmmat={:?} is_global={}",
-                                wm.wm_type as u8,
-                                wm.wmmat,
-                                u8::from(m.is_global_motion[l][r]),
-                            );
-                        }
+                            wm.wm_type as u8,
+                            wm.wmmat,
+                            u8::from(m.is_global_motion[l][r]),
+                        );
                     }
                 }
             }
@@ -143,13 +143,13 @@ impl PrefilterRecon10 {
     #[inline(always)]
     pub(super) fn dump_bin(&self) {
         #[cfg(feature = "std")]
-        if let Ok(prefix) = crate::dbgenv::raw_var("SVTAV1_RECON10_BIN") {
-            if let (Some(y), Some((u, v))) = (self.y.as_ref(), self.uv.as_ref()) {
-                for (plane, samples) in [y, u, v].into_iter().enumerate() {
-                    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-                    std::fs::write(format!("{prefix}.p{plane}"), bytes)
-                        .expect("write native pre-filter reconstruction");
-                }
+        if let Ok(prefix) = crate::dbgenv::raw_var("SVTAV1_RECON10_BIN")
+            && let (Some(y), Some((u, v))) = (self.y.as_ref(), self.uv.as_ref())
+        {
+            for (plane, samples) in [y, u, v].into_iter().enumerate() {
+                let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+                std::fs::write(format!("{prefix}.p{plane}"), bytes)
+                    .expect("write native pre-filter reconstruction");
             }
         }
     }

@@ -1,8 +1,12 @@
 # zenav1-svt-encoder
 
-Safe Rust (`#![forbid(unsafe_code)]`, `no_std + alloc`) AV1 encoding pipeline, mode decision, entropy coding, and rate control ported algorithm-for-algorithm from SVT-AV1 v4.3.1 (plus opt-in SVT-AV1-HDR "Ratchet" v4.3.1), backing [`zenav1-svt`](https://crates.io/crates/zenav1-svt).
+This is an internal implementation crate of `zenav1-svt` with no semver
+stability guarantee. Depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt)
+for the supported API.
 
-Application callers should generally use the high-level [`zenav1-svt`](https://crates.io/crates/zenav1-svt) crate (`svtav1::avif::AvifEncoder`), or reach `svtav1_encoder::pipeline::EncodePipeline` for raw planar / `zenpixels::PlanarView` encoding and C-parity reference selection.
+This crate implements the AV1 encoding pipeline behind
+[`zenav1-svt`](https://crates.io/crates/zenav1-svt). It includes mode
+decision, entropy coding, and rate control.
 
 ## Features
 
@@ -10,6 +14,15 @@ Application callers should generally use the high-level [`zenav1-svt`](https://c
 - `std`: enables `std` support and multi-threaded wave/tile scheduling
 - `avx512`: compiles runtime-dispatched AVX-512 kernels alongside AVX2/NEON/WASM128/scalar
 - `fallible-alloc`: turns major plane/frame allocations into `EncodeError::AllocFailed`
+
+## Production Supply Chain
+
+The pipeline uses the workspace's DSP and types crates, `zenpixels` for
+input views, and `archmage` and `magetypes` for safe SIMD operations.
+`enough` and `almost-enough` carry cancellation and `whereat` attaches
+error locations. `bytemuck` handles checked byte conversions, and
+`smallvec` keeps small temporary buffers on the stack. The C reference
+crate is a development dependency.
 
 ## License
 

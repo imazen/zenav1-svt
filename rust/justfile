@@ -53,8 +53,8 @@ test:
 #
 # `symtrace-check` below still COMPILES it, so the feature cannot bit-rot.
 test-all:
-    cargo nextest run --workspace --features zenav1-svt/avif-container,zenav1-svt/fallible-alloc,zenav1-svt/unsafe_encoding,zenav1-svt-dsp/avx512,zenav1-svt-dsp/unchecked_dsp,zenav1-svt-encoder/unchecked_entropy
-    cargo test --workspace --features zenav1-svt/avif-container,zenav1-svt/fallible-alloc,zenav1-svt/unsafe_encoding --doc
+    cargo nextest run --workspace --features zenav1-svt/avif-container,zenav1-svt/zencodec,zenav1-svt/__expert,zenav1-svt/fallible-alloc
+    cargo test --workspace --features zenav1-svt/avif-container,zenav1-svt/zencodec,zenav1-svt/__expert,zenav1-svt/fallible-alloc --doc
 
 # Compile-only guard so `symtrace` cannot rot while it is kept out of test-all.
 symtrace-check:

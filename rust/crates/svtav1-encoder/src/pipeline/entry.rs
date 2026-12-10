@@ -45,7 +45,7 @@ fn validate_hbd_strided_samples(
     Ok(())
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// Encode a single frame through the full pipeline (monochrome).
     ///
     /// Returns the encoded bitstream data and updates internal state.
@@ -231,19 +231,19 @@ impl EncodePipeline {
             (y, y_stride)
         };
         let prepared = self.prepare_film_grain(y_ref, y_stride_ref, chroma)?;
-        if self.superres_denom.is_none() {
-            if let Some((planes, stride)) = prepared.as_ref() {
-                return self.encode_frame_impl(
-                    &planes[0],
-                    *stride,
-                    Some(StridedChroma::tight(
-                        &planes[1],
-                        &planes[2],
-                        stride.div_ceil(2),
-                    )),
-                    None,
-                );
-            }
+        if self.superres_denom.is_none()
+            && let Some((planes, stride)) = prepared.as_ref()
+        {
+            return self.encode_frame_impl(
+                &planes[0],
+                *stride,
+                Some(StridedChroma::tight(
+                    &planes[1],
+                    &planes[2],
+                    stride.div_ceil(2),
+                )),
+                None,
+            );
         }
         let prepared_chroma;
         let (y, y_stride, chroma) = match prepared.as_ref() {
@@ -319,7 +319,7 @@ impl EncodePipeline {
             }));
         }
         // (b) Feature 1 entry stop-check (frame-granular).
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
@@ -397,7 +397,7 @@ impl EncodePipeline {
                 reason: "u/v planes must each cover ceil(w/2) x ceil(h/2) at u_stride/v_stride",
             }));
         }
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
@@ -476,10 +476,10 @@ impl EncodePipeline {
             }));
         }
         let max = 1u16 << self.bit_depth;
-        validate_hbd_strided_samples(y, iw, th, y_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(u, icw, ich, u_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(v, icw, ich, v_stride, max, &self.stop)?;
-        crate::stop_check(&self.stop)?;
+        validate_hbd_strided_samples(y, iw, th, y_stride, max, &self.stop_ref())?;
+        validate_hbd_strided_samples(u, icw, ich, u_stride, max, &self.stop_ref())?;
+        validate_hbd_strided_samples(v, icw, ich, v_stride, max, &self.stop_ref())?;
+        crate::stop_check(&self.stop_ref())?;
         if self.superres_denom.is_some() {
             let copy_strided_u16 = |src: &[u16],
                                     w: usize,
@@ -496,11 +496,11 @@ impl EncodePipeline {
                 }
                 Ok(out)
             };
-            let sy = copy_strided_u16(y, iw, th, y_stride, &self.stop)?;
-            crate::stop_check(&self.stop)?;
-            let su = copy_strided_u16(u, icw, ich, u_stride, &self.stop)?;
-            crate::stop_check(&self.stop)?;
-            let sv = copy_strided_u16(v, icw, ich, v_stride, &self.stop)?;
+            let sy = copy_strided_u16(y, iw, th, y_stride, &self.stop_ref())?;
+            crate::stop_check(&self.stop_ref())?;
+            let su = copy_strided_u16(u, icw, ich, u_stride, &self.stop_ref())?;
+            crate::stop_check(&self.stop_ref())?;
+            let sv = copy_strided_u16(v, icw, ich, v_stride, &self.stop_ref())?;
             self.hbd_superres_src = Some(HbdSuperresSrc {
                 y: sy,
                 u: su,
@@ -540,20 +540,20 @@ impl EncodePipeline {
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);
         let hbd_y = pad_plane_replicate_u16(y, y_stride, tw, th, aw, ah)?;
-        crate::stop_check(&self.stop)?;
+        crate::stop_check(&self.stop_ref())?;
         let hbd_u = pad_plane_replicate_u16(u, u_stride, tcw, tch, acw, ach)?;
-        crate::stop_check(&self.stop)?;
+        crate::stop_check(&self.stop_ref())?;
         let hbd_v = pad_plane_replicate_u16(v, v_stride, tcw, tch, acw, ach)?;
         let hbd = HbdSource {
             y: hbd_y,
             u: hbd_u,
             v: hbd_v,
         };
-        crate::stop_check(&self.stop)?;
+        crate::stop_check(&self.stop_ref())?;
         let mut y8 = crate::vecpool::try_zeroed_vec::<u8>(tw * th)?;
         for r in 0..th {
             if (r & 255) == 0 {
-                crate::stop_check(&self.stop)?;
+                crate::stop_check(&self.stop_ref())?;
             }
             for c in 0..tw {
                 y8[r * tw + c] = (y[r * y_stride + c] >> shift) as u8;
@@ -563,7 +563,7 @@ impl EncodePipeline {
         let mut v8p = crate::vecpool::try_zeroed_vec::<u8>(tcw * tch)?;
         for r in 0..tch {
             if (r & 255) == 0 {
-                crate::stop_check(&self.stop)?;
+                crate::stop_check(&self.stop_ref())?;
             }
             let dst = r * tcw;
             let ur = &u[r * u_stride..r * u_stride + tcw];
@@ -626,7 +626,7 @@ impl EncodePipeline {
                 reason: "4:4:4 planes must each cover the true dims at their own strides",
             }));
         }
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
@@ -706,10 +706,10 @@ impl EncodePipeline {
             }));
         }
         let max = 1u16 << self.bit_depth;
-        validate_hbd_strided_samples(y, tw, th, y_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(u, tw, th, u_stride, max, &self.stop)?;
-        validate_hbd_strided_samples(v, tw, th, v_stride, max, &self.stop)?;
-        crate::stop_check(&self.stop)?;
+        validate_hbd_strided_samples(y, tw, th, y_stride, max, &self.stop_ref())?;
+        validate_hbd_strided_samples(u, tw, th, u_stride, max, &self.stop_ref())?;
+        validate_hbd_strided_samples(v, tw, th, v_stride, max, &self.stop_ref())?;
+        crate::stop_check(&self.stop_ref())?;
         let (aw, ah) = (self.width as usize, self.height as usize);
         self.stage_hbd_and_encode_core(y, y_stride, u, u_stride, v, v_stride, tw, th, aw, ah)
     }
@@ -760,7 +760,7 @@ impl EncodePipeline {
                 reason: "4:2:2 planes: y over true dims and u/v over (true_w+1)/2 x true_h at their own strides",
             }));
         }
-        self.stop
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
@@ -821,8 +821,8 @@ impl EncodePipeline {
             }));
         }
         let max = 1u16 << self.bit_depth;
-        validate_hbd_strided_samples(y, tw, th, y_stride, max, &self.stop)?;
-        self.stop
+        validate_hbd_strided_samples(y, tw, th, y_stride, max, &self.stop_ref())?;
+        self.stop_ref()
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;

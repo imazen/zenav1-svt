@@ -271,20 +271,21 @@ pub fn enc_make_inter_predictor(
     // keeps that explicit instead of writing and discarding into the caller's
     // buffer.
     let mut tmp_buf16 = alloc::vec![0u16; TMP_BUF_STRIDE * TMP_BUF_STRIDE];
-    let mut scratch_l;
-    let mut scratch_h;
-    let mut throwaway = match &dst {
-        DstPlane::Lbd(d) => {
-            scratch_l = alloc::vec![0u8; d.len()];
-            DstPlane::Lbd(&mut scratch_l)
-        }
-        DstPlane::Hbd(d) => {
-            scratch_h = alloc::vec![0u16; d.len()];
-            DstPlane::Hbd(&mut scratch_h)
-        }
-    };
-    predict_one(&ctx, &mut tmp_buf16, &mut throwaway);
-    drop(throwaway);
+    {
+        let mut scratch_l;
+        let mut scratch_h;
+        let mut throwaway = match &dst {
+            DstPlane::Lbd(d) => {
+                scratch_l = alloc::vec![0u8; d.len()];
+                DstPlane::Lbd(&mut scratch_l)
+            }
+            DstPlane::Hbd(d) => {
+                scratch_h = alloc::vec![0u16; d.len()];
+                DstPlane::Hbd(&mut scratch_h)
+            }
+        };
+        predict_one(&ctx, &mut tmp_buf16, &mut throwaway);
+    }
 
     // DIFFWTD's mask is derived from the two CONV_BUFs, on plane 0 only.
     if plane == 0 && m.comp.compound_type == CompoundType::DiffWtd {

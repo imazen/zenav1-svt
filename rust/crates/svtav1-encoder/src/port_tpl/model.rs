@@ -277,7 +277,8 @@ pub(super) fn delta_rate_cost(
     let dr =
         (delta_rate >> (TPL_DEP_COST_SCALE_LOG2 + AV1_PROB_COST_SHIFT)) as f64 / pix_num as f64;
     let log_den = beta.ln() / 2.0f64.ln() + 2.0 * dr;
-    let rate_cost = if log_den > 10.0f64.ln() / 2.0f64.ln() {
+
+    if log_den > 10.0f64.ln() / 2.0f64.ln() {
         let rc = ((1.0f64 / beta).ln() * pix_num as f64) / 2.0f64.ln() / 2.0;
         (rc as i64) << (TPL_DEP_COST_SCALE_LOG2 + AV1_PROB_COST_SHIFT)
     } else {
@@ -285,8 +286,7 @@ pub(super) fn delta_rate_cost(
         let den = num * beta + (1.0 - beta) * beta;
         let rc = (pix_num as f64 * (num / den).ln()) / 2.0f64.ln() / 2.0;
         (rc as i64) << (TPL_DEP_COST_SCALE_LOG2 + AV1_PROB_COST_SHIFT)
-    };
-    rate_cost
+    }
 }
 
 /// C `tpl_model_update_b` (src_ops_process.c:1484) — propagate one

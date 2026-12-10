@@ -235,7 +235,7 @@ fn port_upscale_hbd(row: &[u16], out_width: usize, bd: i32) -> Vec<u16> {
 }
 
 /// The ported u16 kernel is byte-identical to `av1_highbd_convolve_horiz_rs_c`
-/// + the hbd rect's border policy, at bd 10 AND bd 12 (C rejects 12-bit at
+/// and the hbd rect's border policy, at bd 10 AND bd 12 (C rejects 12-bit at
 /// the encoder level but the kernel itself is written for `bd > 8`; pinning
 /// both clamps keeps `clip_pixel_highbd` honest).
 #[test]

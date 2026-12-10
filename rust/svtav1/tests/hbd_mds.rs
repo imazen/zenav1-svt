@@ -3,9 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use svtav1::pipeline::{EncodePipeline, HdrForkConfig, RcConfig, RcMode, SvtReference};
 use svtav1_encoder::port_picstruct::{HIERARCHICAL_LEVELS_AUTO, PredStructure};
 use svtav1_encoder::speed_config::NativePreset;
+use svtav1_encoder::{
+    hdr_mode::HdrForkConfig,
+    pipeline::EncodePipeline,
+    rate_control::{RcConfig, RcMode},
+    reference::SvtReference,
+};
 
 const W: usize = 64;
 const H: usize = 64;
@@ -32,7 +37,7 @@ fn screen_palette_10bit_planes(w: usize, h: usize) -> (Vec<u16>, Vec<u16>, Vec<u
     let mut y = vec![0u16; w * h];
     for r in 0..h {
         for c in 0..w {
-            let panel = (((r / 24) & 1) * 2 + ((c / 32) & 1)) as usize;
+            let panel = ((r / 24) & 1) * 2 + ((c / 32) & 1);
             let bg = [35u16, 110, 180, 235][panel];
             let text_row = (r % 24) >= 6 && (r % 24) < 12;
             let glyph = (c / 3 + r / 24) % 5 != 0;
@@ -64,7 +69,7 @@ fn mk_pipeline(
     bit_depth: u8,
     reference: SvtReference,
     intra_period: u32,
-) -> EncodePipeline {
+) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode: RcMode::Cqp,
         qp: 32,
@@ -449,7 +454,7 @@ fn hbd_mds_10bit_ra_and_low_delay_inter_decode_cleanly() {
 
 #[test]
 fn ratchet_444_multi_txb_directional_tiles_match_aomdec_and_dav1d() {
-    use svtav1::pipeline::ChromaFormat;
+    use svtav1_types::chroma::ChromaFormat;
 
     fn assert_444_recon_matches_decoders(tag: &str, obu: &[u8], expected_recon: &[u8], bd: u8) {
         assert_eq!(expected_recon.len() % 3, 0);

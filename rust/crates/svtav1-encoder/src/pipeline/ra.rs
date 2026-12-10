@@ -48,7 +48,7 @@ impl LowDelayPictureState {
     }
 }
 
-impl EncodePipeline {
+impl EncodePipeline<'_> {
     /// Apply the override + capability gate to a derived SB size.
     /// Returns `(sb_size, fell_back)`.
     /// Run C's picture decision for one picture and return its
@@ -393,7 +393,7 @@ impl EncodePipeline {
         display_order: u64,
         is_key: bool,
     ) -> EncodeResult<RaBufferedFrame> {
-        crate::stop_check(&self.stop)?;
+        crate::stop_check(&self.stop_ref())?;
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
         let mut yb = gather_rows(y, y_stride, tw, th)?;
@@ -812,6 +812,10 @@ impl EncodePipeline {
     /// `mctf_frame`/`send_picture_out` defer to the next release via
     /// `ctx->prev_delayed_intra` — the caller moves the member into
     /// `self.delayed_intra` when `pics[n].is_delayed_intra`.
+    #[allow(
+        clippy::type_complexity,
+        reason = "Keep the stage outputs visible together at the signature"
+    )]
     pub(super) fn run_ra_picture_decision(
         &mut self,
         n: usize,

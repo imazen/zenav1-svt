@@ -232,7 +232,7 @@ impl Default for MrpCtrls {
 /// list-1 caps are **0**, which is what makes an M10 low-delay frame search
 /// list 0 only in `me_process` — not a dedup outcome.
 fn mrp_ctrls_with_level(level: u8) -> MrpCtrls {
-    let m = match level {
+    match level {
         0 => MrpCtrls {
             referencing_scheme: 0,
             base_ref_list0_count: 1,
@@ -382,8 +382,7 @@ fn mrp_ctrls_with_level(level: u8) -> MrpCtrls {
             ..Default::default()
         },
         other => panic!("set_mrp_ctrl_with_level: level {other} outside 0..=11 (C asserts)"),
-    };
-    m
+    }
 }
 
 /// C `set_mrp_ctrl` (`enc_handle.c:3574-3613`) — the `enc_mode`/`rtc`/

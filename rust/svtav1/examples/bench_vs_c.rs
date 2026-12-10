@@ -4,7 +4,7 @@
 //! Run with: cargo run -p zenav1-svt --example bench_vs_c --release -- /tmp/svtav1-bench/
 
 use std::time::Instant;
-use svtav1::avif::AvifEncoder;
+use zenav1_svt::avif::AvifEncoder;
 
 fn read_y4m_y_plane(path: &str) -> (Vec<u8>, usize, usize) {
     let data = std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
@@ -73,7 +73,7 @@ fn main() {
                     .encode_y8(&y_plane, width as u32, height as u32, width as u32)
                     .unwrap();
                 total_ns += start.elapsed().as_nanos();
-                result_size = result.data.len();
+                result_size = result.data().len();
             }
             let avg_ms = total_ns / runs / 1_000_000;
             let mpix_per_sec = pixels as f64 / (total_ns as f64 / runs as f64 / 1e9) / 1e6;

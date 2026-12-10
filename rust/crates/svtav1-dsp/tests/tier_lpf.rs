@@ -89,7 +89,7 @@ fn lpf_all_tiers_match_c() {
         cref::LpfKind::V14,
     ];
     for iter in 0..600 {
-        let kind = kinds[(iter % kinds.len() as usize) as usize];
+        let kind = kinds[iter % kinds.len()];
         let (_, vertical) = kind.geometry();
         let off = if vertical { v_off } else { h_off };
         // Mix derivable thresholds with adversarial triples — the 255

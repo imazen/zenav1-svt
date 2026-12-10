@@ -464,7 +464,7 @@ pub(super) fn dr_z1_edged(
     // buffers still fall back to the scalar core.
     if bw == 4 || bw == 8 {
         let up = upsample_above as usize;
-        let max_base = ((bw + bh - 1) << up) as usize;
+        let max_base = (bw + bh - 1) << up;
         if above.len() >= origin + max_base + if upsample_above { 16 } else { 9 } {
             incant!(
                 dr_z1_edged_small(dst, dst_stride, bw, bh, above, origin, upsample_above, dx),
@@ -1551,9 +1551,9 @@ pub(super) fn dr_z3_edged(
     // C's z3 small shapes. Same buffer guard as [`dr_z1_edged`]'s: the
     // loads top out at `edge[origin + max_base + {15,8}]`, and the
     // upsample branch only runs for `bw + bh <= 16` in production.
-    if (bh == 4 || bh == 8) && (bw == 4 || bw % 8 == 0) && bw <= 64 {
+    if (bh == 4 || bh == 8) && (bw == 4 || bw.is_multiple_of(8)) && bw <= 64 {
         let up = upsample_left as usize;
-        let max_base = ((bw + bh - 1) << up) as usize;
+        let max_base = (bw + bh - 1) << up;
         if left.len() >= origin + max_base + if upsample_left { 16 } else { 9 } {
             incant!(
                 dr_z3_edged_small(dst, dst_stride, bw, bh, left, origin, upsample_left, dy),

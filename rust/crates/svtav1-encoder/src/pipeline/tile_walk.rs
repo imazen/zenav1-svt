@@ -13,6 +13,26 @@ pub(super) struct TileCanvas10 {
     pub(super) uv_trellis_rates: Option<Vec<super::bd10_reencode::Bd10UvTrellisRates>>,
 }
 
+pub(super) type TileResult = (
+    Vec<u8>,
+    Vec<crate::partition::PartitionTree>,
+    // bd10 FULL-RD only: this tile's committed 10-bit winner recon, as
+    // SB-extent-SIZED but ALIGNED-STRIDED (`w` / `w/2`) Y/U/V canvases with
+    // only this tile's SB region written. The extra size absorbs a
+    // right-straddle write's wrap; the stride is the aligned width, exactly
+    // like the u8 `tile_frame_recon`. `None` outside the bd10 full-RD
+    // envelope. See the merge site.
+    Option<TileCanvas10>,
+    // Per-SB encode-pass RDOQ enable, aligned with `tile_trees`: C's
+    // `ed_ctx->md_ctx->rdoq_ctrls->enabled`, resolved per superblock by
+    // the SAME `sig_deriv_enc_dec` arm the mode-decision walk ran — a
+    // light-PD1 superblock's row can turn RDOQ off
+    // (`sig_deriv_enc_dec_light_pd1_default`, `lpd1 > LPD1_LVL_4` →
+    // level 0) where the frame-level `pcs->rdoq_level` kept it. The bd10
+    // re-encode post-pass quantizes under this value.
+    Vec<bool>,
+);
+
 pub(super) fn encode_tile_rows(
     encode_input: &[u8],
     // Task #95 chunk 2: source padded to the SB extent (== `encode_input` for
@@ -257,27 +277,7 @@ pub(super) fn encode_tile_rows(
     #[cfg(all(test, feature = "fallible-alloc"))] test_fail_multi_uv_alloc: Option<
         &alloc::sync::Arc<crate::leaf_funnel::TestAllocFault>,
     >,
-) -> crate::EncodeResult<
-    Vec<(
-        Vec<u8>,
-        Vec<crate::partition::PartitionTree>,
-        // bd10 FULL-RD only: this tile's committed 10-bit winner recon, as
-        // SB-extent-SIZED but ALIGNED-STRIDED (`w` / `w/2`) Y/U/V canvases with
-        // only this tile's SB region written. The extra size absorbs a
-        // right-straddle write's wrap; the stride is the aligned width, exactly
-        // like the u8 `tile_frame_recon`. `None` outside the bd10 full-RD
-        // envelope. See the merge site.
-        Option<TileCanvas10>,
-        // Per-SB encode-pass RDOQ enable, aligned with `tile_trees`: C's
-        // `ed_ctx->md_ctx->rdoq_ctrls->enabled`, resolved per superblock by
-        // the SAME `sig_deriv_enc_dec` arm the mode-decision walk ran — a
-        // light-PD1 superblock's row can turn RDOQ off
-        // (`sig_deriv_enc_dec_light_pd1_default`, `lpd1 > LPD1_LVL_4` →
-        // level 0) where the frame-level `pcs->rdoq_level` kept it. The bd10
-        // re-encode post-pass quantizes under this value.
-        Vec<bool>,
-    )>,
-> {
+) -> crate::EncodeResult<Vec<TileResult>> {
     // Mode-decision chroma blocks can cross the aligned right edge. Give
     // sources and reconstruction canvases a real SB-wide stride; extra rows
     // alone let right-edge reads wrap into unrelated samples in the next row.
@@ -314,12 +314,7 @@ pub(super) fn encode_tile_rows(
         Some((pu, pv)) => (y, pu.as_slice(), pv.as_slice()),
         None => (y, u, v),
     });
-    let encode_one_tile = |tile_idx: usize| -> crate::EncodeResult<(
-        Vec<u8>,
-        Vec<crate::partition::PartitionTree>,
-        Option<TileCanvas10>,
-        Vec<bool>,
-    )> {
+    let encode_one_tile = |tile_idx: usize| -> crate::EncodeResult<TileResult> {
         encode_one_tile_body(
             encode_input,
             sb_input,

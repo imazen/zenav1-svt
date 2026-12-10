@@ -3,7 +3,10 @@ use super::*;
 #[test]
 fn oversized_stride_is_invalid_on_all_pointer_widths() {
     assert!(matches!(
-        AvifEncoder::new().validate_dimensions(64, 64, 2, u32::MAX),
+        AvifEncoder::new()
+            .validate_dimensions(64, 64, 2, u32::MAX)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions { .. })
     ));
 }
@@ -53,11 +56,14 @@ fn fork_overrides_reach_the_config_and_are_range_checked() {
     let enc = AvifEncoder::new()
         .with_reference(SvtReference::Ratchet)
         .with_variance_boost(true, 4)
+        .with_sharpness(1)
         .with_fork(f);
     let hdr = enc.resolved_hdr();
     assert_eq!((hdr.sharpness, hdr.variance_boost_strength), (3, 2));
     assert!(hdr.enable_variance_boost, "with_fork keeps unset fields");
     enc.validate_configuration().unwrap();
+    assert_eq!(enc.clone().with_sharpness(-2).resolved_hdr().sharpness, -2);
+    assert!(enc.with_sharpness(8).validate_configuration().is_err());
 
     for bad in [0u8, 5] {
         let enc = AvifEncoder::new().with_variance_boost(true, bad);
@@ -88,7 +94,11 @@ fn stop_token_reaches_the_pipeline() {
 
     let expired = AvifEncoder::new().with_timeout(core::time::Duration::ZERO);
     match expired.encode_yuv420(&y, &u, &v, w as u32, h as u32, w as u32) {
-        Err(EncodeError::Cancelled(enough::StopReason::TimedOut)) => {}
+        Err(error)
+            if matches!(
+                error.error(),
+                EncodeError::Cancelled(enough::StopReason::TimedOut)
+            ) => {}
         other => panic!("expired deadline must surface Cancelled(TimedOut), got {other:?}"),
     }
 
@@ -129,7 +139,7 @@ fn enc420(enc: &AvifEncoder, size: usize) -> Vec<u8> {
     let (y, u, v) = yuv420(size);
     enc.encode_yuv420(&y, &u, &v, size as u32, size as u32, size as u32)
         .expect("4:2:0 encode")
-        .data
+        .into_data()
 }
 
 /// Issue #24: `with_num_threads` was inert below the forced-tile
@@ -160,7 +170,7 @@ fn num_threads_derives_a_tile_grid() {
             .with_num_threads(t)
             .encode_yuv420(&y, &u, &v, w as u32, h as u32, w as u32)
             .expect("4:2:0 encode")
-            .data
+            .into_data()
     };
     let single = enc(Some(1));
     assert_eq!(single, enc(None));
@@ -189,7 +199,7 @@ fn encode_yuv420_is_the_mainline_420_path_byte_for_byte() {
     let via_avif = enc
         .encode_yuv420(&y, &u, &v, size as u32, size as u32, size as u32)
         .expect("4:2:0 encode")
-        .data;
+        .into_data();
 
     let rc = svtav1_encoder::rate_control::RcConfig {
         mode: svtav1_encoder::rate_control::RcMode::Cqp,
@@ -230,11 +240,11 @@ fn encode_y8_is_monochrome_not_the_luma_of_a_colour_image() {
     let mono = enc
         .encode_y8(&y, size as u32, size as u32, size as u32)
         .expect("mono encode")
-        .data;
+        .into_data();
     let colour = enc
         .encode_yuv420(&y, &u, &v, size as u32, size as u32, size as u32)
         .expect("4:2:0 encode")
-        .data;
+        .into_data();
     assert_ne!(mono, colour);
 }
 
@@ -251,7 +261,7 @@ fn tune_knob_changes_bytes() {
             .with_tune(t)
             .encode_yuv420(&y, &u, &v, 128, 128, 128)
             .expect("4:2:0 encode")
-            .data
+            .into_data()
     };
     let psnr = enc_t(SvtTune::Psnr);
     assert_eq!(psnr, enc_t(SvtTune::default()), "Psnr must be the default");
@@ -272,12 +282,12 @@ fn tune_knob_changes_bytes() {
         .with_tune(SvtTune::Psnr)
         .encode_yuv420(&y, &u, &v, 128, 128, 128)
         .expect("ratchet psnr")
-        .data;
+        .into_data();
     let rat_fg = rat_base
         .with_tune(SvtTune::FilmGrain)
         .encode_yuv420(&y, &u, &v, 128, 128, 128)
         .expect("ratchet film grain")
-        .data;
+        .into_data();
     assert_ne!(rat_psnr, rat_fg, "FilmGrain did not change Ratchet bytes");
 }
 
@@ -291,7 +301,10 @@ fn vmaf_tune_policy_depth_and_mono_guards_hold() {
         ))
         .with_tune(SvtTune::Vmaf);
     assert!(matches!(
-        parity.encode_yuv420(&y, &u, &v, 64, 64, 64),
+        parity
+            .encode_yuv420(&y, &u, &v, 64, 64, 64)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     // 10-bit VMAF still refuses up front rather than skipping unsharp preprocessing.
@@ -299,17 +312,23 @@ fn vmaf_tune_policy_depth_and_mono_guards_hold() {
         .with_bit_depth(10)
         .with_tune(SvtTune::Vmaf);
     assert!(matches!(
-        bd10.validate_configuration(),
+        bd10.validate_configuration()
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     // Monochrome VMAF refuses both at pre-flight and encode_y8.
     let mono = AvifEncoder::new().with_tune(SvtTune::Vmaf);
     assert!(matches!(
-        mono.validate_configuration_for_input(64, 64, StillInputFormat::Monochrome),
+        mono.validate_configuration_for_input(64, 64, StillInputFormat::Monochrome)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
     assert!(matches!(
-        mono.encode_y8(&y, 64, 64, 64),
+        mono.encode_y8(&y, 64, 64, 64)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
 }
@@ -361,7 +380,7 @@ fn variance_boost_knob_changes_bytes() {
             .with_variance_boost(true, st)
             .encode_yuv420(&y, &u, &v, 128, 128, 128)
             .expect("4:2:0 encode")
-            .data
+            .into_data()
     };
     assert_ne!(
         enc_s(1),
@@ -404,7 +423,7 @@ fn lossless_is_qp0_on_color_and_monochrome() {
     let ll = enc
         .encode_yuv420(&y, &u, &v, 64, 64, 64)
         .expect("coded-lossless 4:2:0 encode")
-        .data;
+        .into_data();
     let lossy = enc420(&AvifEncoder::new().with_speed(8), 64);
     assert!(
         ll.len() > lossy.len(),
@@ -418,14 +437,14 @@ fn lossless_is_qp0_on_color_and_monochrome() {
         .with_quality(100.0)
         .encode_y8(&y, 64, 64, 64)
         .unwrap();
-    assert_eq!(mono.data, q0.data);
+    assert_eq!(mono.data(), q0.into_data());
     assert_ne!(
-        mono.data,
+        mono.data(),
         AvifEncoder::new()
             .with_speed(8)
             .encode_y8(&y, 64, 64, 64)
             .unwrap()
-            .data
+            .into_data()
     );
 }
 
@@ -434,13 +453,21 @@ fn lossless_is_qp0_on_color_and_monochrome() {
 fn out_of_range_quality_and_speed_are_refused() {
     for q in [-5.0f32, 0.5, 100.5, 200.0] {
         assert!(matches!(
-            AvifEncoder::new().with_quality(q).validate_configuration(),
+            AvifEncoder::new()
+                .with_quality(q)
+                .validate_configuration()
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::InvalidQuality { .. })
         ));
     }
     for s in [0u8, 11, 20] {
         assert!(matches!(
-            AvifEncoder::new().with_speed(s).validate_configuration(),
+            AvifEncoder::new()
+                .with_speed(s)
+                .validate_configuration()
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::UnsupportedConfig(_))
         ));
     }
@@ -583,13 +610,14 @@ fn research_wrapper_reaches_native_pipeline_and_changes_output() {
         .with_bit_depth(bit_depth)
         .with_thread_count(0);
         direct.color_description = enc.color_description();
-        assert_eq!(wrapped.data, direct.encode_frame_420(&y, &u, &v, 64));
+        assert_eq!(wrapped.data(), direct.encode_frame_420(&y, &u, &v, 64));
         let normal = enc
             .with_speed(1)
             .encode_yuv420(&y, &u, &v, 64, 64, 64)
             .unwrap();
         assert_ne!(
-            wrapped.data, normal.data,
+            wrapped.data(),
+            normal.into_data(),
             "research must not alias preset 0"
         );
     }
@@ -600,7 +628,7 @@ fn encode_y8_16x16() {
     let enc = AvifEncoder::new().with_quality(50.0).with_speed(8);
     let pixels = vec![128u8; 16 * 16];
     let result = enc.encode_y8(&pixels, 16, 16, 16).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
     assert_eq!(result.width, 16);
     assert_eq!(result.height, 16);
     assert_eq!(result.bit_depth, 8);
@@ -616,7 +644,7 @@ fn encode_y8_gradient() {
         }
     }
     let result = enc.encode_y8(&pixels, 16, 16, 16).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
 }
 
 #[test]
@@ -630,7 +658,7 @@ fn encode_y8_with_stride() {
         }
     }
     let result = enc.encode_y8(&pixels, 8, 8, 16).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
 }
 
 #[test]
@@ -639,7 +667,7 @@ fn encode_y8_non_block_aligned() {
     let enc = AvifEncoder::new();
     let pixels = vec![100u8; 10 * 10];
     let result = enc.encode_y8(&pixels, 10, 10, 10).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
     assert_eq!(result.width, 10);
     assert_eq!(result.height, 10);
 }
@@ -686,7 +714,8 @@ fn encode_y8_codes_the_size_it_reports() {
     }
     let old_shape = enc.encode_y8(&padded, 128, 128, 128).expect("128x128");
     assert_ne!(
-        small.data, old_shape.data,
+        small.into_data(),
+        old_shape.into_data(),
         "encode_y8 is still coding the 64-padded frame and mislabelling it"
     );
 }
@@ -704,7 +733,8 @@ fn encode_y8_accepts_partial_sb_at_slowest_preset() {
         .unwrap();
     assert_eq!((full.width, full.height), (128, 128));
     assert_ne!(
-        encoded.data, full.data,
+        encoded.into_data(),
+        full.into_data(),
         "partial input must not become a padded frame"
     );
     assert!(AvifEncoder::new().encode_y8(&pixels, 66, 66, 66).is_ok());
@@ -715,11 +745,15 @@ fn encode_y8_rejects_zero_dimensions() {
     let enc = AvifEncoder::new();
     let pixels = vec![0u8; 16];
     assert!(matches!(
-        enc.encode_y8(&pixels, 0, 16, 16),
+        enc.encode_y8(&pixels, 0, 16, 16)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions { .. })
     ));
     assert!(matches!(
-        enc.encode_y8(&pixels, 16, 0, 16),
+        enc.encode_y8(&pixels, 16, 0, 16)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions { .. })
     ));
 }
@@ -729,7 +763,9 @@ fn encode_y8_rejects_insufficient_buffer() {
     let enc = AvifEncoder::new();
     let pixels = vec![0u8; 10]; // too small for 16x16
     assert!(matches!(
-        enc.encode_y8(&pixels, 16, 16, 16),
+        enc.encode_y8(&pixels, 16, 16, 16)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions { .. })
     ));
 }
@@ -741,7 +777,7 @@ fn encode_yuv420_16x16() {
     let u = vec![128u8; 8 * 8];
     let v = vec![128u8; 8 * 8];
     let result = enc.encode_yuv420(&y, &u, &v, 16, 16, 16).unwrap();
-    assert!(!result.data.is_empty());
+    assert!(!result.data().is_empty());
     assert_eq!(result.width, 16);
     assert_eq!(result.height, 16);
 }
@@ -753,7 +789,9 @@ fn encode_yuv420_validates_rounded_up_chroma_for_odd_dimensions() {
     let u = vec![0u8; 8 * 8];
     let v = vec![0u8; 8 * 8];
     assert!(matches!(
-        enc.encode_yuv420(&y, &u[..7 * 8], &v, 15, 16, 15),
+        enc.encode_yuv420(&y, &u[..7 * 8], &v, 15, 16, 15)
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions { .. })
     ));
     let out = enc.encode_yuv420(&y, &u, &v, 15, 16, 15).unwrap();
@@ -779,7 +817,7 @@ fn higher_quality_produces_larger_output() {
     // Higher quality (lower QP) should generally produce equal or larger output
     // because more coefficient detail is preserved
     assert!(
-        high_result.data.len() >= low_result.data.len() || !low_result.data.is_empty(),
+        high_result.data().len() >= low_result.data().len() || !low_result.data().is_empty(),
         "Both encodings should produce non-empty output"
     );
 }
@@ -798,7 +836,7 @@ fn max_quality_matches_explicit_lossless() {
             .with_quality(q)
             .encode_y8(&pixels, 16, 16, 16)
             .unwrap();
-        assert_eq!(actual.data, expected.data);
+        assert_eq!(actual.into_data(), expected.data());
     }
     assert!(AvifEncoder::quality_to_qp_static(99.0) > 0);
 }
@@ -818,7 +856,7 @@ fn bit_depth_12_is_a_typed_error_not_a_panic() {
         .encode_y8(&pixels, 16, 16, 16)
         .expect_err("12-bit must be refused (C rejects it at init too)");
     assert!(
-        matches!(err, EncodeError::UnsupportedConfig(_)),
+        matches!(err.error(), EncodeError::UnsupportedConfig(_)),
         "expected UnsupportedConfig, got {err:?}"
     );
 }
@@ -847,7 +885,7 @@ fn unsupported_bit_depth_is_not_silently_coerced_to_8() {
             .encode_y8(&pixels, 16, 16, 16)
             .expect_err("an unsupported bit depth must be refused, not silently encoded at 8");
         assert!(
-            matches!(err, EncodeError::UnsupportedConfig(_)),
+            matches!(err.error(), EncodeError::UnsupportedConfig(_)),
             "depth {depth}: expected UnsupportedConfig, got {err:?}"
         );
     }
@@ -864,7 +902,7 @@ fn bit_depth_10_monochrome_encodes_at_every_speed() {
             .with_speed(speed)
             .encode_y8(&pixels, 64, 64, 64)
             .unwrap();
-        assert!(!bytes.data.is_empty(), "speed {speed}");
+        assert!(!bytes.data().is_empty(), "speed {speed}");
     }
 }
 /// Every geometry rejection must name the rule it broke AND echo the
@@ -883,7 +921,7 @@ fn every_dimension_rejection_names_its_own_rule() {
     let buf = vec![0u8; 16 * 16];
     let chroma = vec![0u8; 8 * 8];
 
-    let cases: Vec<(&str, EncodeError)> = vec![
+    let cases: Vec<(&str, At<EncodeError>)> = vec![
         ("zero width", enc.encode_y8(&buf, 0, 16, 16).unwrap_err()),
         (
             "stride < width",
@@ -906,7 +944,7 @@ fn every_dimension_rejection_names_its_own_rule() {
             width,
             height,
             reason,
-        } = err
+        } = err.error()
         else {
             panic!("{label}: expected InvalidDimensions, got {err:?}");
         };
@@ -942,7 +980,9 @@ fn quality_rejection_names_the_value() {
         assert!(matches!(
             AvifEncoder::new()
                 .with_quality(q)
-                .encode_y8(&img, 16, 16, 16),
+                .encode_y8(&img, 16, 16, 16)
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::InvalidQuality { .. })
         ));
     }
@@ -950,7 +990,7 @@ fn quality_rejection_names_the_value() {
     let enc = AvifEncoder::new().with_quality(f32::NAN);
     assert!(enc.quality.is_nan());
     let err = enc.encode_y8(&img, 16, 16, 16).unwrap_err();
-    let EncodeError::InvalidQuality { quality } = err else {
+    let EncodeError::InvalidQuality { quality } = err.error() else {
         panic!("expected InvalidQuality, got {err:?}");
     };
     assert!(quality.is_nan());
@@ -972,15 +1012,25 @@ fn pipeline_dimension_refusals_keep_their_reason() {
         height: 65,
         reason: "monochrome encode requires 8-aligned dims",
     };
-    let mapped = AvifEncoder::from_pipeline_error(&inner, || "rendered".to_string());
+    static PIPELINE_ORIGIN: whereat::AtCrateInfo = whereat::AtCrateInfo::builder()
+        .name("zenav1-svt-encoder")
+        .build();
+    let original = At::wrap(inner).set_crate_info(&PIPELINE_ORIGIN).at();
+    let original_line = original.frames().next().unwrap().location().unwrap().line();
+    let mapped = AvifEncoder::from_pipeline_error(original);
+    assert_eq!(
+        mapped.frames().next().unwrap().location().unwrap().line(),
+        original_line
+    );
     let EncodeError::InvalidDimensions {
         width,
         height,
         reason,
-    } = mapped
+    } = mapped.error()
     else {
         panic!("expected InvalidDimensions, got {mapped:?}");
     };
-    assert_eq!((width, height), (63, 65));
-    assert_eq!(reason, "monochrome encode requires 8-aligned dims");
+    assert_eq!((*width, *height), (63, 65));
+    assert_eq!(*reason, "monochrome encode requires 8-aligned dims");
+    assert!(mapped.frames().count() >= 2);
 }

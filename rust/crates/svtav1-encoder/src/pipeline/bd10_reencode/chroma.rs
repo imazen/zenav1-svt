@@ -340,7 +340,7 @@ pub(in super::super) fn bd10_reencode_chroma(
         // resolved for this SB.
         let lambda = sb_lambda10.map_or(lambda, |m| u64::from(m[sb_idx].full_10bit));
         // Same per-SB `rdoq_ctrls->enabled` the luma pass applied.
-        let rdoq_level = if sb_enc_rdoq.map_or(true, |m| m[sb_idx]) {
+        let rdoq_level = if sb_enc_rdoq.is_none_or(|m| m[sb_idx]) {
             rdoq_level
         } else {
             0

@@ -63,7 +63,7 @@ fn gen_planes(w: usize, h: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (y, u, v)
 }
 
-fn build(w: usize, h: usize, preset: u8, qp: u8) -> EncodePipeline {
+fn build(w: usize, h: usize, preset: u8, qp: u8) -> EncodePipeline<'static> {
     let rc = RcConfig {
         mode: RcMode::Cqp,
         qp,

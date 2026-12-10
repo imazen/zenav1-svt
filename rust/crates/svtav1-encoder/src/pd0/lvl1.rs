@@ -129,7 +129,7 @@ impl<'a> Pd0Ctx<'a> {
             abs_x,
             abs_y,
             &pred,
-            Some((&above, &left, has_above, has_left)),
+            Some((above, left, has_above, has_left)),
         );
         self.scratch.pred = pred;
         cost

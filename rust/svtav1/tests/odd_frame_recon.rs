@@ -9,7 +9,7 @@ use svtav1_encoder::{
 
 #[test]
 fn pristine_and_hybrid_chroma_reference_matches_c() {
-    use svtav1::avif::{AvifEncoder, NativePreset, SvtReference};
+    use zenav1_svt::avif::{AvifEncoder, NativePreset, SvtReference};
     // Before the reference-specific presort, both selections emitted the
     // hybrid's 71-byte bd8 p0 stream instead of pristine C's 72-byte stream.
     // The native10 p0 witnesses have equal lengths but different bytes.
@@ -91,7 +91,7 @@ fn pristine_and_hybrid_chroma_reference_matches_c() {
                 encoder
                     .encode_yuv420(&raw8[..4096], &raw8[4096..5120], &raw8[5120..], 64, 64, 64)
                     .unwrap()
-                    .data,
+                    .into_data(),
                 golden
             );
         }
@@ -102,7 +102,7 @@ fn pristine_and_hybrid_chroma_reference_matches_c() {
     let gray = [128u8; 64 * 64];
     assert!(
         AvifEncoder::new()
-            .with_policy(svtav1::avif::EncodingPolicy::SvtParity(
+            .with_policy(zenav1_svt::avif::EncodingPolicy::SvtParity(
                 SvtReference::Mainline431
             ))
             .with_reference(SvtReference::Mainline431)
@@ -125,14 +125,14 @@ fn pristine_and_hybrid_chroma_reference_matches_c() {
     );
 }
 
-fn pipeline(w: usize, h: usize, preset: u8, quality: f32, depth: u8) -> EncodePipeline {
+fn pipeline(w: usize, h: usize, preset: u8, quality: f32, depth: u8) -> EncodePipeline<'static> {
     EncodePipeline::new(
         w as u32,
         h as u32,
         preset,
         RcConfig {
             mode: RcMode::Cqp,
-            qp: svtav1::avif::AvifEncoder::quality_to_qp_static(quality),
+            qp: zenav1_svt::avif::AvifEncoder::quality_to_qp_static(quality),
             ..RcConfig::default()
         },
         0,
@@ -188,6 +188,60 @@ fn decode_eq(name: &str, obu: &[u8], expected: &[u8]) {
         dir.display()
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ratchet_random_access_recon_preserves_directional_edges() {
+    // The overwritten left-neighbour mode at (88, 8) left 827 luma
+    // differences in the keyframe and drifted through all five displays.
+    use svtav1_encoder::{
+        hdr_mode::{HdrForkConfig, SvtHdrMode},
+        port_picstruct::{HIERARCHICAL_LEVELS_AUTO, PredStructure},
+    };
+    use zenav1_svt::avif::{NativePreset, SvtReference};
+
+    const SIDE: usize = 128;
+    const FRAMES: usize = 5;
+    let y: Vec<u8> = (0..SIDE * SIDE)
+        .map(|i| ((i / SIDE * 255 / SIDE) ^ ((i % SIDE * 3) & 0x3f)) as u8)
+        .collect();
+    let uv = [128; SIDE * SIDE / 4];
+    let mut pipeline = EncodePipeline::new_with_preset(
+        SIDE as u32,
+        SIDE as u32,
+        NativePreset::new(2).unwrap(),
+        RcConfig {
+            mode: RcMode::Cqp,
+            qp: 20,
+            ..RcConfig::default()
+        },
+        HIERARCHICAL_LEVELS_AUTO,
+        64,
+    )
+    .with_chroma_420(true)
+    .with_pred_structure(PredStructure::RandomAccess)
+    .with_recon_output(true);
+    pipeline.reference = SvtReference::Ratchet;
+    pipeline.hdr = HdrForkConfig::defaults_for(pipeline.reference, SvtHdrMode::HdrFork);
+
+    let mut stream = Vec::new();
+    for _ in 0..FRAMES {
+        stream.extend(pipeline.try_encode_frame_420(&y, &uv, &uv, SIDE).unwrap());
+    }
+    stream.extend(pipeline.try_flush().unwrap());
+
+    let mut recon: Vec<_> = pipeline.recon_frames.drain(..).collect();
+    recon.sort_by_key(|(display_order, _)| *display_order);
+    assert_eq!(recon.len(), FRAMES);
+    let expected: Vec<_> = recon
+        .iter()
+        .enumerate()
+        .flat_map(|(display, (order, planes))| {
+            assert_eq!(*order, display as u64);
+            crop(planes, SIDE, SIDE, SIDE)
+        })
+        .collect();
+    decode_eq("ratchet-ra-directional", &stream, &expected);
 }
 
 #[test]
@@ -564,7 +618,7 @@ fn lossless_monochrome_matches_source() {
 /// native u16 source precision is covered by the pipeline witnesses above.
 #[test]
 fn research_wrapper_partial_frame_matches_decoder() {
-    use svtav1::avif::{AvifEncoder, NativePreset};
+    use zenav1_svt::avif::{AvifEncoder, NativePreset};
     let (w, h) = (65usize, 67usize);
     let y: Vec<u8> = (0..w * h)
         .map(|i| ((i * 17 + i / w * 7) % 256) as u8)
@@ -579,7 +633,7 @@ fn research_wrapper_partial_frame_matches_decoder() {
         let obu = enc
             .encode_yuv420(&y, &u, &v, w as u32, h as u32, w as u32)
             .unwrap()
-            .data;
+            .into_data();
         let mut direct = EncodePipeline::new_with_preset(
             w as u32,
             h as u32,
@@ -595,7 +649,7 @@ fn research_wrapper_partial_frame_matches_decoder() {
         .with_bit_depth(depth)
         .with_chroma_420(true)
         .with_recon_output(true);
-        direct.color_description = svtav1::pipeline::ColorDescription {
+        direct.color_description = svtav1_encoder::entropy::obu::ColorDescription {
             color_primaries: 1,
             transfer_characteristics: 13,
             matrix_coefficients: 1,

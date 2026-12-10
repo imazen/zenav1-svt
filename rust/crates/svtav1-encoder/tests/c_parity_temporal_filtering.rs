@@ -661,7 +661,7 @@ fn estimate_noise_highbd_fp16_matches_c() {
                     // `num` falls under SMOOTH_THRESHOLD and C returns -65536.
                     _ => (0..n)
                         .map(|i| {
-                            if (i % stride as usize) % 2 == 0 {
+                            if (i % stride as usize).is_multiple_of(2) {
                                 0
                             } else {
                                 mask

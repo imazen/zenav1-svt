@@ -691,12 +691,11 @@ fn validates_whole_monochrome_animation_before_encoding() {
     ];
     // Validate the whole submission, including an invalid second frame.
     assert!(matches!(
-        AvifEncoder::new().with_speed(2).encode_animation_mono(
-            &frames,
-            65,
-            67,
-            AnimationTiming { timescale: 1000 }
-        ),
+        AvifEncoder::new()
+            .with_speed(2)
+            .encode_animation_mono(&frames, 65, 67, AnimationTiming { timescale: 1000 })
+            .as_ref()
+            .map_err(|error| error.error()),
         Err(EncodeError::InvalidDimensions {
             width: 65,
             height: 67,
@@ -731,13 +730,16 @@ fn validates_crop_before_encoding() {
             ..AnimationOptions::default()
         };
         assert!(matches!(
-            AvifEncoder::new().encode_animation_yuv420_with_options(
-                &frames,
-                64,
-                80,
-                AnimationTiming { timescale: 1000 },
-                &options
-            ),
+            AvifEncoder::new()
+                .encode_animation_yuv420_with_options(
+                    &frames,
+                    64,
+                    80,
+                    AnimationTiming { timescale: 1000 },
+                    &options
+                )
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::UnsupportedConfig(
                 "crop rectangle must be nonempty and within the image"
             ))
@@ -763,13 +765,16 @@ fn validates_orientation_before_encoding() {
             ..AnimationOptions::default()
         };
         assert!(matches!(
-            AvifEncoder::new().encode_animation_yuv420_with_options(
-                &frames,
-                64,
-                64,
-                AnimationTiming { timescale: 1000 },
-                &options
-            ),
+            AvifEncoder::new()
+                .encode_animation_yuv420_with_options(
+                    &frames,
+                    64,
+                    64,
+                    AnimationTiming { timescale: 1000 },
+                    &options
+                )
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::UnsupportedConfig(
                 "rotation must be 0..=3 and mirror axis must be 0..=1"
             ))
@@ -794,13 +799,16 @@ fn validates_pixel_aspect_ratio_before_encoding() {
             ..AnimationOptions::default()
         };
         assert!(matches!(
-            AvifEncoder::new().encode_animation_yuv420_with_options(
-                &frames,
-                64,
-                64,
-                AnimationTiming { timescale: 1000 },
-                &options
-            ),
+            AvifEncoder::new()
+                .encode_animation_yuv420_with_options(
+                    &frames,
+                    64,
+                    64,
+                    AnimationTiming { timescale: 1000 },
+                    &options
+                )
+                .as_ref()
+                .map_err(|error| error.error()),
             Err(EncodeError::UnsupportedConfig(
                 "AVIF pixel aspect ratio must be positive and 1:1"
             ))
@@ -847,5 +855,7 @@ fn animation_refuses_444_setting_instead_of_coding_420_silently() {
     let error = encoder
         .encode_animation_yuv420(&frames, 8, 8, AnimationTiming { timescale: 1000 })
         .unwrap_err();
-    assert!(matches!(error, EncodeError::UnsupportedConfig(reason) if reason.contains("4:4:4")));
+    assert!(
+        matches!(error.error(), EncodeError::UnsupportedConfig(reason) if reason.contains("4:4:4"))
+    );
 }

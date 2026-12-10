@@ -152,6 +152,7 @@ pub(crate) const INTER_TXT_DIR: usize = 13;
 ///   * `pred_mode >= NEARESTMV` — `optimize_b`'s `is_inter` (the
 ///     `plane_rd_mult[..][is_inter]` axis) and the `cost_coeffs_txb`
 ///     tx-type rate (`rd_cost.c:393`) — does NOT (IBC mode is DC_PRED).
+///
 /// `IBC_TXT_DIR` carries the second distinction; [`inter_txt_dir`] is the
 /// first.
 pub(crate) const IBC_TXT_DIR: usize = 14;
@@ -1295,7 +1296,7 @@ impl FunnelCfg {
             // applies restamp; MRS additionally restamps txt. Keeping the
             // research presets out of this arm used to drop them into the
             // eff-M9 catch-all below.
-            -3 | -2 | -1 | 0 => FunnelCfg {
+            -3..=0 => FunnelCfg {
                 mode_end: 12,
                 angular_level: 1,
                 nic_num: (20, 20, 20),

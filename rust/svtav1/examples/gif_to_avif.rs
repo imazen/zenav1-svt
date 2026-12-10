@@ -10,7 +10,7 @@
 //! Decoding is `zengif` (pure Rust, `#![forbid(unsafe_code)]`, full disposal /
 //! transparency / timing support); encoding and muxing are this crate.
 
-use svtav1::{avif::AvifEncoder, rgba::RgbaFrame};
+use zenav1_svt::{avif::AvifEncoder, rgba::RgbaFrame};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
