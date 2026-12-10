@@ -290,3 +290,130 @@ fn packed_still_polls_borrowed_stop_during_conversion() {
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 9);
 }
+
+#[test]
+fn animation_uses_color_only_tools_on_color_and_checks_policy() {
+    use zenav1_svt::avif::animation::{AnimationOptions, Keyframes, MonochromeAnimationFrame};
+    use zenav1_svt::avif::{EncodingPolicy, ForkConfig, SvtReference, SvtTune};
+
+    let (w, h) = (16, 16);
+    let (y, u, v) = planes(w, h, 0);
+    let alpha = vec![180; w * h];
+    let timing = AnimationTiming { timescale: 1000 };
+    let frame = AnimationFrame {
+        y: &y,
+        u: &u,
+        v: &v,
+        y_stride: w,
+        alpha: Some(&alpha),
+        duration: 126,
+    };
+    let frames = [frame];
+    let mut noise = ForkConfig::default();
+    noise.noise_strength = Some(30);
+    let encoder = AvifEncoder::new().with_speed(10);
+    for encoder in [
+        encoder.clone().with_tune(SvtTune::Vmaf),
+        encoder
+            .clone()
+            .with_reference(SvtReference::Ratchet)
+            .with_fork(noise),
+    ] {
+        let file = encoder
+            .encode_animation_yuv420(&frames, w as u32, h as u32, timing)
+            .unwrap();
+        assert!(parse(&file).alpha_item.is_some());
+    }
+    let options = AnimationOptions::new().with_keyframes(Keyframes::EveryFrame);
+    let mono = MonochromeAnimationFrame {
+        y: &y,
+        y_stride: w,
+        alpha: None,
+        duration: 126,
+    };
+    assert!(
+        encoder
+            .clone()
+            .with_policy(EncodingPolicy::svt_parity())
+            .encode_animation_mono_with_options(&[mono], w as u32, h as u32, timing, &options)
+            .unwrap_err()
+            .to_string()
+            .contains("monochrome")
+    );
+    assert!(
+        encoder
+            .with_policy(EncodingPolicy::svt_parity())
+            .with_tune(SvtTune::Vmaf)
+            .encode_animation_yuv420(&frames, w as u32, h as u32, timing)
+            .unwrap_err()
+            .to_string()
+            .contains("SvtParity")
+    );
+}
+
+#[test]
+fn planar_siting_is_signaled_in_animation_codec_config() {
+    use zenav1_svt::avif::animation::{AnimationOptions, PlanarAnimationFrame};
+    use zenpixels::ChromaSiting;
+
+    let (w, h) = (16, 16);
+    let (y, u, v) = planes(w, h, 0);
+    let frame = AnimationFrame {
+        y: &y,
+        u: &u,
+        v: &v,
+        y_stride: w,
+        alpha: None,
+        duration: 126,
+    };
+    let view = frame.as_planar_view(w as u32, h as u32).unwrap();
+    let encoder = AvifEncoder::new().with_speed(10);
+    let timing = AnimationTiming { timescale: 1000 };
+    for (siting, code) in [(ChromaSiting::Left, 1), (ChromaSiting::TopLeft, 2)] {
+        let view = view.clone().with_chroma_siting(siting);
+        assert_ne!(
+            encoder.encode_planar(&view).unwrap().data(),
+            encoder
+                .encode_planar(&view.clone().with_chroma_siting(ChromaSiting::Unknown))
+                .unwrap()
+                .data()
+        );
+        let data = encoder
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view,
+                    duration: 126,
+                }],
+                timing,
+                &AnimationOptions::new(),
+            )
+            .unwrap();
+        let parser = zenavif_parse::AvifParser::from_bytes(&data).unwrap();
+        assert_eq!(parser.av1_config().unwrap().chroma_sample_position, code);
+    }
+    let centered = view.clone().with_chroma_siting(ChromaSiting::Center);
+    assert!(
+        encoder
+            .encode_planar(&centered)
+            .unwrap_err()
+            .to_string()
+            .contains("chroma siting")
+    );
+    let mixed = [
+        PlanarAnimationFrame {
+            view: view.clone().with_chroma_siting(ChromaSiting::Left),
+            duration: 126,
+        },
+        PlanarAnimationFrame {
+            view: view.with_chroma_siting(ChromaSiting::TopLeft),
+            duration: 126,
+        },
+    ];
+    assert!(
+        encoder
+            .encode_animation_planar(&mixed, timing, &AnimationOptions::new())
+            .unwrap_err()
+            .to_string()
+            .contains("same 4:2:0 chroma siting")
+    );
+}

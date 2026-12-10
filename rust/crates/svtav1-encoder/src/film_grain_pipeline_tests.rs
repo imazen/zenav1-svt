@@ -87,6 +87,8 @@ fn table_precedence_preserves_seed_and_skips_denoising() {
     p.film_grain = FilmGrainConfig::denoise(50)
         .with_table(supplied.clone())
         .with_denoise_apply(true);
+    #[cfg(feature = "__expert")]
+    assert_eq!(p.film_grain.table(), Some(&supplied));
     let mut plain = pipeline(8);
     plain.film_grain = plain.film_grain.with_table(supplied);
     assert_eq!(encode(&mut p, &s), encode(&mut plain, &s));

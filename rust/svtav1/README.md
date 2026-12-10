@@ -6,6 +6,9 @@ of the SVT-AV1 encoder.
 ## Features
 
 - **`default` (`["std", "avx512"]`)**: raw AV1 OBU encoding through `AvifEncoder`, with runtime SIMD dispatch.
+- **`std`**: compatibility flag. The facade uses the standard library even
+  with default features disabled. The supporting encoder and DSP crates can
+  build without it.
 - **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize` (currently pinned to `zenavif-serialize 0.2.0` via git until published to crates.io).
 - **`__expert`**: exposes the raw frame-by-frame pipeline without a semver stability guarantee.
 - **`zencodec`**: apply shared `EncodeParams` from zencodec 0.2 to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still.
@@ -33,6 +36,7 @@ For `zenpixels 0.6` planar stills, use `AvifEncoder::encode_planar(&view)`.
 It accepts monochrome, 8/10-bit 4:2:0, 8-bit 4:4:4, and 10-bit Ratchet
 4:4:4 with the corresponding encoder settings. Use full-range 4:4:4 and
 the identity matrix for planar RGB. Strided views borrow input planes.
+For 4:2:0, planar views can signal left or top-left chroma siting in AV1.
 Banded planes are packed before encoding. With `avif-container`, use
 `encode_rgba` for tight RGBA8 or `encode_pixels` for a packed view to write
 a complete AVIF still with optional lossless alpha. Use `encode_planar_with_stop`

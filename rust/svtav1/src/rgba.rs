@@ -309,8 +309,13 @@ impl AvifEncoder {
                 "packed AVIF requires 8-bit output and RGB conversion cannot be lossless",
             )));
         }
-        self.validate_configuration_for_input(width, height, input)?;
         let color = view.format().color();
+        let cicp = if monochrome {
+            mono_cicp(self.cicp(), color)
+        } else {
+            bt601_cicp(self.cicp(), color.to_cicp_lossy())
+        };
+        self.validate_still_input(width, height, input, cicp)?;
         let (encoded, alpha) = if monochrome {
             let packed;
             let (samples, stride) = if let Some(strided) = view.as_strided() {
@@ -336,7 +341,7 @@ impl AvifEncoder {
                 zenpixels::PlanarView::new(width, height, &[gray]).map_err(buffer_error)?;
             let encoded = self
                 .clone()
-                .with_cicp(mono_cicp(self.cicp(), color))
+                .with_cicp(cicp)
                 .encode_planar_with_stop(&planar, stop)?;
             (encoded, None)
         } else {
@@ -359,7 +364,7 @@ impl AvifEncoder {
             let planar = frame.as_planar_view(width, height)?;
             let encoded = self
                 .clone()
-                .with_cicp(bt601_cicp(self.cicp(), color.to_cicp_lossy()))
+                .with_cicp(cicp)
                 .encode_planar_with_stop(&planar, stop)?;
             let alpha = if let Some(samples) = &p.alpha {
                 let frame = MonochromeAnimationFrame {
@@ -454,7 +459,9 @@ impl AvifEncoder {
                 duration: f.duration_ms.max(1),
             })
             .collect();
-        self.encode_animation_yuv420(&anim, width, height, AnimationTiming { timescale: 1000 })
+        self.clone()
+            .with_cicp(bt601_cicp(self.cicp(), None))
+            .encode_animation_yuv420(&anim, width, height, AnimationTiming { timescale: 1000 })
     }
 
     /// Encode [`PixelAnimationFrame`]s (strided 8-bit `Rgb`, `Rgba`, `Bgr`,

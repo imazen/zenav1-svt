@@ -183,15 +183,6 @@ impl AvifEncoder {
         let (fidelity, point) = self.resolve_fidelity(requested_fidelity, policy, point)?;
         self.validate_configuration_for_input(image.width(), image.height(), input)
             .map_err(|error| EncodeParamsError::Codec(Box::new(error)))?;
-        if let Some(reason) = self
-            .color_description()
-            .av1_config_error(input == StillInputFormat::Yuv444)
-        {
-            return Err(EncodeParamsError::Codec(Box::new(
-                super::EncodeError::UnsupportedConfig(reason),
-            )));
-        }
-
         let preset = self.resolved_native_preset();
         let effective = match speed {
             Speed::Effort(_) => Effort::Fixed(f32::from(9 - preset.value()) / 10.0),

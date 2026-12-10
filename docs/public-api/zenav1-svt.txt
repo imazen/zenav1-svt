@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt.txt 159 lines (supported surface) | zenav1-svt.features.txt 103 added (features: avif-container,avx512,fallible-alloc,std,symtrace,unsafe_encoding,zencodec) | zenav1-svt.internal.txt 51 lines (15 hidden + 36 excluded-feature)
+# files: zenav1-svt.txt 159 lines (supported surface) | zenav1-svt.features.txt 103 added (features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec) | zenav1-svt.internal.txt 51 lines (15 hidden + 36 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary

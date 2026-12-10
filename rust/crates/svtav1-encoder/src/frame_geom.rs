@@ -27,6 +27,11 @@
 /// C MIN_BLOCK_SIZE (definitions.h:2034).
 pub const MIN_BLOCK_SIZE: usize = 8;
 
+/// AV1 sequence headers encode each dimension minus one in at most 16 bits.
+pub const fn av1_frame_size_fits(width: u32, height: u32) -> bool {
+    width != 0 && height != 0 && width <= 65536 && height <= 65536
+}
+
 /// Spec MiCols / MiRows (7.2.6 compute_image_size): `2 * ((px + 7) >> 3)`,
 /// the dimension in 4x4 units after rounding UP to 8 — equal for the TRUE and
 /// the ALIGNED dimension.

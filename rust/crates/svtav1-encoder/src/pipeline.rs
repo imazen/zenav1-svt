@@ -160,6 +160,13 @@ impl<'stop> EncodePipeline<'stop> {
                 reason,
             }));
         }
+        if !av1_frame_size_fits(self.upscaled_width, self.true_height) {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
+                width: self.upscaled_width,
+                height: self.true_height,
+                reason: "AV1 sequence header dimensions must be in 1..=65536",
+            }));
+        }
         self.validate_film_grain()?;
         // `decided` carries a random-access frame: its display-order POC and
         // the `PicParams` the mini-GOP window decision already produced
@@ -1181,6 +1188,12 @@ impl<'stop> EncodePipeline<'stop> {
         // it is REFUSED rather than encoded wrong (the pre-chunk-2 measurement
         // of what "encoded wrong" looked like: ssim2 -200..-1100 vs source).
         let coded_lossless = base_qindex == 0;
+        #[cfg(feature = "__expert")]
+        if coded_lossless && self.chroma_q_override.is_some_and(|q| q.u != 0 || q.v != 0) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "coded-lossless frames require zero chroma quantizer deltas",
+            )));
+        }
         if fmt == svtav1_types::chroma::ChromaFormat::Yuv444
             && self.bit_depth == 10
             && !(self.speed_config.preset <= 8 || coded_lossless)
@@ -1561,7 +1574,7 @@ impl<'stop> EncodePipeline<'stop> {
         // [SVT_HDR_MODE] photon-noise film grain (--noise*): synthesize
         // the table per frame; seed 7391 + 3381*frame (C resource_
         // coordination assign_film_grain_random_seed; zero is bumped).
-        let film_grain = if let Some(mut fg) = self.film_grain.table().cloned() {
+        let film_grain = if let Some(mut fg) = self.film_grain.supplied_table().cloned() {
             fg.apply_grain = true;
             fg.random_seed = self.film_grain_seed();
             Some(fg)
@@ -2301,6 +2314,8 @@ mod setup;
 mod entry;
 
 mod planar;
+pub use crate::frame_geom::av1_frame_size_fits;
+pub use planar::av1_chroma_sample_position;
 
 mod grain;
 

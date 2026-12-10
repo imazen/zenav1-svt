@@ -65,9 +65,9 @@ pub struct RcConfig {
     pub max_bitrate: u32,
     /// Buffer size in ms.
     pub buffer_size_ms: u32,
-    /// Framerate for bitrate calculations.
+    /// Finite, positive framerate for bitrate and sequence level calculations.
     pub framerate: f64,
-    /// Number of temporal layers.
+    /// Compatibility field. Set to 1 and use the GOP hierarchy for temporal layering.
     pub temporal_layers: u8,
     /// Adaptive-quantization mode, C's `--aq-mode`: 0 = off (CQP is a
     /// straight `quantizer_to_qindex[qp]` lookup), 2 = C's default TPL-gated

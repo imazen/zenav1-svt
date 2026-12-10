@@ -6,15 +6,15 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-encoder.txt 2387 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace,unchecked_entropy,unsafe_encoding) | zenav1-svt-encoder.internal.txt 144 lines (131 hidden + 27 excluded-feature)
+# files: zenav1-svt-encoder.txt 2389 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 145 lines (131 hidden + 28 excluded-feature)
 # arch-unique surface: aarch64 5 | x86_64 5
 
 ## summary
 #
 #   pub modules                                40
 #   pub types (struct/enum/trait/alias)       152
-#   pub consts/statics                        385
-#   free functions                            382
+#   pub consts/statics                        386
+#   free functions                            383
 #   inherent methods                          164
 #   struct fields                            1049
 #   enum variants                              68
@@ -24,10 +24,10 @@
 #   auto-trait exceptions                       8
 #
 # per-module pub lines:
-#   (root)                           23
-#   svtav1_encoder                 2248
+#   (root)                           24
+#   svtav1_encoder                 2249
 
-## items (2251 lines)
+## items (2253 lines)
 
 pub mod svtav1_encoder
 pub use svtav1_encoder::EncodeError
@@ -1270,6 +1270,8 @@ pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_borrowed_stop(self,
 pub struct svtav1_encoder::pipeline::OwnedMetadata
 pub svtav1_encoder::pipeline::OwnedMetadata::payload: alloc::vec::Vec<u8>
 pub svtav1_encoder::pipeline::OwnedMetadata::ty: svtav1_types::metadata::MetadataType
+pub fn svtav1_encoder::pipeline::av1_chroma_sample_position(zenpixels::sample::plane::ChromaSiting) -> core::result::Result<u8, &'static str>
+pub const fn svtav1_encoder::pipeline::av1_frame_size_fits(u32, u32) -> bool
 pub mod svtav1_encoder::port_picstruct
 pub use svtav1_encoder::port_picstruct::ALTREF2_FRAME
 pub use svtav1_encoder::port_picstruct::ALTREF_FRAME

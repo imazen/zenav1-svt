@@ -8,6 +8,17 @@ use super::*;
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{BitPacking, PlanarView, PlaneRole, PlaneView, SampleType};
 
+/// Map declared 4:2:0 sample locations to AV1 sequence header codes.
+pub fn av1_chroma_sample_position(siting: zenpixels::ChromaSiting) -> Result<u8, &'static str> {
+    use zenpixels::ChromaSiting;
+    match siting {
+        ChromaSiting::Unknown => Ok(0),
+        ChromaSiting::Left => Ok(1),
+        ChromaSiting::TopLeft => Ok(2),
+        _ => Err("AV1 cannot signal the declared 4:2:0 chroma siting"),
+    }
+}
+
 /// Resolved role layout of a validated [`PlanarView`].
 enum PlaneKind<'a> {
     /// Single-plane monochrome (`PlaneRole::Y`).
@@ -200,6 +211,7 @@ impl EncodePipeline<'_> {
     /// The pipeline's configured CICP applies to the whole sequence. Set it
     /// with [`Self::with_cicp`] before submitting the first frame. Strided
     /// planes are borrowed and banded planes are packed before encoding.
+    /// A declared 4:2:0 chroma siting must match [`Self::with_chroma_sample_position`].
     ///
     /// Supports:
     /// - 1 plane (`PlaneRole::Y`) when the pipeline is configured for monochrome;
@@ -254,6 +266,17 @@ impl EncodePipeline<'_> {
                 }
             }
             PlaneKind::Ycbcr { y, u, v, format } => {
+                if format == ChromaFormat::Yuv420
+                    && view.chroma_siting() != zenpixels::ChromaSiting::Unknown
+                {
+                    let declared = av1_chroma_sample_position(view.chroma_siting())
+                        .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
+                    if self.chroma_sample_position != declared {
+                        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                            "PlanarView chroma siting must match the configured sequence sample position",
+                        )));
+                    }
+                }
                 let configured = self.chroma_format.unwrap_or(ChromaFormat::Yuv400);
                 if configured != format {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(

@@ -86,7 +86,13 @@ impl FilmGrainConfig {
         self.ignore_ref
     }
 
-    pub(crate) fn table(&self) -> Option<&FilmGrainParams> {
+    /// Borrow an explicitly supplied AV1 grain model for replay or fingerprinting.
+    #[cfg(feature = "__expert")]
+    pub fn table(&self) -> Option<&FilmGrainParams> {
+        self.supplied_table()
+    }
+
+    pub(crate) fn supplied_table(&self) -> Option<&FilmGrainParams> {
         self.table.as_ref()
     }
 

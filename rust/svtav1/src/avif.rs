@@ -218,8 +218,7 @@ pub enum EncodeError {
     #[cfg(feature = "zencodec")]
     Params(zencodec::encode::EncodeParamsError),
     /// A builder knob was set that this encoder records but does not consume,
-    /// where ignoring it would silently emit output the caller did not ask for
-    /// (see `AvifEncoder::validate_inert_knobs`).
+    /// where ignoring it would silently emit output the caller did not ask for.
     UnsupportedConfig(&'static str),
     /// A borrowed or owned cooperative stop fired during the call. The payload keeps
     /// `TimedOut` distinguishable from an explicit `Cancelled` — the
@@ -396,8 +395,8 @@ impl AvifEncoder {
     ///
     /// Repeated calls append entries in call order. HDR CLL and HDR MDCV are
     /// emitted after the sequence header on a key frame; ITU-T T.35 is emitted
-    /// before a shown frame header. Payload bytes are carried verbatim and are
-    /// not interpreted by the encoder.
+    /// before a shown frame header. Payload bytes are carried verbatim.
+    /// Validation refuses empty payloads and types without a packetization path.
     pub fn with_metadata(mut self, ty: MetadataType, payload: impl Into<Vec<u8>>) -> Self {
         self.metadata.push(svtav1_encoder::pipeline::OwnedMetadata {
             ty,
@@ -613,8 +612,7 @@ impl AvifEncoder {
 
     /// Set the bit depth. **8 and 10 are the only encodable depths**; every
     /// other value is recorded verbatim here and refused as a typed
-    /// [`EncodeError::UnsupportedConfig`] at encode time by
-    /// `validate_inert_knobs` — the same place 12 has always been refused.
+    /// [`EncodeError::UnsupportedConfig`] when the encoder is validated or used.
     ///
     /// This deliberately does NOT coerce. It used to map every depth but
     /// 10/12 to `8` silently, so `with_bit_depth(9)` (a typo) or
@@ -1128,6 +1126,9 @@ impl AvifEncoder {
     /// `view.matrix_coefficients()` is `Some`, and overrides `full_range` when
     /// `view.effective_range()` is `Some`.
     ///
+    /// For 4:2:0, the view's Unknown, Left or TopLeft siting is written to AV1.
+    /// Other declared sample positions have no AV1 code.
+    ///
     /// Alpha planes (`PlaneRole::Alpha`) are refused cleanly because this returns
     /// a single raw AV1 OBU bitstream without a container (use
     /// `AvifEncoder::encode_animation_planar` when `avif-container` is enabled).
@@ -1195,13 +1196,19 @@ impl AvifEncoder {
 
         let width = view.width();
         let height = view.height();
-        self.validate_configuration_for_input(width, height, input_format)?;
-
         let cicp = self.effective_cicp_for_planar(view);
+        self.validate_still_input(width, height, input_format, cicp)?;
+        let chroma_sample_position = if chroma_format == ChromaFormat::Yuv420 {
+            svtav1_encoder::pipeline::av1_chroma_sample_position(view.chroma_siting())
+                .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?
+        } else {
+            0
+        };
 
         let mut pipeline = self
             .build_pipeline(width, height)
             .with_borrowed_stop(stop)
+            .with_chroma_sample_position(chroma_sample_position)
             .with_cicp(cicp)
             .with_chroma_format(match chroma_format {
                 ChromaFormat::Yuv400 => None,
@@ -1256,6 +1263,13 @@ impl AvifEncoder {
                 width,
                 height,
                 reason: "width and height must both be non-zero",
+            }));
+        }
+        if !svtav1_encoder::pipeline::av1_frame_size_fits(width, height) {
+            return Err(whereat::at!(EncodeError::InvalidDimensions {
+                width,
+                height,
+                reason: "AV1 sequence headers support at most 65536 pixels per axis",
             }));
         }
         if stride < width {
@@ -1338,32 +1352,57 @@ impl AvifEncoder {
             .at_crate(crate::at_crate_info())
     }
 
-    /// Query still-image configuration support without encoding or allocating
-    /// image planes. Uses the same format and quality checks as encoding.
-    /// Source dimensions, strides and buffer lengths are validated separately.
-    /// Check the exact entry point without allocating source or pipeline buffers.
-    /// Bit depth and tools are taken from this encoder's configuration.
+    /// Check the requested still format, geometry and encoder color signaling
+    /// without allocating image planes. A planar view can supply its own CICP.
     pub fn validate_configuration_for_input(
         &self,
         width: u32,
         height: u32,
         format: StillInputFormat,
     ) -> Result<(), At<EncodeError>> {
+        self.validate_still_input(width, height, format, self.cicp())
+    }
+
+    pub(crate) fn validate_still_input(
+        &self,
+        width: u32,
+        height: u32,
+        format: StillInputFormat,
+        cicp: zenpixels::Cicp,
+    ) -> Result<(), At<EncodeError>> {
         self.validate_configuration()?;
-        // The same overflow/geometry guard used by actual raw-plane entry points.
         self.validate_dimensions(usize::MAX, width, height, width)?;
-        if format != StillInputFormat::Monochrome
-            && (format == StillInputFormat::Yuv444)
-                != (self.chroma_subsampling == ChromaSubsampling::Yuv444)
-        {
+        self.validate_input_format(format, true)?;
+        self.validate_color(format, cicp)
+    }
+
+    fn validate_color(
+        &self,
+        format: StillInputFormat,
+        cicp: zenpixels::Cicp,
+    ) -> Result<(), At<EncodeError>> {
+        let color = svtav1_encoder::entropy::obu::ColorDescription::from(cicp);
+        if let Some(why) = color.av1_config_error(format == StillInputFormat::Yuv444) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
+        }
+        Ok(())
+    }
+
+    fn validate_input_format(
+        &self,
+        format: StillInputFormat,
+        all_intra: bool,
+    ) -> Result<(), At<EncodeError>> {
+        let configured = match self.chroma_subsampling {
+            ChromaSubsampling::Yuv420 => StillInputFormat::Yuv420,
+            ChromaSubsampling::Yuv444 => StillInputFormat::Yuv444,
+        };
+        if format != StillInputFormat::Monochrome && format != configured {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "raw input format must match the configured chroma subsampling",
             )));
         }
         if format == StillInputFormat::Monochrome {
-            // Monochrome is a Rust extension with no C claim; the reference
-            // still selects which C decisions its shared parts follow. Only
-            // the parity policy, which promises C's envelope, refuses it.
             if matches!(self.policy, Some(EncodingPolicy::SvtParity(_))) {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension",
@@ -1375,23 +1414,34 @@ impl AvifEncoder {
                      monochrome and all-intra tune 5, enc_settings.c:656) [C: rejects]",
                 )));
             }
-            if self.film_grain.enabled() {
+            if self.film_grain.enabled() || self.resolved_hdr().noise_strength > 0 {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "C film grain requires 8/10-bit 4:2:0",
                 )));
             }
-            self.enhancements
-                .validate(
-                    self.resolved_native_preset().value(),
-                    true,
-                    false,
-                    self.bit_depth,
-                )
-                .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
+            #[cfg(feature = "__expert")]
+            if self.chroma_q_override.is_some() {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "a monochrome still has no chroma quantizer to override",
+                )));
+            }
         }
-        Ok(())
+        if !all_intra && self.resolved_native_preset().value() < -1 {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "native research presets -3/-2 require all-intra encoding",
+            )));
+        }
+        self.enhancements
+            .validate(
+                self.resolved_native_preset().value(),
+                all_intra,
+                format == StillInputFormat::Yuv420,
+                self.bit_depth,
+            )
+            .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))
     }
 
+    /// Validate the encoder settings for its configured color format.
     pub fn validate_configuration(&self) -> Result<(), At<EncodeError>> {
         if let Some(EncodingPolicy::SvtParity(reference)) = self.policy {
             if self.reference != reference {
@@ -1402,6 +1452,12 @@ impl AvifEncoder {
             if !self.enhancements.is_empty() {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "SvtParity forbids Zen enhancements",
+                )));
+            }
+            #[cfg(feature = "__expert")]
+            if self.chroma_q_override.is_some() {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "SvtParity forbids custom chroma quantizer deltas",
                 )));
             }
             if self.tune == SvtTune::Vmaf {
@@ -1419,9 +1475,9 @@ impl AvifEncoder {
         self.validate_quality()?;
         svtav1_encoder::film_grain_config::validate_config(&self.film_grain)
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
-        // The same resolved config the encode will use.
+        let hdr = self.resolved_hdr();
         self.reference
-            .validate_hdr_config(&self.resolved_hdr())
+            .validate_hdr_config(&hdr)
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
         if self.reference == SvtReference::Mainline431 && self.resolved_native_preset().value() < -1
         {
@@ -1438,7 +1494,7 @@ impl AvifEncoder {
                 self.bit_depth,
             )
             .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?;
-        self.validate_inert_knobs(true)
+        self.validate_avif_tools(&hdr)
     }
 
     /// Validate quality range.
@@ -1460,28 +1516,52 @@ impl AvifEncoder {
         Ok(())
     }
 
-    /// Reject the configurations this encoder cannot honour, where ignoring
-    /// them would silently emit output the caller did not ask for.
-    ///
-    /// As of issue #9 item 7 the recorded-and-ignored knobs are gone:
-    /// `with_qm` and `with_variance_boost` are wired to the real pipeline
-    /// settings, and `with_trellis` / `with_vaq` / `with_seg_boost` /
-    /// `with_still_image_tuning` were removed (they had no counterpart in
-    /// the pipeline or in C — SVT-AV1 has no trellis or seg-boost knob, and
-    /// this encoder is unconditionally still-image: one KEY frame, temporal
-    /// tools forced off for all-intra exactly as C does).
-    ///
-    /// `with_num_threads` is the partial exception (issue #24): it is live
-    /// only because `Some(n > 1)` derives a tile grid — a byte-changing,
-    /// opt-in behavior, documented on the knob. `None`/`Some(0)`/`Some(1)`
-    /// affect execution solely where frame geometry already forces tiles.
-    ///
-    /// Format-independent checks; capability guards remain in the pipeline.
-    fn validate_inert_knobs(&self, _chroma_420: bool) -> Result<(), At<EncodeError>> {
+    fn validate_avif_tools(
+        &self,
+        hdr: &svtav1_encoder::hdr_mode::HdrForkConfig,
+    ) -> Result<(), At<EncodeError>> {
         if !matches!(self.bit_depth, 8 | 10) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init)",
             )));
+        }
+        let defaults = svtav1_encoder::hdr_mode::HdrForkConfig::defaults_for(
+            self.reference,
+            self.implied_hdr_mode(),
+        );
+        if hdr.tf_strength != defaults.tf_strength || hdr.kf_tf_strength != defaults.kf_tf_strength
+        {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "temporal filter strength overrides require the random-access pipeline",
+            )));
+        }
+        if self.metadata.iter().any(|md| md.payload.is_empty()) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "AV1 metadata payload must not be empty",
+            )));
+        }
+        if self.metadata.iter().any(|md| {
+            !matches!(
+                md.ty,
+                MetadataType::HdrCll | MetadataType::HdrMdcv | MetadataType::ItutT35
+            )
+        }) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "AV1 metadata encoding supports HDR CLL, HDR MDCV and ITU-T T.35 only",
+            )));
+        }
+        if self.resolved_qp() == 0 {
+            if self.film_grain.enabled() || hdr.noise_strength > 0 || self.tune == SvtTune::Vmaf {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "lossless stills and animations require film grain, photon noise and VMAF preprocessing to be disabled",
+                )));
+            }
+            #[cfg(feature = "__expert")]
+            if self.chroma_q_override.is_some_and(|q| q.u != 0 || q.v != 0) {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "lossless stills and animations require zero chroma quantizer deltas",
+                )));
+            }
         }
         if self.chroma_subsampling == ChromaSubsampling::Yuv444 {
             if matches!(
@@ -1492,19 +1572,16 @@ impl AvifEncoder {
                     "SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen",
                 )));
             }
-            if self.bit_depth == 10 {
-                let hdr = self.resolved_hdr();
-                let preset = self.resolved_native_preset().value();
-                if self.reference != SvtReference::Ratchet
+            if self.bit_depth == 10
+                && (self.reference != SvtReference::Ratchet
                     || hdr.hbd_mds == 0
-                    || (preset > 8 && !self.lossless)
-                {
-                    return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                        "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless",
-                    )));
-                }
+                    || (self.resolved_native_preset().value() > 8 && self.resolved_qp() != 0))
+            {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless",
+                )));
             }
-            if self.film_grain.enabled() {
+            if self.film_grain.enabled() || hdr.noise_strength > 0 {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "C film grain requires 8/10-bit 4:2:0",
                 )));

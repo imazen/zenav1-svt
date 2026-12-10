@@ -77,8 +77,9 @@ default = ["std", "avx512"]
 avx512 = ["zenav1-svt-dsp/avx512", "zenav1-svt-encoder/avx512"]
 avif-container = ["dep:zenavif-serialize"]
 zencodec = ["dep:zencodec"]
+# The facade and its threading path always use std. Keep this feature as
+# a compatibility alias; disabling default features omits the AVX-512 tier.
 std = ["zenpixels/std"]
-unsafe_encoding = ["zenav1-svt-encoder/unsafe_encoding"]
 # Per-symbol arithmetic-coder trace on stderr (identity harness:
 # tools/identity_diff.sh diffs it against the wrapped C library's trace).
 symtrace = ["zenav1-svt-encoder/symtrace"]

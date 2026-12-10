@@ -50,7 +50,7 @@ impl EncodePipeline<'_> {
         // picture than the one that gets coded. A supplied grain table or the
         // HDR-fork noise path never denoises (same early-out
         // `prepare_film_grain` takes), so they stay allowed.
-        let denoise_would_run = self.film_grain.table().is_none()
+        let denoise_would_run = self.film_grain.supplied_table().is_none()
             && !(self.hdr.is_fork() && self.hdr.noise_strength > 0)
             && self.film_grain.strength() > 0;
         if denoise_would_run && self.bit_depth == 10 && self.superres_denom.is_some() {
@@ -78,7 +78,7 @@ impl EncodePipeline<'_> {
         y_stride: usize,
         chroma: StridedChroma<'_>,
     ) -> EncodeResult<Option<([Vec<u8>; 3], usize)>> {
-        if self.film_grain.table().is_some()
+        if self.film_grain.supplied_table().is_some()
             || (self.hdr.is_fork() && self.hdr.noise_strength > 0)
             || self.film_grain.strength() == 0
         {

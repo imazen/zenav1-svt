@@ -243,8 +243,26 @@ impl EncodePipeline<'_> {
                  [C: accepts]",
             );
         }
+        if self.hdr.luminance_qp_bias != 0
+            && self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
+        {
+            return Some("luminance_qp_bias requires the random-access pipeline");
+        }
         if !matches!(self.hdr.max_tx_size, 32 | 64) {
             return Some("max_tx_size must be 32 or 64 (C verify_settings, enc_settings.c:922)");
+        }
+        if self.rc_config.qp > 63 {
+            return Some(
+                "RcConfig::qp must be in 0..=63; use the CRF offset for fractional values",
+            );
+        }
+        if self.rc_config.temporal_layers != 1 {
+            return Some(
+                "RcConfig::temporal_layers must be 1; configure hierarchical levels on the GOP",
+            );
+        }
+        if !self.rc_config.framerate.is_finite() || self.rc_config.framerate <= 0.0 {
+            return Some("RcConfig::framerate must be finite and positive");
         }
         let off = self.rc_config.extended_crf_qindex_offset;
         if (self.rc_config.qp < 63 && off > 3) || off > 28 {
@@ -258,6 +276,9 @@ impl EncodePipeline<'_> {
                 "chroma_sample_position must be 0 (unknown), 1 (vertical) or 2 (colocated); 3 is \
                  reserved (C verify_settings, enc_settings.c:762)",
             );
+        }
+        if self.chroma_sample_position != 0 && !self.chroma_420 {
+            return Some("nonzero chroma_sample_position requires 4:2:0 encoding");
         }
         // The fork/mainline tuning-knob bounds, `svt_av1_verify_settings`
         // (enc_settings.c:894-980). Without them a value past C's range

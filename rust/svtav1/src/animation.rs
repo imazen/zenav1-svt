@@ -415,6 +415,14 @@ fn mono_frame_to_planar<'a, T: PlanarAnimationSample>(
     }
 }
 
+fn animation_input_format(chroma_420: bool) -> super::StillInputFormat {
+    if chroma_420 {
+        super::StillInputFormat::Yuv420
+    } else {
+        super::StillInputFormat::Monochrome
+    }
+}
+
 impl AvifEncoder {
     /// The key-frame interval this encoder will actually use for a colour
     /// track, which is not always the one the caller asked for.
@@ -444,7 +452,7 @@ impl AvifEncoder {
     /// nonzero MVs. The chroma-free inter path is the same funnel; mono
     /// simply has no chroma planes to predict, code or filter.
     fn animation_keyframes(&self, options: &AnimationOptions) -> Keyframes {
-        if !self.lossless && self.bit_depth <= 8 {
+        if self.resolved_qp() != 0 && self.bit_depth <= 8 {
             options.keyframes
         } else {
             Keyframes::EveryFrame
@@ -621,6 +629,7 @@ impl AvifEncoder {
     ///
     /// Supports 8-bit (`U8` + `Full`) and 10-bit (`U16` + `U10_LSB`) planes
     /// with arbitrary per-plane strides across all planes, including alpha.
+    /// For 4:2:0, all frames must share Unknown, Left or TopLeft chroma siting.
     /// Effective CICP metadata (`color()`, `matrix_coefficients()`,
     /// `effective_range()`) must agree across frames; when an alpha plane is
     /// present, [`zenpixels::PlanarView::effective_alpha`] must agree across
@@ -667,6 +676,15 @@ impl AvifEncoder {
             }
         };
 
+        let keyframes = self.animation_keyframes(options);
+        self.validate_animation_input(chroma_420, keyframes)?;
+        let chroma_sample_position = if chroma_420 {
+            svtav1_encoder::pipeline::av1_chroma_sample_position(frames[0].view.chroma_siting())
+                .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?
+        } else {
+            0
+        };
+
         let effective_cicp = self.effective_cicp_for_planar(&frames[0].view);
         if effective_cicp.matrix_coefficients == 0 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -695,6 +713,11 @@ impl AvifEncoder {
             if self.effective_cicp_for_planar(v) != effective_cicp {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
                     "all animation frames must resolve to the same CICP color description",
+                )));
+            }
+            if chroma_420 && v.chroma_siting() != frames[0].view.chroma_siting() {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "all animation frames must declare the same 4:2:0 chroma siting",
                 )));
             }
             if raw_alpha && v.effective_alpha() != first_alpha {
@@ -786,7 +809,7 @@ impl AvifEncoder {
                 timing,
                 &durations,
                 chroma_420,
-                encode_alpha,
+                chroma_sample_position,
                 keyframes,
             );
             let mut colors = Vec::with_capacity(frames.len());
@@ -847,6 +870,7 @@ impl AvifEncoder {
                 chroma_420,
                 encode_alpha,
                 keyframes,
+                color.chroma_sample_position,
                 color.rc_config.framerate,
                 alpha.rc_config.framerate,
                 &colors,
@@ -854,7 +878,6 @@ impl AvifEncoder {
             )
         };
 
-        let keyframes = self.animation_keyframes(options);
         match encode_with_keyframes(keyframes) {
             Err(error)
                 if !chroma_420
@@ -867,6 +890,17 @@ impl AvifEncoder {
         }
     }
 
+    fn validate_animation_input(
+        &self,
+        chroma_420: bool,
+        keyframes: Keyframes,
+    ) -> Result<(), At<EncodeError>> {
+        self.validate_input_format(
+            animation_input_format(chroma_420),
+            keyframes.intra_period() == 1,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn validate_animation_common(
         &self,
@@ -876,13 +910,12 @@ impl AvifEncoder {
         has_alpha: bool,
         options: &AnimationOptions,
     ) -> Result<(), At<EncodeError>> {
-        self.validate_quality()?;
         if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
             )));
         }
-        self.validate_inert_knobs(true)?;
+        self.validate_configuration()?;
         if width == 0 || height == 0 || width > 65535 || height > 65535 {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
                 width,
@@ -969,7 +1002,7 @@ impl AvifEncoder {
         timing: AnimationTiming,
         durations: &[u32],
         chroma_420: bool,
-        _has_alpha: bool,
+        chroma_sample_position: u8,
         keyframes: Keyframes,
     ) -> (
         svtav1_encoder::pipeline::EncodePipeline<'static>,
@@ -978,15 +1011,25 @@ impl AvifEncoder {
         let mut color = self
             .build_pipeline_gop(width, height, keyframes.intra_period())
             .with_chroma_420(chroma_420)
+            .with_chroma_sample_position(chroma_sample_position)
             .with_image_sequence();
         // Alpha values are full-range coverage, without color grain or HDR metadata.
         let mut alpha_settings = self.clone();
         alpha_settings.film_grain = Default::default();
         alpha_settings.clear_metadata();
         alpha_settings.full_range = true;
+        alpha_settings.enhancements = Default::default();
+        if alpha_settings.tune == super::SvtTune::Vmaf {
+            alpha_settings.tune = super::SvtTune::Psnr;
+        }
+        #[cfg(feature = "__expert")]
+        {
+            alpha_settings.chroma_q_override = None;
+        }
         let mut alpha = alpha_settings
             .build_pipeline(width, height)
             .with_image_sequence();
+        alpha.hdr.noise_strength = 0;
         let fps = f64::from(timing.timescale) / f64::from(*durations.iter().min().unwrap());
         color.rc_config.framerate = fps;
         alpha.rc_config.framerate = fps;
@@ -1004,6 +1047,7 @@ impl AvifEncoder {
         chroma_420: bool,
         has_alpha: bool,
         keyframes: Keyframes,
+        chroma_sample_position: u8,
         color_fps: f64,
         alpha_fps: f64,
         colors: &[Vec<u8>],
@@ -1018,6 +1062,7 @@ impl AvifEncoder {
         let mut cfg = Av1CBox::default();
         cfg.high_bitdepth = self.bit_depth > 8;
         cfg.monochrome = !chroma_420;
+        cfg.chroma_sample_position = chroma_sample_position;
         cfg.seq_level_idx_0 =
             svtav1_encoder::entropy::obu::compute_seq_level_idx(width, height, color_fps);
         let mut mux = AnimatedImage::new();
@@ -1108,13 +1153,11 @@ impl AvifEncoder {
         options: &AnimationOptions,
         chroma_420: bool,
     ) -> Result<Vec<u8>, At<EncodeError>> {
-        self.validate_quality()?;
         if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
             )));
         }
-        self.validate_inert_knobs(chroma_420)?;
         if self.bit_depth != T::BIT_DEPTH {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "animation input sample type must match the configured bit depth",
@@ -1152,6 +1195,10 @@ impl AvifEncoder {
         let has_alpha = frames[0].alpha.is_some();
         let durations: Vec<u32> = frames.iter().map(|f| f.duration).collect();
         self.validate_animation_common(width, height, &durations, has_alpha, options)?;
+
+        let keyframes = self.animation_keyframes(options);
+        self.validate_animation_input(chroma_420, keyframes)?;
+        self.validate_color(animation_input_format(chroma_420), self.cicp())?;
 
         let n = width as usize * height as usize;
         let cn = if chroma_420 {
@@ -1194,10 +1241,8 @@ impl AvifEncoder {
                 }));
             }
         }
-        let keyframes = self.animation_keyframes(options);
-        let (mut color, mut alpha) = self.build_animation_pipelines(
-            width, height, timing, &durations, chroma_420, has_alpha, keyframes,
-        );
+        let (mut color, mut alpha) = self
+            .build_animation_pipelines(width, height, timing, &durations, chroma_420, 0, keyframes);
         let mut colors = Vec::with_capacity(frames.len());
         let mut alphas = Vec::with_capacity(frames.len());
         for frame in frames {
@@ -1219,6 +1264,7 @@ impl AvifEncoder {
             chroma_420,
             has_alpha,
             keyframes,
+            color.chroma_sample_position,
             color.rc_config.framerate,
             alpha.rc_config.framerate,
             &colors,
