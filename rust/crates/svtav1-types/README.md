@@ -1,6 +1,7 @@
 # zenav1-svt-types
 
-Core AV1 block, transform, motion, color/chroma, and error types for [`zenav1-svt`](https://crates.io/crates/zenav1-svt) (`#![forbid(unsafe_code)]`, `no_std + alloc`).
+This crate defines the core AV1 data and error types used by
+[`zenav1-svt`](https://crates.io/crates/zenav1-svt).
 
 Most users should depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt) directly rather than this internal workspace crate.
 
@@ -9,6 +10,11 @@ Most users should depend on [`zenav1-svt`](https://crates.io/crates/zenav1-svt) 
 - `default` (`[]`): `no_std + alloc`
 - `std`: enables `zenpixels/std`
 - `fallible-alloc`: switches `try_vec!` allocations to `try_reserve`-based fallible paths
+
+## Production Supply Chain
+
+`zenpixels` provides color information. `enough` provides cancellation
+reasons, and `whereat` attaches source locations to encoding errors.
 
 ## License
 

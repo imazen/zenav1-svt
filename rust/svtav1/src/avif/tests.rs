@@ -53,11 +53,14 @@ fn fork_overrides_reach_the_config_and_are_range_checked() {
     let enc = AvifEncoder::new()
         .with_reference(SvtReference::Ratchet)
         .with_variance_boost(true, 4)
+        .with_sharpness(1)
         .with_fork(f);
     let hdr = enc.resolved_hdr();
     assert_eq!((hdr.sharpness, hdr.variance_boost_strength), (3, 2));
     assert!(hdr.enable_variance_boost, "with_fork keeps unset fields");
     enc.validate_configuration().unwrap();
+    assert_eq!(enc.clone().with_sharpness(-2).resolved_hdr().sharpness, -2);
+    assert!(enc.with_sharpness(8).validate_configuration().is_err());
 
     for bad in [0u8, 5] {
         let enc = AvifEncoder::new().with_variance_boost(true, bad);

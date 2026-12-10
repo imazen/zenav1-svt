@@ -10,7 +10,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["av1", "avif", "svt-av1", "encoder", "codec"]
 categories = ["multimedia::encoding", "multimedia::images", "multimedia::video"]
-exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!README.md"]
+exclude = ["tests/**", "benches/**", "examples/**", "docs/**", "*.md", "!/README.md"]
 
 [lib]
 name = "svtav1"
@@ -26,8 +26,7 @@ zenav1-svt-encoder = { workspace = true, features = ["std"] }
 enough = { workspace = true }
 almost-enough = { workspace = true }
 zenpixels = { workspace = true }
-# The shared operating-point API is on zencodec main ahead of its 0.2 release.
-zencodec = { version = "0.2.0", git = "https://github.com/imazen/zencodec", rev = "008dc990a5e8fe20e425755c0fb26a2db0d1d944", default-features = false, optional = true }
+zencodec = { version = "0.2.0", default-features = false, optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
@@ -66,6 +65,9 @@ rusty_h264 = { version = "0.16.0", default-features = false, features = ["std", 
 archmage = { workspace = true, features = ["testable_dispatch"] }
 zenav1-svt-encoder = { workspace = true, features = ["std"] }
 iai-callgrind = "0.16.1"
+how-far = "0.1.0"
+how-far-along = "0.1.0"
+whereat = { workspace = true }
 
 [lints]
 workspace = true
@@ -110,6 +112,10 @@ path = "tests/still_policy.rs"
 name = "tier_invariance"
 path = "tests/tier_invariance.rs"
 
+[[test]]
+name = "how_far_probe"
+path = "tests/how_far_probe.rs"
+
 # The GIF -> animated AVIF example needs the container muxer; without the
 # feature the `rgba` module and `encode_rgba_animation` are compiled out, so a
 # default-feature workspace build must skip the example rather than fail on it.
@@ -134,4 +140,4 @@ name = "iai_encode"
 harness = false
 
 [package.metadata.docs.rs]
-features = ["std", "avx512", "avif-container", "fallible-alloc"]
+features = ["std", "avx512", "avif-container", "fallible-alloc", "zencodec"]

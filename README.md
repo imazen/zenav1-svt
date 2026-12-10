@@ -15,9 +15,8 @@
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20commercial-blue)](#license--support)
 
-Pure-Rust port of SVT-AV1 v4.3.1 — `#![forbid(unsafe_code)]`, no C in the
-product library path — with explicit C-reference selection and opt-in
-SVT-AV1-HDR v4.3.1 ("Ratchet") / Zen extensions.
+zenav1-svt encodes AV1 still images, animations, and video. It is a Rust port
+of the SVT-AV1 encoder.
 
 It encodes 8/10-bit 4:2:0 stills and animated AVIF, and **video in a measured
 envelope: 8/10-bit 4:2:0, presets -1..13, flat low-delay-P**. Outside that
@@ -162,7 +161,7 @@ CAPABILITY (debt) and CONTRACT (permanent caller misuse).
 | Tiles, SB128, lossless | **Validated** | `tile_gate.sh`, `sb128_gate.sh`, `lossless_gate.sh`, `ratchet_lossless_still_gate.sh` (40/40) |
 | Superres | **Validated** | 8-bit: `superres_gate.sh`. 10-bit: `superres_bd10_gate.sh` — byte-identical to C AND `last_recon10_final` == `aomdec` at the upscaled size (u16 downscale + u16 normative upscale, both C-pinned). Stills/KEY frames only: mono, inter frames and bd10+film-grain-denoise refuse |
 | Film grain | **Supported** | 8/10-bit 4:2:0 only (C's own limit) |
-| **`zenpixels 0.5` interop** | **Validated** | `AvifEncoder::{encode_planar, with_cicp, encode_yuv444}`, `EncodePipeline::try_encode_planar`, and `avif-container` `encode_pixels_animation` / `encode_animation_planar` support `zenpixels 0.5` `PlanarView`/`PixelView`/`Cicp`/`ChromaSubsampling` (8/10-bit 4:2:0, mono, 8/10-bit Ratchet 4:4:4, RGB `MC_IDENTITY`, alpha association checks) |
+| **`zenpixels 0.6` interop** | **Validated** | `AvifEncoder::{encode_planar, with_cicp, encode_yuv444}`, `EncodePipeline::try_encode_planar`, and `avif-container` `encode_pixels_animation` / `encode_animation_planar` support `zenpixels 0.6` `PlanarView`/`PixelView`/`Cicp`/`ChromaSubsampling` (8/10-bit 4:2:0, mono, 8/10-bit Ratchet 4:4:4, RGB `MC_IDENTITY`, alpha association checks) |
 | Animated AVIF, inter-coded | **Validated** | `AnimationOptions::keyframes` defaults to one key frame every 120 pictures; only key frames are marked `stss`. MEASURED on eight 256x256 frames of `fourpeople` at quality 70: 58,823 B all-intra against 21,104 B as one closed GOP. Lossy 8-bit monochrome inter-codes; 10-bit, lossless, and monochrome QP 0 animations fall back to all-intra rather than failing |
 | Animated AVIF container muxing | **Validated** | CI `animation` job with a PINNED decoder (libavif 1.3.0): in-module tests (`animation::tests`), `tests/animation_e2e.rs`, and `tests/svtav1_suite.rs` (`zenpixels_interop`), re-parsing written files with `zenavif-parse` and checking frame count, durations, alpha track, CICP/alpha metadata, and pixels |
 | Monochrome / alpha | **Supported** | Rust extension beyond C's envelope |
@@ -250,7 +249,7 @@ let encoded = AvifEncoder::new().with_quality(80.0).with_speed(6)
 // encoded.data is an AV1 OBU sequence, not an AVIF container.
 ```
 
-Or encode a `zenpixels 0.5` `PlanarView` directly — configure `with_chroma_subsampling` and `with_bit_depth` to match the view (defaults are 8-bit 4:2:0; monochrome 1-plane views auto-detect):
+Or encode a `zenpixels 0.6` `PlanarView` directly — configure `with_chroma_subsampling` and `with_bit_depth` to match the view (defaults are 8-bit 4:2:0; monochrome 1-plane views auto-detect):
 
 ```rust,no_run
 use svtav1::avif::{AvifEncoder, ChromaSubsampling, SvtReference};
@@ -285,6 +284,20 @@ portability acceptance remains tracked in issue #4.
 
 [Package/source map](PORTING.md) · [full policy goal](ENCODER-POLICY-GOAL.md) ·
 [documentation index and historical records](rust/docs/DOCUMENTATION-INDEX.md).
+
+## Production Supply Chain
+
+The workspace's product crates handle encoding and pixel interchange with
+`zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`, and `zenpixels`.
+`archmage` and `magetypes` provide safe SIMD dispatch. `enough`,
+`almost-enough`, and `whereat` provide cooperative cancellation and error
+locations. The optional `zencodec` and `zenavif-serialize` dependencies provide
+shared still parameters and AVIF animation muxing.
+
+The encoder also uses `bytemuck` for checked byte conversion and `smallvec`
+for stack-backed temporaries. The optional serializer uses `arrayvec` for
+fixed-capacity buffers. The C reference encoder and decoder oracles run in
+development and tests.
 
 ## License & Support
 **Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving

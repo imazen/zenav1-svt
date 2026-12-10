@@ -1,5 +1,5 @@
 # zenav1-svt public API — doc(hidden) items and excluded-feature surface
-# excluded features: (none)
+# excluded features: __expert
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -10,25 +10,36 @@
 ## summary
 #
 #   inherent methods                            5
-#   trait roster entries (type × trait)         7
+#   re-exports                                  6
+#   trait roster entries (type × trait)        11
 #
 # per-module pub lines:
-#   svtav1                            5
+#   svtav1                           11
 
-## items (5 lines)
+## items (11 lines)
 
-pub fn svtav1::ChromaFormat::assert_fields_are_eq(&self)
-pub fn svtav1::avif::ChromaSubsampling::assert_fields_are_eq(&self)
-pub fn svtav1::avif::StillInputFormat::assert_fields_are_eq(&self)
+pub fn svtav1::avif::AvifEncoder::with_chroma_q_override(self, i8, i8) -> Self
+pub fn svtav1::avif::SvtEncodeParams::assert_fields_are_eq(&self)
+pub fn svtav1::avif::animation::AnimationTiming::assert_fields_are_eq(&self)
+pub fn svtav1::avif::animation::Keyframes::assert_fields_are_eq(&self)
 pub fn svtav1::policy::EncodingPolicy::assert_fields_are_eq(&self)
-pub fn svtav1::policy::StillSuitability::assert_fields_are_eq(&self)
+pub use svtav1::avif::ChromaQOverride
+pub use svtav1::dsp
+pub use svtav1::encoder
+pub use svtav1::entropy
+pub use svtav1::tables
+pub use svtav1::types
 
-## trait impls (7 types)
+## trait impls (11 types)
 
-svtav1::ChromaFormat: TrivialClone
 svtav1::avif::ChromaSubsampling: TrivialClone
 svtav1::avif::StillInputFormat: TrivialClone
+svtav1::avif::SvtEncodeParams: TrivialClone
+svtav1::avif::animation::AnimationTiming: TrivialClone
+svtav1::avif::animation::Keyframes: TrivialClone
 svtav1::policy::Effort: TrivialClone
 svtav1::policy::EncodingPolicy: TrivialClone
 svtav1::policy::ResolvedStillPolicy: TrivialClone
+svtav1::policy::Speed: TrivialClone
 svtav1::policy::StillSuitability: TrivialClone
+svtav1::rgba::RgbaFrame<'a>: TrivialClone

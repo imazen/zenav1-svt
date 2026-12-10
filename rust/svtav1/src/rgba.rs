@@ -338,22 +338,17 @@ impl AvifEncoder {
                 },
             };
             let enc = self.clone().with_cicp(mono_cicp);
-            let tight: Vec<Vec<u8>> = frames
+            let luma = frames
                 .iter()
-                .map(|f| {
-                    let mut buf = Vec::with_capacity(w * h);
-                    for r in 0..height {
-                        buf.extend_from_slice(f.pixels.row(r));
-                    }
-                    buf
-                })
-                .collect();
-            let mono: Vec<MonochromeAnimationFrame<'_>> = tight
+                .map(|f| f.pixels.to_strided_bytes())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| EncodeError::EncodeFailed(e.to_string()))?;
+            let mono: Vec<MonochromeAnimationFrame<'_>> = luma
                 .iter()
                 .zip(frames)
-                .map(|(y, f)| MonochromeAnimationFrame {
+                .map(|((y, stride), f)| MonochromeAnimationFrame {
                     y,
-                    y_stride: w,
+                    y_stride: if height == 1 { w } else { *stride },
                     alpha: None,
                     duration: f.duration_ms.max(1),
                 })

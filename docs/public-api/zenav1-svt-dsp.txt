@@ -6,34 +6,38 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-dsp.txt 1264 lines (supported surface) | zenav1-svt-dsp.features.txt 14 added (features: avx512,std,unchecked_dsp) | zenav1-svt-dsp.internal.txt 98 lines (98 hidden + 0 excluded-feature)
-# arch-unique surface: aarch64 10 | x86_64 10
+# files: zenav1-svt-dsp.txt 1159 lines (supported surface) | zenav1-svt-dsp.features.txt 14 added (features: avx512,std,unchecked_dsp) | zenav1-svt-dsp.internal.txt 71 lines (71 hidden + 0 excluded-feature)
+# arch-unique surface: aarch64 7 | x86_64 7
 
 ## summary
 #
-#   pub modules                                60
-#   pub types (struct/enum/trait/alias)        85
-#   pub consts/statics                        225
-#   free functions                            497
-#   inherent methods                           29
-#   struct fields                             223
-#   enum variants                              84
-#   trait roster entries (type × trait)       272
-#   auto-trait-complete types                  68
+#   pub modules                                49
+#   pub types (struct/enum/trait/alias)        77
+#   pub consts/statics                        213
+#   free functions                            464
+#   inherent methods                           24
+#   struct fields                             210
+#   enum variants                              63
+#   re-exports                                  4
+#   trait roster entries (type × trait)       223
+#   auto-trait-complete types                  58
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                            5
-#   svtav1_dsp                     1198
+#   (root)                            6
+#   svtav1_dsp                     1098
 
-## items (1181 lines)
+## items (1087 lines)
 
 pub mod svtav1_dsp
 pub mod svtav1_dsp::ac_bias
 pub fn svtav1_dsp::ac_bias::effective_ac_bias(f64, bool, u8) -> f64
+pub fn svtav1_dsp::ac_bias::effective_ac_bias_mds0(f64, bool, u8) -> f64
 pub fn svtav1_dsp::ac_bias::psy_adjust_rate_light(&[i32], u64, usize, usize, f64) -> u64
 pub fn svtav1_dsp::ac_bias::psy_distortion(&[u8], usize, &[u8], usize, usize, usize) -> u64
+pub fn svtav1_dsp::ac_bias::psy_distortion_hbd(&[u16], usize, &[u16], usize, usize, usize) -> u64
 pub fn svtav1_dsp::ac_bias::psy_full_dist(&[u8], usize, usize, &[u8], usize, usize, usize, usize, f64) -> u64
+pub fn svtav1_dsp::ac_bias::psy_full_dist_hbd(&[u16], usize, usize, &[u16], usize, usize, usize, usize, f64) -> u64
 pub mod svtav1_dsp::cdef
 pub const svtav1_dsp::cdef::BLOCK_4X4: i32
 pub const svtav1_dsp::cdef::BLOCK_4X8: i32
@@ -48,6 +52,7 @@ pub const svtav1_dsp::cdef::CDEF_STRENGTH_BITS: u32
 pub const svtav1_dsp::cdef::CDEF_VBORDER: usize
 pub const svtav1_dsp::cdef::CDEF_VERY_LARGE: u16
 pub fn svtav1_dsp::cdef::adjust_strength(i32, i32) -> i32
+pub fn svtav1_dsp::cdef::cdef_dist_packed(&[u8], usize, usize, &[u8], &[(usize, usize)], usize, usize) -> u64
 pub fn svtav1_dsp::cdef::cdef_filter_block(&mut [u8], usize, usize, &[u16], usize, i32, i32, i32, i32, i32, i32, i32, usize)
 pub fn svtav1_dsp::cdef::cdef_filter_block_8bit(&mut [u8], usize, usize, &[u8], usize, i32, i32, i32, i32, i32, i32, usize)
 pub fn svtav1_dsp::cdef::cdef_find_dir(&[u16], usize, i32) -> (u8, i32)
@@ -87,27 +92,27 @@ pub fn svtav1_dsp::fwd_txfm::fidentity32(&[svtav1_types::transform::TranLow], &m
 pub fn svtav1_dsp::fwd_txfm::fidentity4(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], i8)
 pub fn svtav1_dsp::fwd_txfm::fidentity64(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], i8)
 pub fn svtav1_dsp::fwd_txfm::fidentity8(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], i8)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x16_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x32_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x4_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x64_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x8_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x16_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x32_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x64_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x8_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x16_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x4_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x8_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x16_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x32_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x64_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x16_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x32_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x4_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x8_dct_dct(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize)
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_c_exact(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool) -> bool
-pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_core(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize, svtav1_dsp::fwd_txfm::TxfmFunc, svtav1_dsp::fwd_txfm::TxfmFunc, i8, i8, [i8; 3], bool, bool)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x16_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x32_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x4_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x64_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_16x8_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x16_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x32_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x64_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_32x8_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x16_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x4_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_4x8_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x16_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x32_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_64x64_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x16_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x32_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x4_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_8x8_dct_dct(&[i16], &mut [svtav1_types::transform::TranLow], usize)
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_c_exact(&[i16], &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool) -> bool
+pub fn svtav1_dsp::fwd_txfm::fwd_txfm2d_core(&[i16], &mut [svtav1_types::transform::TranLow], usize, usize, usize, svtav1_dsp::fwd_txfm::TxfmFunc, svtav1_dsp::fwd_txfm::TxfmFunc, i8, i8, [i8; 3], bool, bool)
 pub fn svtav1_dsp::fwd_txfm::fwd_txfm_shift(usize, usize) -> [i8; 3]
 pub fn svtav1_dsp::fwd_txfm::fwht4x4(&[i16], &mut [svtav1_types::transform::TranLow], usize)
 pub fn svtav1_dsp::fwd_txfm::get_fwd_txfm_func(u8, usize) -> core::option::Option<svtav1_dsp::fwd_txfm::TxfmFunc>
@@ -206,6 +211,9 @@ pub fn svtav1_dsp::hadamard::aom_hadamard_16x16(&[i16], usize, &mut [i32])
 pub fn svtav1_dsp::hadamard::aom_hadamard_32x32(&[i16], usize, &mut [i32])
 pub fn svtav1_dsp::hadamard::aom_hadamard_4x4(&[i16], usize, &mut [i32])
 pub fn svtav1_dsp::hadamard::aom_hadamard_8x8(&[i16], usize, &mut [i32])
+pub fn svtav1_dsp::hadamard::aom_highbd_hadamard_16x16(&[i16], usize, &mut [i32])
+pub fn svtav1_dsp::hadamard::aom_highbd_hadamard_32x32(&[i16], usize, &mut [i32])
+pub fn svtav1_dsp::hadamard::aom_highbd_hadamard_8x8(&[i16], usize, &mut [i32])
 pub fn svtav1_dsp::hadamard::aom_satd(&[i32]) -> i32
 pub fn svtav1_dsp::hadamard::satd_4x4(&[u8], usize, &[u8], usize) -> u32
 pub fn svtav1_dsp::hadamard::satd_8x8(&[u8], usize, &[u8], usize) -> u32
@@ -216,6 +224,7 @@ pub fn svtav1_dsp::hbd::ac_qlookup_12(u8) -> i16
 pub fn svtav1_dsp::hbd::ac_quant_qtx(i32, i32, u8) -> i16
 pub fn svtav1_dsp::hbd::cdef_filter_block_hbd(&mut [u16], usize, usize, &[u16], usize, i32, i32, i32, i32, i32, i32, i32, usize)
 pub fn svtav1_dsp::hbd::cfl_luma_subsampling_420_hbd(&[u16], usize, &mut [i16], usize, usize)
+pub fn svtav1_dsp::hbd::cfl_luma_subsampling_444_hbd(&[u16], usize, &mut [i16], usize, usize)
 pub fn svtav1_dsp::hbd::cfl_predict_hbd(&[i16], &[u16], usize, &mut [u16], usize, i32, u8, usize, usize)
 pub fn svtav1_dsp::hbd::check_range(i64, u8) -> i64
 pub fn svtav1_dsp::hbd::clip_pixel_highbd(i32, u8) -> u16
@@ -259,6 +268,7 @@ pub const svtav1_dsp::intra_pred::EDGE_BUF_LEN: usize
 pub const svtav1_dsp::intra_pred::EDGE_ORIGIN: usize
 pub const svtav1_dsp::intra_pred::MODE_TO_ANGLE: [i32; 8]
 pub fn svtav1_dsp::intra_pred::cfl_luma_subsampling_420(&[u8], usize, &mut [i16], usize, usize)
+pub fn svtav1_dsp::intra_pred::cfl_luma_subsampling_444(&[u8], usize, &mut [i16], usize, usize)
 pub fn svtav1_dsp::intra_pred::cfl_predict_lbd(&[i16], &[u8], usize, &mut [u8], usize, i32, usize, usize)
 pub fn svtav1_dsp::intra_pred::cfl_subtract_average(&mut [i16], usize, usize)
 pub fn svtav1_dsp::intra_pred::dr_predictor_edged(&mut [u8], usize, &[u8], &[u8], usize, bool, bool, usize, usize, i32)
@@ -336,14 +346,12 @@ pub fn svtav1_dsp::loop_filter::lpf_vertical_4(&mut [u8], usize, usize, svtav1_d
 pub fn svtav1_dsp::loop_filter::lpf_vertical_6(&mut [u8], usize, usize, svtav1_dsp::loop_filter::LfThresh)
 pub fn svtav1_dsp::loop_filter::lpf_vertical_8(&mut [u8], usize, usize, svtav1_dsp::loop_filter::LfThresh)
 pub mod svtav1_dsp::me_sad
+pub trait svtav1_dsp::me_sad::BlockSadVisitor
+pub type svtav1_dsp::me_sad::BlockSadVisitor::Output
+pub fn svtav1_dsp::me_sad::BlockSadVisitor::visit<F>(self, F) -> Self::Output where F: core::ops::function::Fn(&[u8], usize, &[u8], usize, usize, usize) -> u32
 pub fn svtav1_dsp::me_sad::block_sad(&[u8], usize, &[u8], usize, usize, usize) -> u32
-pub fn svtav1_dsp::me_sad::block_sad_scalar(archmage::tokens::ScalarToken, &[u8], usize, &[u8], usize, usize, usize) -> u32
 pub fn svtav1_dsp::me_sad::block_sad_x4(&[u8], usize, [&[u8]; 4], usize, usize, usize) -> [u32; 4]
-pub fn svtav1_dsp::me_sad::block_sad_x4_scalar(archmage::tokens::ScalarToken, &[u8], usize, [&[u8]; 4], usize, usize, usize) -> [u32; 4]
-pub fn svtav1_dsp::me_sad::block_sum_sse_scalar(archmage::tokens::ScalarToken, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
-pub mod svtav1_dsp::obmc
-pub fn svtav1_dsp::obmc::obmc_blend_above(&mut [u8], usize, &[u8], usize, usize, usize, usize)
-pub fn svtav1_dsp::obmc::obmc_blend_left(&mut [u8], usize, &[u8], usize, usize, usize, usize)
+pub fn svtav1_dsp::me_sad::with_block_sad<V: svtav1_dsp::me_sad::BlockSadVisitor>(V) -> <V as svtav1_dsp::me_sad::BlockSadVisitor>::Output
 pub mod svtav1_dsp::pic_operators
 pub struct svtav1_dsp::pic_operators::FullDistortion
 pub svtav1_dsp::pic_operators::FullDistortion::prediction: u64
@@ -359,6 +367,7 @@ pub fn svtav1_dsp::pic_operators::residual_kernel_8bit(&[u8], usize, &[u8], usiz
 pub fn svtav1_dsp::pic_operators::spatial_full_distortion_kernel(&[u8], usize, usize, &[u8], usize, usize, usize, usize) -> u64
 pub fn svtav1_dsp::pic_operators::yv12_copy_plane<T: core::marker::Copy>(&[T], usize, &mut [T], usize, usize, usize)
 pub mod svtav1_dsp::port_compound_prep
+pub use svtav1_dsp::port_compound_prep::NONE_FRAME
 pub struct svtav1_dsp::port_compound_prep::CmpStoreSlot
 pub svtav1_dsp::port_compound_prep::CmpStoreSlot::found: bool
 pub svtav1_dsp::port_compound_prep::CmpStoreSlot::index: usize
@@ -370,7 +379,6 @@ pub svtav1_dsp::port_compound_prep::UnipredOverride::mv0: u32
 pub svtav1_dsp::port_compound_prep::UnipredOverride::ref0: i8
 pub svtav1_dsp::port_compound_prep::UnipredOverride::ref1: i8
 pub const svtav1_dsp::port_compound_prep::CMP_STORE_CAPACITY: usize
-pub const svtav1_dsp::port_compound_prep::NONE_FRAME: i8
 pub fn svtav1_dsp::port_compound_prep::cmp_store_lookup(&mut alloc::vec::Vec<u32>, u32) -> core::option::Option<svtav1_dsp::port_compound_prep::CmpStoreSlot>
 pub fn svtav1_dsp::port_compound_prep::compound_residuals(&mut [i16], &mut [i16], &[u8], usize, &[u8], &[u8], usize, usize)
 pub fn svtav1_dsp::port_compound_prep::compound_residuals_hbd(&mut [i16], &mut [i16], &[u16], usize, &[u16], &[u16], usize, usize)
@@ -413,34 +421,6 @@ pub fn svtav1_dsp::port_convolve::jnt_convolve_2d(svtav1_dsp::port_convolve::Src
 pub fn svtav1_dsp::port_convolve::jnt_convolve_2d_copy(svtav1_dsp::port_convolve::SrcView<'_>, &mut [u8], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::ConvolveParams)
 pub fn svtav1_dsp::port_convolve::jnt_convolve_x(svtav1_dsp::port_convolve::SrcView<'_>, &mut [u8], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, &svtav1_dsp::port_convolve::ConvolveParams)
 pub fn svtav1_dsp::port_convolve::jnt_convolve_y(svtav1_dsp::port_convolve::SrcView<'_>, &mut [u8], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, &svtav1_dsp::port_convolve::ConvolveParams)
-pub mod svtav1_dsp::port_convolve_hbd
-pub enum svtav1_dsp::port_convolve_hbd::HbdKernel
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::Copy2d
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::Jnt2d
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::JntCopy2d
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::JntX
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::JntY
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::Sr2d
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::X
-pub svtav1_dsp::port_convolve_hbd::HbdKernel::Y
-pub struct svtav1_dsp::port_convolve_hbd::SrcView16<'a>
-pub fn svtav1_dsp::port_convolve_hbd::SrcView16<'a>::new(&'a [u16], usize, usize) -> Self
-pub fn svtav1_dsp::port_convolve_hbd::hbd_kernel_for(bool, bool, bool) -> svtav1_dsp::port_convolve_hbd::HbdKernel
-pub fn svtav1_dsp::port_convolve_hbd::highbd_convolve_2d_copy_sr(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, usize, usize)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_convolve_2d_sr(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, usize, usize, &svtav1_dsp::port_convolve::FilterParams, &svtav1_dsp::port_convolve::FilterParams, i32, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_convolve_x_sr(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_convolve_y_sr(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_jnt_convolve_2d(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, &svtav1_dsp::port_convolve::FilterParams, i32, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_jnt_convolve_2d_copy(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_jnt_convolve_x(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_hbd::highbd_jnt_convolve_y(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub mod svtav1_dsp::port_convolve_scale
-pub fn svtav1_dsp::port_convolve_scale::convolve_2d_scale(svtav1_dsp::port_convolve::SrcView<'_>, &mut [u8], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, &svtav1_dsp::port_convolve::FilterParams, i32, i32, i32, i32, &svtav1_dsp::port_convolve::ConvolveParams)
-pub fn svtav1_dsp::port_convolve_scale::highbd_convolve_2d_scale(svtav1_dsp::port_convolve_hbd::SrcView16<'_>, &mut [u16], usize, &mut [u16], usize, usize, &svtav1_dsp::port_convolve::FilterParams, &svtav1_dsp::port_convolve::FilterParams, i32, i32, i32, i32, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_convolve_scale::scale_im_h(usize, i32, i32) -> usize
-pub mod svtav1_dsp::port_diffwtd_d16
-pub fn svtav1_dsp::port_diffwtd_d16::build_compound_diffwtd_mask_d16(&mut [u8], svtav1_dsp::port_masked_compound::DiffwtdMaskType, &[u16], usize, &[u16], usize, usize, usize, &svtav1_dsp::port_convolve::ConvolveParams, i32)
-pub fn svtav1_dsp::port_diffwtd_d16::d16_diff_round(&svtav1_dsp::port_convolve::ConvolveParams, i32) -> i32
 pub mod svtav1_dsp::port_enc_make_pred
 pub enum svtav1_dsp::port_enc_make_pred::DstPlane<'a>
 pub svtav1_dsp::port_enc_make_pred::DstPlane::Hbd(&'a mut [u16])
@@ -459,29 +439,11 @@ pub struct svtav1_dsp::port_enc_make_pred::MaskedCompound<'a>
 pub svtav1_dsp::port_enc_make_pred::MaskedCompound::bsize: usize
 pub svtav1_dsp::port_enc_make_pred::MaskedCompound::comp: &'a svtav1_dsp::port_masked_blend::InterInterCompoundData
 pub svtav1_dsp::port_enc_make_pred::MaskedCompound::mask_type: svtav1_dsp::port_masked_compound::DiffwtdMaskType
+pub svtav1_dsp::port_enc_make_pred::MaskedCompound::masked_warp_uses_caller_ss: bool
 pub svtav1_dsp::port_enc_make_pred::MaskedCompound::seg_mask: &'a mut [u8]
 pub svtav1_dsp::port_enc_make_pred::MaskedCompound::wedge: &'a svtav1_dsp::port_wedge_masks::WedgeMasks
 pub const svtav1_dsp::port_enc_make_pred::TMP_BUF_STRIDE: usize
-pub fn svtav1_dsp::port_enc_make_pred::enc_make_inter_predictor(svtav1_dsp::port_enc_make_pred::SrcPlanes<'_>, usize, usize, svtav1_dsp::port_enc_make_pred::DstPlane<'_>, usize, &mut [u16], i32, i32, svtav1_dsp::port_subpel_params::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, &svtav1_dsp::port_convolve::ConvolveParams, svtav1_dsp::port_inter_predictor::InterpFilters, core::option::Option<svtav1_dsp::port_enc_make_pred::MaskedCompound<'_>>, core::option::Option<&mut svtav1_types::motion::WarpedMotionParams>, svtav1_dsp::port_subpel_params::RefGeometry, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, usize, i32, i32, i32, bool, bool) -> core::result::Result<(), svtav1_dsp::port_enc_make_pred::MakePredError>
-pub mod svtav1_dsp::port_full_pd1_pred
-pub struct svtav1_dsp::port_full_pd1_pred::PostPasses
-pub svtav1_dsp::port_full_pd1_pred::PostPasses::inter_intra: bool
-pub svtav1_dsp::port_full_pd1_pred::PostPasses::obmc: bool
-pub const svtav1_dsp::port_full_pd1_pred::FULL_MASK: u32
-pub const svtav1_dsp::port_full_pd1_pred::SEG_MASK_LEN: usize
-pub const svtav1_dsp::port_full_pd1_pred::TMP_DST_CB_OFFSET: usize
-pub const svtav1_dsp::port_full_pd1_pred::TMP_DST_CR_OFFSET: usize
-pub const svtav1_dsp::port_full_pd1_pred::TMP_DST_Y_OFFSET: usize
-pub fn svtav1_dsp::port_full_pd1_pred::ii_chroma_origins(u32, u32) -> (u32, u32)
-pub fn svtav1_dsp::port_full_pd1_pred::ii_left_multiplier(usize, usize, usize) -> usize
-pub fn svtav1_dsp::port_full_pd1_pred::inter_intra_plane_range(u32) -> (usize, usize)
-pub fn svtav1_dsp::port_full_pd1_pred::intra_pred_strides(usize) -> (usize, usize, usize)
-pub fn svtav1_dsp::port_full_pd1_pred::per_ref_is_masked(usize, svtav1_dsp::port_masked_compound::CompoundType) -> bool
-pub fn svtav1_dsp::port_full_pd1_pred::post_pass_order(svtav1_dsp::port_full_pd1_pred::PostPasses) -> alloc::vec::Vec<&'static str>
-pub fn svtav1_dsp::port_full_pd1_pred::pu_component_mask(bool, bool, bool, bool, bool, svtav1_dsp::port_masked_compound::CompoundType) -> u32
-pub fn svtav1_dsp::port_full_pd1_pred::runs_ifs(bool, bool, bool, bool) -> bool
-pub fn svtav1_dsp::port_full_pd1_pred::sub8x8_inter(usize, usize, usize, usize, bool) -> bool
-pub fn svtav1_dsp::port_full_pd1_pred::sub8x8_window(usize, usize, usize, usize) -> (i32, i32)
+pub fn svtav1_dsp::port_enc_make_pred::enc_make_inter_predictor(svtav1_dsp::port_enc_make_pred::SrcPlanes<'_>, usize, usize, svtav1_dsp::port_enc_make_pred::DstPlane<'_>, usize, &mut [u16], i32, i32, svtav1_types::motion::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, &svtav1_dsp::port_convolve::ConvolveParams, svtav1_dsp::port_inter_predictor::InterpFilters, core::option::Option<svtav1_dsp::port_enc_make_pred::MaskedCompound<'_>>, core::option::Option<&mut svtav1_types::motion::WarpedMotionParams>, svtav1_dsp::port_subpel_params::RefGeometry, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, usize, i32, i32, i32, bool, bool) -> core::result::Result<(), svtav1_dsp::port_enc_make_pred::MakePredError>
 pub mod svtav1_dsp::port_ifs
 pub struct svtav1_dsp::port_ifs::IfsCandidateCost
 pub svtav1_dsp::port_ifs::IfsCandidateCost::dist: i64
@@ -521,14 +483,9 @@ pub fn svtav1_dsp::port_inter_predictor::inter_predictor_pd0(svtav1_dsp::port_co
 pub fn svtav1_dsp::port_inter_predictor::make_interp_filters(svtav1_dsp::port_convolve::InterpFilterKind, svtav1_dsp::port_convolve::InterpFilterKind) -> svtav1_dsp::port_inter_predictor::InterpFilters
 pub type svtav1_dsp::port_inter_predictor::InterpFilters = u32
 pub mod svtav1_dsp::port_interintra
-#[repr(u8)] pub enum svtav1_dsp::port_interintra::InterIntraMode
-pub svtav1_dsp::port_interintra::InterIntraMode::DcPred = 0
-pub svtav1_dsp::port_interintra::InterIntraMode::HPred = 2
-pub svtav1_dsp::port_interintra::InterIntraMode::SmoothPred = 3
-pub svtav1_dsp::port_interintra::InterIntraMode::VPred = 1
-pub const svtav1_dsp::port_interintra::InterIntraMode::ALL: [Self; 4]
+pub use svtav1_dsp::port_interintra::InterIntraMode
 pub struct svtav1_dsp::port_interintra::IiMasks
-pub fn svtav1_dsp::port_interintra::IiMasks::get(&self, usize, svtav1_dsp::port_interintra::InterIntraMode) -> core::option::Option<&[u8]>
+pub fn svtav1_dsp::port_interintra::IiMasks::get(&self, usize, svtav1_types::prediction::InterIntraMode) -> core::option::Option<&[u8]>
 pub fn svtav1_dsp::port_interintra::IiMasks::new() -> Self
 pub const svtav1_dsp::port_interintra::BLOCK_32X32: usize
 pub const svtav1_dsp::port_interintra::II_SIZE_SCALES: [usize; 22]
@@ -536,35 +493,13 @@ pub const svtav1_dsp::port_interintra::II_WEIGHTS_1D: [u8; 128]
 pub const svtav1_dsp::port_interintra::INTERINTRA_MODES: usize
 pub const svtav1_dsp::port_interintra::MAX_INTERINTRA_SB_SQUARE: usize
 pub fn svtav1_dsp::port_interintra::blend_a64_mask(&mut [u8], usize, &[u8], usize, &[u8], usize, &[u8], usize, usize, usize, bool, bool)
-pub fn svtav1_dsp::port_interintra::build_smooth_interintra_mask(&mut [u8], usize, usize, svtav1_dsp::port_interintra::InterIntraMode)
-pub fn svtav1_dsp::port_interintra::combine_interintra(&svtav1_dsp::port_interintra::IiMasks, &svtav1_dsp::port_wedge_masks::WedgeMasks, svtav1_dsp::port_interintra::InterIntraMode, bool, usize, usize, usize, usize, &mut [u8], usize, &[u8], usize, &[u8], usize)
-pub fn svtav1_dsp::port_interintra::combine_interintra_highbd(&svtav1_dsp::port_interintra::IiMasks, &svtav1_dsp::port_wedge_masks::WedgeMasks, svtav1_dsp::port_interintra::InterIntraMode, bool, usize, usize, usize, usize, &mut [u16], usize, &[u16], usize, &[u16], usize)
+pub fn svtav1_dsp::port_interintra::build_smooth_interintra_mask(&mut [u8], usize, usize, svtav1_types::prediction::InterIntraMode)
+pub fn svtav1_dsp::port_interintra::combine_interintra(&svtav1_dsp::port_interintra::IiMasks, &svtav1_dsp::port_wedge_masks::WedgeMasks, svtav1_types::prediction::InterIntraMode, bool, usize, usize, usize, usize, &mut [u8], usize, &[u8], usize, &[u8], usize)
+pub fn svtav1_dsp::port_interintra::combine_interintra_highbd(&svtav1_dsp::port_interintra::IiMasks, &svtav1_dsp::port_wedge_masks::WedgeMasks, svtav1_types::prediction::InterIntraMode, bool, usize, usize, usize, usize, &mut [u16], usize, &[u16], usize, &[u16], usize)
 pub fn svtav1_dsp::port_interintra::highbd_blend_a64_mask(&mut [u16], usize, &[u16], usize, &[u16], usize, &[u8], usize, usize, usize, bool, bool)
-pub mod svtav1_dsp::port_make_pred
-pub enum svtav1_dsp::port_make_pred::MakePredLeaf
-pub svtav1_dsp::port_make_pred::MakePredLeaf::HighbdInter
-pub svtav1_dsp::port_make_pred::MakePredLeaf::Inter
-pub svtav1_dsp::port_make_pred::MakePredLeaf::MaskedScaled
-pub svtav1_dsp::port_make_pred::MakePredLeaf::MaskedWarp
-pub svtav1_dsp::port_make_pred::MakePredLeaf::Warp
-pub struct svtav1_dsp::port_make_pred::MaskedPredScratch
-pub svtav1_dsp::port_make_pred::MaskedPredScratch::saved_dst_stride: usize
-pub svtav1_dsp::port_make_pred::MaskedPredScratch::stride: usize
-pub const svtav1_dsp::port_make_pred::MaskedPredScratch::MAX_SB_SIZE: usize
-pub fn svtav1_dsp::port_make_pred::MaskedPredScratch::redirect(usize) -> Self
-pub struct svtav1_dsp::port_make_pred::PackedSrcGeom
-pub svtav1_dsp::port_make_pred::PackedSrcGeom::height: usize
-pub svtav1_dsp::port_make_pred::PackedSrcGeom::origin: usize
-pub svtav1_dsp::port_make_pred::PackedSrcGeom::stride: usize
-pub svtav1_dsp::port_make_pred::PackedSrcGeom::width: usize
-pub fn svtav1_dsp::port_make_pred::make_pred_leaf(bool, bool, bool) -> svtav1_dsp::port_make_pred::MakePredLeaf
-pub fn svtav1_dsp::port_make_pred::masked_arm_clears_do_average(svtav1_dsp::port_make_pred::MakePredLeaf) -> bool
-pub fn svtav1_dsp::port_make_pred::packed_src_geom(usize, usize, &svtav1_dsp::port_scale_factors::ScaleFactors) -> svtav1_dsp::port_make_pred::PackedSrcGeom
-pub fn svtav1_dsp::port_make_pred::src_offset(i32, i32, usize, bool, bool) -> isize
-pub fn svtav1_dsp::port_make_pred::warp_plane_extents(usize, usize, usize, usize) -> (usize, usize)
 pub mod svtav1_dsp::port_masked_blend
 pub struct svtav1_dsp::port_masked_blend::InterInterCompoundData
-pub svtav1_dsp::port_masked_blend::InterInterCompoundData::compound_type: svtav1_dsp::port_masked_compound::CompoundType
+pub svtav1_dsp::port_masked_blend::InterInterCompoundData::compound_type: svtav1_types::prediction::CompoundType
 pub svtav1_dsp::port_masked_blend::InterInterCompoundData::wedge_index: usize
 pub svtav1_dsp::port_masked_blend::InterInterCompoundData::wedge_sign: usize
 pub fn svtav1_dsp::port_masked_blend::build_masked_compound_no_round(&mut [u8], usize, &[u16], usize, &[u16], usize, &svtav1_dsp::port_masked_blend::InterInterCompoundData, &[u8], &svtav1_dsp::port_wedge_masks::WedgeMasks, usize, usize, usize, &svtav1_dsp::port_convolve::ConvolveParams)
@@ -573,11 +508,7 @@ pub fn svtav1_dsp::port_masked_blend::get_compound_type_mask<'a>(&svtav1_dsp::po
 pub fn svtav1_dsp::port_masked_blend::highbd_blend_a64_d16_mask(&mut [u16], usize, &[u16], usize, &[u16], usize, &[u8], usize, usize, usize, bool, bool, &svtav1_dsp::port_convolve::ConvolveParams, i32)
 pub fn svtav1_dsp::port_masked_blend::lowbd_blend_a64_d16_mask(&mut [u8], usize, &[u16], usize, &[u16], usize, &[u8], usize, usize, usize, bool, bool, &svtav1_dsp::port_convolve::ConvolveParams)
 pub mod svtav1_dsp::port_masked_compound
-#[repr(u8)] pub enum svtav1_dsp::port_masked_compound::CompoundType
-pub svtav1_dsp::port_masked_compound::CompoundType::Average = 0
-pub svtav1_dsp::port_masked_compound::CompoundType::DiffWtd = 3
-pub svtav1_dsp::port_masked_compound::CompoundType::DistWtd = 1
-pub svtav1_dsp::port_masked_compound::CompoundType::Wedge = 2
+pub use svtav1_dsp::port_masked_compound::CompoundType
 #[repr(u8)] pub enum svtav1_dsp::port_masked_compound::DiffwtdMaskType
 pub svtav1_dsp::port_masked_compound::DiffwtdMaskType::D38 = 0
 pub svtav1_dsp::port_masked_compound::DiffwtdMaskType::D38Inv = 1
@@ -591,8 +522,9 @@ pub fn svtav1_dsp::port_masked_compound::build_compound_diffwtd_mask_highbd(&mut
 pub fn svtav1_dsp::port_masked_compound::diffwtd_mask(&mut [u8], bool, i32, &[u8], usize, &[u8], usize, usize, usize)
 pub fn svtav1_dsp::port_masked_compound::diffwtd_mask_highbd(&mut [u8], bool, i32, &[u16], usize, &[u16], usize, usize, usize, u32)
 pub fn svtav1_dsp::port_masked_compound::highbd_blend_a64_hmask_16bit(&mut [u16], usize, &[u16], usize, &[u16], usize, &[u8], usize, usize)
+pub fn svtav1_dsp::port_masked_compound::highbd_blend_a64_vmask_16bit(&mut [u16], usize, &[u16], usize, &[u16], usize, &[u8], usize, usize)
 pub fn svtav1_dsp::port_masked_compound::highbd_subtract_block(usize, usize, &mut [i16], usize, &[u16], usize, &[u16], usize)
-pub fn svtav1_dsp::port_masked_compound::is_masked_compound_type(svtav1_dsp::port_masked_compound::CompoundType) -> bool
+pub fn svtav1_dsp::port_masked_compound::is_masked_compound_type(svtav1_types::prediction::CompoundType) -> bool
 pub fn svtav1_dsp::port_masked_compound::subtract_block(usize, usize, &mut [i16], usize, &[u8], usize, &[u8], usize)
 pub fn svtav1_dsp::port_masked_compound::sum_squares_i16(&[i16], usize) -> u64
 pub fn svtav1_dsp::port_masked_compound::wedge_compute_delta_squares(&mut [i16], &[i16], &[i16], usize)
@@ -628,11 +560,14 @@ pub svtav1_dsp::port_obmc_build::NbPredGeom::dst_origin_y: usize
 pub svtav1_dsp::port_obmc_build::NbPredGeom::mi_x: i32
 pub svtav1_dsp::port_obmc_build::NbPredGeom::mi_y: i32
 pub svtav1_dsp::port_obmc_build::NbPredGeom::plane: usize
+pub const svtav1_dsp::port_obmc_build::MAX_NB_PRED_GEOM: usize
 pub const svtav1_dsp::port_obmc_build::MI_SIZE_LOG2: u32
 pub fn svtav1_dsp::port_obmc_build::above_preds_edge_adjust(i32) -> i32
 pub fn svtav1_dsp::port_obmc_build::build_plane_range(u32) -> (usize, usize)
 pub fn svtav1_dsp::port_obmc_build::build_prediction_by_above_pred_geom(svtav1_types::block::BlockSize, i32, i32, usize, usize, usize, usize, u32) -> alloc::vec::Vec<svtav1_dsp::port_obmc_build::NbPredGeom>
+pub fn svtav1_dsp::port_obmc_build::build_prediction_by_above_pred_geom_into(svtav1_types::block::BlockSize, i32, i32, usize, usize, usize, usize, u32, &mut [svtav1_dsp::port_obmc_build::NbPredGeom; 3]) -> usize
 pub fn svtav1_dsp::port_obmc_build::build_prediction_by_left_pred_geom(svtav1_types::block::BlockSize, i32, i32, usize, usize, usize, usize, u32) -> alloc::vec::Vec<svtav1_dsp::port_obmc_build::NbPredGeom>
+pub fn svtav1_dsp::port_obmc_build::build_prediction_by_left_pred_geom_into(svtav1_types::block::BlockSize, i32, i32, usize, usize, usize, usize, u32, &mut [svtav1_dsp::port_obmc_build::NbPredGeom; 3]) -> usize
 pub fn svtav1_dsp::port_obmc_build::left_preds_edge_adjust(i32) -> i32
 pub fn svtav1_dsp::port_obmc_build::obmc_buffer_plane_offsets(usize, usize, bool) -> [usize; 3]
 pub fn svtav1_dsp::port_obmc_build::obmc_chroma_pu_origin(u32, u32, usize, usize) -> (u32, u32)
@@ -667,7 +602,7 @@ pub svtav1_dsp::port_obmc_nb_pred::NbSide::Above
 pub svtav1_dsp::port_obmc_nb_pred::NbSide::Left
 pub svtav1_dsp::port_obmc_nb_pred::Neighbour::extent_mi: usize
 pub svtav1_dsp::port_obmc_nb_pred::Neighbour::interp_filters: svtav1_dsp::port_inter_predictor::InterpFilters
-pub svtav1_dsp::port_obmc_nb_pred::Neighbour::mv: svtav1_dsp::port_subpel_params::Mv
+pub svtav1_dsp::port_obmc_nb_pred::Neighbour::mv: svtav1_types::motion::Mv
 pub svtav1_dsp::port_obmc_nb_pred::Neighbour::rel_mi: usize
 pub struct svtav1_dsp::port_obmc_nb_pred::ObmcRefPic<'a>
 pub svtav1_dsp::port_obmc_nb_pred::ObmcRefPic::dims: (i32, i32)
@@ -689,51 +624,46 @@ pub svtav1_dsp::port_obmc_pred::NbMi::overlappable: bool
 pub struct svtav1_dsp::port_obmc_pred::ObmcAdjacent<'a>
 pub svtav1_dsp::port_obmc_pred::ObmcAdjacent::plane: [&'a [u8]; 3]
 pub svtav1_dsp::port_obmc_pred::ObmcAdjacent::stride: [usize; 3]
+pub struct svtav1_dsp::port_obmc_pred::ObmcAdjacentHbd<'a>
+pub svtav1_dsp::port_obmc_pred::ObmcAdjacentHbd::plane: [&'a [u16]; 3]
+pub svtav1_dsp::port_obmc_pred::ObmcAdjacentHbd::stride: [usize; 3]
 pub struct svtav1_dsp::port_obmc_pred::ObmcPlanes<'a>
 pub svtav1_dsp::port_obmc_pred::ObmcPlanes::dst: [&'a mut [u8]; 3]
 pub svtav1_dsp::port_obmc_pred::ObmcPlanes::dst_stride: [usize; 3]
+pub struct svtav1_dsp::port_obmc_pred::ObmcPlanesHbd<'a>
+pub svtav1_dsp::port_obmc_pred::ObmcPlanesHbd::dst: [&'a mut [u16]; 3]
+pub svtav1_dsp::port_obmc_pred::ObmcPlanesHbd::dst_stride: [usize; 3]
 pub struct svtav1_dsp::port_obmc_pred::PredEdges
 pub svtav1_dsp::port_obmc_pred::PredEdges::to_bottom: i32
 pub svtav1_dsp::port_obmc_pred::PredEdges::to_left: i32
 pub svtav1_dsp::port_obmc_pred::PredEdges::to_right: i32
 pub svtav1_dsp::port_obmc_pred::PredEdges::to_top: i32
 pub struct svtav1_dsp::port_obmc_pred::VisitedNb
+pub svtav1_dsp::port_obmc_pred::VisitedNb::mi_index: usize
 pub svtav1_dsp::port_obmc_pred::VisitedNb::nb_mi_size: usize
 pub svtav1_dsp::port_obmc_pred::VisitedNb::rel_mi: usize
 pub const svtav1_dsp::port_obmc_pred::COMPONENT_CHROMA: u32
 pub const svtav1_dsp::port_obmc_pred::COMPONENT_LUMA: u32
 pub const svtav1_dsp::port_obmc_pred::MAX_NEIGHBOR_OBMC: [usize; 6]
+pub const svtav1_dsp::port_obmc_pred::MAX_VISITED_NB: usize
 pub const svtav1_dsp::port_obmc_pred::MI_SIZE_HIGH: [usize; 22]
 pub const svtav1_dsp::port_obmc_pred::MI_SIZE_HIGH_LOG2: [usize; 22]
 pub const svtav1_dsp::port_obmc_pred::MI_SIZE_WIDE: [usize; 22]
 pub const svtav1_dsp::port_obmc_pred::MI_SIZE_WIDE_LOG2: [usize; 22]
 pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_pred_above(&mut svtav1_dsp::port_obmc_pred::ObmcPlanes<'_>, &svtav1_dsp::port_obmc_pred::ObmcAdjacent<'_>, svtav1_types::block::BlockSize, usize, usize, u32)
+pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_pred_above_hbd(&mut [u16], usize, &[u16], usize, svtav1_types::block::BlockSize, usize, usize, usize, &[u8])
 pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_pred_left(&mut svtav1_dsp::port_obmc_pred::ObmcPlanes<'_>, &svtav1_dsp::port_obmc_pred::ObmcAdjacent<'_>, svtav1_types::block::BlockSize, usize, usize, u32)
 pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_pred_left_hbd(&mut [u16], usize, &[u16], usize, svtav1_types::block::BlockSize, usize, usize, usize, &[u8])
 pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_prediction(&mut svtav1_dsp::port_obmc_pred::ObmcPlanes<'_>, &svtav1_dsp::port_obmc_pred::ObmcAdjacent<'_>, &[svtav1_dsp::port_obmc_pred::VisitedNb], &svtav1_dsp::port_obmc_pred::ObmcAdjacent<'_>, &[svtav1_dsp::port_obmc_pred::VisitedNb], svtav1_types::block::BlockSize, u32)
+pub fn svtav1_dsp::port_obmc_pred::build_obmc_inter_prediction_hbd(&mut svtav1_dsp::port_obmc_pred::ObmcPlanesHbd<'_>, &svtav1_dsp::port_obmc_pred::ObmcAdjacentHbd<'_>, &[svtav1_dsp::port_obmc_pred::VisitedNb], &svtav1_dsp::port_obmc_pred::ObmcAdjacentHbd<'_>, &[svtav1_dsp::port_obmc_pred::VisitedNb], svtav1_types::block::BlockSize, u32)
 pub fn svtav1_dsp::port_obmc_pred::foreach_overlappable_nb_above(bool, &[svtav1_dsp::port_obmc_pred::NbMi], usize, usize, usize, usize) -> alloc::vec::Vec<svtav1_dsp::port_obmc_pred::VisitedNb>
+pub fn svtav1_dsp::port_obmc_pred::foreach_overlappable_nb_above_into(bool, &[svtav1_dsp::port_obmc_pred::NbMi], usize, usize, usize, usize, &mut [svtav1_dsp::port_obmc_pred::VisitedNb; 4]) -> usize
 pub fn svtav1_dsp::port_obmc_pred::foreach_overlappable_nb_left(bool, &[svtav1_dsp::port_obmc_pred::NbMi], usize, usize, usize, usize) -> alloc::vec::Vec<svtav1_dsp::port_obmc_pred::VisitedNb>
+pub fn svtav1_dsp::port_obmc_pred::foreach_overlappable_nb_left_into(bool, &[svtav1_dsp::port_obmc_pred::NbMi], usize, usize, usize, usize, &mut [svtav1_dsp::port_obmc_pred::VisitedNb; 4]) -> usize
 pub fn svtav1_dsp::port_obmc_pred::nb_max_above(svtav1_types::block::BlockSize) -> usize
 pub fn svtav1_dsp::port_obmc_pred::nb_max_left(svtav1_types::block::BlockSize) -> usize
 pub fn svtav1_dsp::port_obmc_pred::setup_build_prediction_by_above_pred(&mut svtav1_dsp::port_obmc_pred::PredEdges, i32, i32, i32, i32, i32)
 pub fn svtav1_dsp::port_obmc_pred::setup_build_prediction_by_left_pred(&mut svtav1_dsp::port_obmc_pred::PredEdges, i32, i32, i32, i32, i32)
-pub mod svtav1_dsp::port_obmc_single_pred
-pub struct svtav1_dsp::port_obmc_single_pred::ObmcPicDims
-pub svtav1_dsp::port_obmc_single_pred::ObmcPicDims::prediction: (i32, i32)
-pub svtav1_dsp::port_obmc_single_pred::ObmcPicDims::reference: (i32, i32)
-pub svtav1_dsp::port_obmc_single_pred::ObmcPicDims::sb_size: usize
-pub struct svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo<'a>
-pub svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo::dst_stride: usize
-pub svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo::prediction: svtav1_dsp::port_enc_make_pred::DstPlane<'a>
-pub svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo::reference: svtav1_dsp::port_enc_make_pred::SrcPlanes<'a>
-pub svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo::src_stride: usize
-pub fn svtav1_dsp::port_obmc_single_pred::get_single_prediction_for_obmc_chroma_plane(svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo<'_>, usize, svtav1_dsp::port_obmc_single_pred::ObmcPicDims, usize, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::Mv, u32, u32, u32, u32, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, i32, i32, &mut [u16], i32) -> core::result::Result<(), svtav1_dsp::port_enc_make_pred::MakePredError>
-pub fn svtav1_dsp::port_obmc_single_pred::get_single_prediction_for_obmc_luma(svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo<'_>, usize, svtav1_dsp::port_obmc_single_pred::ObmcPicDims, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::Mv, u32, u32, u32, u32, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, &mut [u16], i32) -> core::result::Result<(), svtav1_dsp::port_enc_make_pred::MakePredError>
-pub mod svtav1_dsp::port_pack
-pub const svtav1_dsp::port_pack::INTERPOLATION_OFFSET: usize [also: svtav1_dsp::port_make_pred]
-pub fn svtav1_dsp::port_pack::pack2d_src(&[u8], usize, &[u8], usize, &mut [u16], usize, usize, usize)
-pub fn svtav1_dsp::port_pack::pack2d_takes_simd_arm(usize, usize) -> bool
-pub fn svtav1_dsp::port_pack::pack_block(&[u8], usize, &[u8], usize, &mut [u16], usize, usize, usize)
 pub mod svtav1_dsp::port_pd_pred
 pub struct svtav1_dsp::port_pd_pred::BlkGeom
 pub svtav1_dsp::port_pd_pred::BlkGeom::bheight: usize
@@ -773,9 +703,9 @@ pub const svtav1_dsp::port_pd_pred::CB_FLAG: u32
 pub const svtav1_dsp::port_pd_pred::CHROMA_MASK: u32
 pub const svtav1_dsp::port_pd_pred::CR_FLAG: u32
 pub const svtav1_dsp::port_pd_pred::LUMA_MASK: u32
-pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_light_pd1(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_dsp::port_subpel_params::Mv], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, svtav1_dsp::port_inter_predictor::InterpFilters, &mut svtav1_dsp::port_pd_pred::PredPlanes<'_>, u32)
-pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_light_pd1_hbd(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_dsp::port_subpel_params::Mv], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, svtav1_dsp::port_inter_predictor::InterpFilters, &mut svtav1_dsp::port_pd_pred::PredPlanes16<'_>, u32, i32)
-pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_pd0(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_dsp::port_subpel_params::Mv], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, &mut [u8], usize)
+pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_light_pd1(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_types::motion::Mv], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, svtav1_dsp::port_inter_predictor::InterpFilters, &mut svtav1_dsp::port_pd_pred::PredPlanes<'_>, u32)
+pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_light_pd1_hbd(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_types::motion::Mv], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_pd_pred::RefPlane16<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, svtav1_dsp::port_inter_predictor::InterpFilters, &mut svtav1_dsp::port_pd_pred::PredPlanes16<'_>, u32, i32)
+pub fn svtav1_dsp::port_pd_pred::av1_inter_prediction_pd0(&svtav1_dsp::port_pd_pred::BlkGeom, &[svtav1_types::motion::Mv], &[svtav1_dsp::port_pd_pred::RefPlane<'_>], &[svtav1_dsp::port_scale_factors::ScaleFactors], &svtav1_dsp::port_subpel_params::MbEdges, &mut [u8], usize)
 pub fn svtav1_dsp::port_pd_pred::enc_make_inter_predictor_pd0(&[u8], usize, usize, &mut [u8], usize, &mut [u16], usize, usize, &svtav1_dsp::port_scale_factors::SubpelParams, &svtav1_dsp::port_convolve::ConvolveParams)
 pub fn svtav1_dsp::port_pd_pred::setup_ref_scale_factors(bool, bool, i32, i32, i32, i32, svtav1_dsp::port_scale_factors::ScaleFactors) -> svtav1_dsp::port_scale_factors::ScaleFactors
 pub mod svtav1_dsp::port_resize_hbd
@@ -793,6 +723,7 @@ pub struct svtav1_dsp::port_scale_factors::DistWtdWeights
 pub svtav1_dsp::port_scale_factors::DistWtdWeights::bck_offset: i32
 pub svtav1_dsp::port_scale_factors::DistWtdWeights::fwd_offset: i32
 pub svtav1_dsp::port_scale_factors::DistWtdWeights::use_dist_wtd_comp_avg: i32
+pub struct svtav1_dsp::port_scale_factors::ScaleFactors
 pub svtav1_dsp::port_scale_factors::ScaleFactors::x_scale_fp: i32
 pub svtav1_dsp::port_scale_factors::ScaleFactors::x_step_q4: i32
 pub svtav1_dsp::port_scale_factors::ScaleFactors::y_scale_fp: i32
@@ -814,8 +745,8 @@ pub const svtav1_dsp::port_scale_factors::MAX_FRAME_DISTANCE: i32
 pub const svtav1_dsp::port_scale_factors::REF_INVALID_SCALE: i32
 pub const svtav1_dsp::port_scale_factors::REF_NO_SCALE: i32
 pub const svtav1_dsp::port_scale_factors::REF_SCALE_SHIFT: i32
-pub const svtav1_dsp::port_scale_factors::SCALE_EXTRA_BITS: i32 [also: svtav1_dsp::port_convolve_scale]
-pub const svtav1_dsp::port_scale_factors::SCALE_SUBPEL_BITS: i32 [also: svtav1_dsp::port_convolve_scale]
+pub const svtav1_dsp::port_scale_factors::SCALE_EXTRA_BITS: i32
+pub const svtav1_dsp::port_scale_factors::SCALE_SUBPEL_BITS: i32
 pub const svtav1_dsp::port_scale_factors::SCALE_SUBPEL_SHIFTS: i32
 pub const svtav1_dsp::port_scale_factors::SUBPEL_BITS: i32 [also: svtav1_dsp::port_subpel_params]
 pub const svtav1_dsp::port_scale_factors::SUBPEL_SHIFTS: i32 [also: svtav1_dsp::port_subpel_params]
@@ -877,14 +808,12 @@ pub fn svtav1_dsp::port_sgr::selfguided_restoration(svtav1_dsp::port_sgr::SgrSrc
 pub fn svtav1_dsp::port_sgr::sgrproj_filter_stripe(usize, &[i32; 2], i32, i32, i32, &[u8], usize, usize, &mut [u8], usize, usize)
 pub fn svtav1_dsp::port_sgr::sgrproj_filter_stripe_highbd(usize, &[i32; 2], i32, i32, i32, &[u16], usize, usize, &mut [u16], usize, usize, i32)
 pub mod svtav1_dsp::port_subpel_params
+pub use svtav1_dsp::port_subpel_params::Mv
 pub struct svtav1_dsp::port_subpel_params::MbEdges
 pub svtav1_dsp::port_subpel_params::MbEdges::to_bottom: i32
 pub svtav1_dsp::port_subpel_params::MbEdges::to_left: i32
 pub svtav1_dsp::port_subpel_params::MbEdges::to_right: i32
 pub svtav1_dsp::port_subpel_params::MbEdges::to_top: i32
-pub struct svtav1_dsp::port_subpel_params::Mv
-pub svtav1_dsp::port_subpel_params::Mv::x: i16
-pub svtav1_dsp::port_subpel_params::Mv::y: i16
 pub struct svtav1_dsp::port_subpel_params::RefGeometry
 pub svtav1_dsp::port_subpel_params::RefGeometry::frame_height: i32
 pub svtav1_dsp::port_subpel_params::RefGeometry::frame_width: i32
@@ -892,10 +821,10 @@ pub svtav1_dsp::port_subpel_params::RefGeometry::super_block_size: i32
 pub const svtav1_dsp::port_subpel_params::AOM_INTERP_EXTEND: i32
 pub const svtav1_dsp::port_subpel_params::INTERPOLATION_OFFSET: i32
 pub const svtav1_dsp::port_subpel_params::SCALE_EXTRA_OFF: i32
-pub const svtav1_dsp::port_subpel_params::SCALE_SUBPEL_MASK: i32 [also: svtav1_dsp::port_convolve_scale]
-pub fn svtav1_dsp::port_subpel_params::clamp_mv(&mut svtav1_dsp::port_subpel_params::Mv, i32, i32, i32, i32)
-pub fn svtav1_dsp::port_subpel_params::clamp_mv_to_umv_border_sb(&svtav1_dsp::port_subpel_params::MbEdges, svtav1_dsp::port_subpel_params::Mv, i32, i32, i32, i32) -> svtav1_dsp::port_subpel_params::Mv
-pub fn svtav1_dsp::port_subpel_params::compute_subpel_params(svtav1_dsp::port_subpel_params::RefGeometry, i32, i32, svtav1_dsp::port_subpel_params::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, i32, i32, &svtav1_dsp::port_subpel_params::MbEdges, i32, i32) -> (svtav1_dsp::port_scale_factors::SubpelParams, i32, i32)
+pub const svtav1_dsp::port_subpel_params::SCALE_SUBPEL_MASK: i32
+pub fn svtav1_dsp::port_subpel_params::clamp_mv(&mut svtav1_types::motion::Mv, i32, i32, i32, i32)
+pub fn svtav1_dsp::port_subpel_params::clamp_mv_to_umv_border_sb(&svtav1_dsp::port_subpel_params::MbEdges, svtav1_types::motion::Mv, i32, i32, i32, i32) -> svtav1_types::motion::Mv
+pub fn svtav1_dsp::port_subpel_params::compute_subpel_params(svtav1_dsp::port_subpel_params::RefGeometry, i32, i32, svtav1_types::motion::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, i32, i32, &svtav1_dsp::port_subpel_params::MbEdges, i32, i32) -> (svtav1_dsp::port_scale_factors::SubpelParams, i32, i32)
 pub mod svtav1_dsp::port_tf_pred
 pub enum svtav1_dsp::port_tf_pred::TfDst<'a>
 pub svtav1_dsp::port_tf_pred::TfDst::Hbd(&'a mut [u16])
@@ -905,8 +834,8 @@ pub svtav1_dsp::port_tf_pred::TfSrc::Hbd(&'a [u16])
 pub svtav1_dsp::port_tf_pred::TfSrc::Lbd(&'a [u8])
 pub struct svtav1_dsp::port_tf_pred::TfDepthMismatch
 pub const svtav1_dsp::port_tf_pred::SIMPLE_UNIPRED_CONV_STRIDE: usize
-pub fn svtav1_dsp::port_tf_pred::simple_luma_unipred(svtav1_dsp::port_tf_pred::TfSrc<'_>, usize, svtav1_dsp::port_tf_pred::TfDst<'_>, usize, usize, usize, svtav1_dsp::port_subpel_params::Mv, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::RefGeometry, i32, i32, i32, i32, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, i32, u32) -> core::result::Result<(), svtav1_dsp::port_tf_pred::TfDepthMismatch>
-pub fn svtav1_dsp::port_tf_pred::tf_inter_predictor(svtav1_dsp::port_tf_pred::TfSrc<'_>, usize, usize, svtav1_dsp::port_tf_pred::TfDst<'_>, usize, &mut [u16], i32, i32, svtav1_dsp::port_subpel_params::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, &svtav1_dsp::port_convolve::ConvolveParams, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::RefGeometry, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, i32, u32) -> core::result::Result<(), svtav1_dsp::port_tf_pred::TfDepthMismatch>
+pub fn svtav1_dsp::port_tf_pred::simple_luma_unipred(svtav1_dsp::port_tf_pred::TfSrc<'_>, usize, usize, svtav1_dsp::port_tf_pred::TfDst<'_>, usize, usize, usize, svtav1_types::motion::Mv, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::RefGeometry, i32, i32, i32, i32, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, i32, u32) -> core::result::Result<(), svtav1_dsp::port_tf_pred::TfDepthMismatch>
+pub fn svtav1_dsp::port_tf_pred::tf_inter_predictor(svtav1_dsp::port_tf_pred::TfSrc<'_>, usize, usize, svtav1_dsp::port_tf_pred::TfDst<'_>, usize, &mut [u16], i32, i32, svtav1_types::motion::Mv, &svtav1_dsp::port_scale_factors::ScaleFactors, &svtav1_dsp::port_convolve::ConvolveParams, svtav1_dsp::port_inter_predictor::InterpFilters, svtav1_dsp::port_subpel_params::RefGeometry, usize, usize, &svtav1_dsp::port_subpel_params::MbEdges, i32, u32) -> core::result::Result<(), svtav1_dsp::port_tf_pred::TfDepthMismatch>
 pub mod svtav1_dsp::port_warp
 pub mod svtav1_dsp::port_warp::tables
 pub const svtav1_dsp::port_warp::tables::DIV_LUT: [u16; 257]
@@ -1011,7 +940,7 @@ pub svtav1_dsp::port_wedge_search::SearchCtx::full_lambda: u32
 pub svtav1_dsp::port_wedge_search::SearchCtx::hbd: bool
 pub svtav1_dsp::port_wedge_search::SearchCtx::quantizer: i16
 pub svtav1_dsp::port_wedge_search::SearchCtx::use_rate: bool
-pub fn svtav1_dsp::port_wedge_search::pick_interinter_mask(&svtav1_dsp::port_wedge_masks::WedgeMasks, &svtav1_dsp::port_wedge_search::SearchCtx, svtav1_dsp::port_masked_compound::CompoundType, svtav1_types::block::BlockSize, &[u8], &[u16], usize, &[u8], &[u8], &[u16], &[u16], &[i16], &[i16]) -> core::option::Option<svtav1_dsp::port_wedge_search::PickedMask>
+pub fn svtav1_dsp::port_wedge_search::pick_interinter_mask(&svtav1_dsp::port_wedge_masks::WedgeMasks, &svtav1_dsp::port_wedge_search::SearchCtx, svtav1_types::prediction::CompoundType, svtav1_types::block::BlockSize, &[u8], &[u16], usize, &[u8], &[u8], &[u16], &[u16], &[i16], &[i16]) -> core::option::Option<svtav1_dsp::port_wedge_search::PickedMask>
 pub fn svtav1_dsp::port_wedge_search::pick_interinter_seg(&svtav1_dsp::port_wedge_search::SearchCtx, svtav1_types::block::BlockSize, &[u8], &[u8], &[u16], &[u16], &[i16], &[i16]) -> svtav1_dsp::port_masked_compound::DiffwtdMaskType
 pub fn svtav1_dsp::port_wedge_search::pick_interinter_wedge(&svtav1_dsp::port_wedge_masks::WedgeMasks, &svtav1_dsp::port_wedge_search::SearchCtx, svtav1_types::block::BlockSize, &[u8], &[u16], usize, &[u8], &[u16], &[i16], &[i16]) -> svtav1_dsp::port_wedge_search::PickedMask
 pub fn svtav1_dsp::port_wedge_search::pick_wedge(&svtav1_dsp::port_wedge_masks::WedgeMasks, &svtav1_dsp::port_wedge_search::SearchCtx, svtav1_types::block::BlockSize, &[u8], &[u16], usize, &[u8], &[u16], &[i16], &[i16]) -> (usize, i32)
@@ -1023,6 +952,7 @@ pub svtav1_dsp::quant::QuantParam::shift: i32
 pub fn svtav1_dsp::quant::dequantize(&[svtav1_types::transform::TranLow], &[i32; 2], &mut [svtav1_types::transform::TranLow], usize)
 pub fn svtav1_dsp::quant::quantize(&[svtav1_types::transform::TranLow], &svtav1_dsp::quant::QuantParam, &mut [svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize) -> usize
 pub mod svtav1_dsp::quant_coding
+pub fn svtav1_dsp::quant_coding::eob_from_iscan(&[i32], &[u16]) -> u16
 pub fn svtav1_dsp::quant_coding::quantize_b_raster(&[i32], &mut [i32], &mut [i32], &[i32; 2], &[i32; 2], &[i32; 2], &[i32; 2], &[i32; 2], i32)
 pub fn svtav1_dsp::quant_coding::quantize_fp_raster(&[i32], &mut [i32], &mut [i32], &[i32; 2], &[i32; 2], &[i32; 2], i32)
 pub mod svtav1_dsp::quant_tables
@@ -1140,15 +1070,6 @@ pub fn svtav1_dsp::restoration::wiener_decompose_sep_sym(usize, &[i64], &[i64], 
 pub type svtav1_dsp::restoration::StripeBoundaries = svtav1_dsp::restoration::StripeBoundariesT<u8>
 pub mod svtav1_dsp::sad
 pub fn svtav1_dsp::sad::sad(&[u8], usize, &[u8], usize, usize, usize) -> u32
-pub mod svtav1_dsp::scale
-pub struct svtav1_dsp::scale::ScaleFactors [also: svtav1_dsp::port_scale_factors]
-pub svtav1_dsp::scale::ScaleFactors::x_scale: i32
-pub svtav1_dsp::scale::ScaleFactors::y_scale: i32
-pub fn svtav1_dsp::scale::ScaleFactors::is_scaled(&self) -> bool
-pub fn svtav1_dsp::scale::ScaleFactors::new(u32, u32, u32, u32) -> Self
-pub fn svtav1_dsp::scale::ScaleFactors::scale_x(&self, i32) -> i32
-pub fn svtav1_dsp::scale::ScaleFactors::scale_y(&self, i32) -> i32
-pub fn svtav1_dsp::scale::scaled_prediction(&[u8], usize, &mut [u8], usize, i32, i32, usize, usize, &svtav1_dsp::scale::ScaleFactors, usize, usize)
 pub mod svtav1_dsp::subpel_variance
 pub const svtav1_dsp::subpel_variance::BILINEAR_FILTERS_2T: [[u8; 2]; 8]
 pub fn svtav1_dsp::subpel_variance::sub_pixel_variance(&[u8], usize, usize, usize, usize, &[u8], usize, usize, usize, usize) -> (u32, u32)
@@ -1170,6 +1091,8 @@ pub const svtav1_dsp::superres::SCALE_NUMERATOR: u32
 pub const svtav1_dsp::superres::UPSCALE_BORDER_COLS: usize
 pub const svtav1_dsp::superres::UPSCALE_NORMATIVE_TAPS: usize
 pub static svtav1_dsp::superres::RESIZE_FILTER_NORMATIVE: [[i16; 8]; 64]
+pub fn svtav1_dsp::superres::highbd_upscale_normative_plane(&[u16], usize, usize, &mut [u16], usize, usize, usize, i32)
+pub fn svtav1_dsp::superres::highbd_upscale_normative_row(&[u16], usize, usize, &mut [u16], usize, i32, i32, svtav1_dsp::superres::TileColPad, i32)
 pub fn svtav1_dsp::superres::scaled_size(u16, u8) -> u16
 pub fn svtav1_dsp::superres::upscale_convolve_step(i32, i32) -> i32
 pub fn svtav1_dsp::superres::upscale_convolve_x0(i32, i32, i32) -> i32
@@ -1180,8 +1103,8 @@ pub enum svtav1_dsp::txfm_dispatch::InvReconError
 pub svtav1_dsp::txfm_dispatch::InvReconError::NoKernel(svtav1_types::transform::TxSize, svtav1_types::transform::TxType)
 pub svtav1_dsp::txfm_dispatch::InvReconError::UnsupportedType32x32(svtav1_types::transform::TxType)
 pub svtav1_dsp::txfm_dispatch::InvReconError::UnsupportedType64x64(svtav1_types::transform::TxType)
-pub fn svtav1_dsp::txfm_dispatch::flip_cfg(svtav1_types::transform::TxType) -> (bool, bool)
-pub fn svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType) -> bool
+pub const fn svtav1_dsp::txfm_dispatch::flip_cfg(svtav1_types::transform::TxType) -> (bool, bool)
+pub fn svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(&[i16], &mut [svtav1_types::transform::TranLow], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType) -> bool
 pub fn svtav1_dsp::txfm_dispatch::highbd_inv_txfm_add(&[svtav1_types::transform::TranLow], usize, &[u16], usize, &mut [u16], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType, u32, bool, u8) -> core::result::Result<(), svtav1_dsp::txfm_dispatch::InvReconError>
 pub fn svtav1_dsp::txfm_dispatch::inv_transform_recon(&[svtav1_types::transform::TranLow], usize, &[u16], usize, &mut [u16], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType, bool, u8) -> core::result::Result<(), svtav1_dsp::txfm_dispatch::InvReconError>
 pub fn svtav1_dsp::txfm_dispatch::inv_transform_recon8bit(&[svtav1_types::transform::TranLow], usize, &[u8], usize, &mut [u8], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType, bool) -> core::result::Result<(), svtav1_dsp::txfm_dispatch::InvReconError>
@@ -1190,27 +1113,11 @@ pub fn svtav1_dsp::txfm_dispatch::inv_transform_recon_in_place(&[svtav1_types::t
 pub fn svtav1_dsp::txfm_dispatch::inv_txfm2d_dispatch(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType) -> bool
 pub fn svtav1_dsp::txfm_dispatch::inv_txfm2d_dispatch_bd(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, svtav1_types::transform::TxSize, svtav1_types::transform::TxType, u8) -> bool
 pub const fn svtav1_dsp::txfm_dispatch::max_eob(svtav1_types::transform::TxSize) -> u32
-pub mod svtav1_dsp::txfm_simd
-pub fn svtav1_dsp::txfm_simd::try_fwd_4dim(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool) -> bool
-pub fn svtav1_dsp::txfm_simd::try_fwd_adst(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8) -> bool
-pub fn svtav1_dsp::txfm_simd::try_fwd_dct_rect(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize) -> bool
-pub fn svtav1_dsp::txfm_simd::try_fwd_dct_square(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize) -> bool
-pub fn svtav1_dsp::txfm_simd::try_fwd_ext(&[svtav1_types::transform::TranLow], &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool) -> bool
-pub fn svtav1_dsp::txfm_simd::try_inv_4dim(&[svtav1_types::transform::TranLow], usize, &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool, u8) -> bool
-pub fn svtav1_dsp::txfm_simd::try_inv_adst(&[svtav1_types::transform::TranLow], usize, &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, u8) -> bool
-pub fn svtav1_dsp::txfm_simd::try_inv_dct_rect(&[svtav1_types::transform::TranLow], usize, &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8) -> bool
-pub fn svtav1_dsp::txfm_simd::try_inv_dct_square(&[svtav1_types::transform::TranLow], usize, &mut [svtav1_types::transform::TranLow], usize, usize, u8) -> bool
-pub fn svtav1_dsp::txfm_simd::try_inv_ext(&[svtav1_types::transform::TranLow], usize, &mut [svtav1_types::transform::TranLow], usize, usize, usize, u8, u8, bool, bool, u8) -> bool
 pub mod svtav1_dsp::variance
 pub fn svtav1_dsp::variance::variance(&[u8], usize, usize, usize) -> (u64, u32)
 pub fn svtav1_dsp::variance::variance_diff(&[u8], usize, &[u8], usize, usize, usize) -> u32
-pub mod svtav1_dsp::warp
-pub const svtav1_dsp::warp::WARPEDMODEL_PREC_BITS: u32
-pub const svtav1_dsp::warp::WARP_PARAM_REDUCE_BITS: u32
-pub fn svtav1_dsp::warp::count_warp_samples(core::option::Option<(i16, i16)>, core::option::Option<(i16, i16)>, core::option::Option<(i16, i16)>, core::option::Option<(i16, i16)>) -> u8
-pub fn svtav1_dsp::warp::warp_prediction(&[u8], usize, &mut [u8], usize, &svtav1_types::motion::WarpedMotionParams, i32, i32, usize, usize, usize, usize)
 
-## trait impls (69 types)
+## trait impls (58 types)
 
 svtav1_dsp::fwd_txfm_pf::HandleTransform: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::fwd_txfm_pf::TxCoeffShape: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -1224,23 +1131,15 @@ svtav1_dsp::port_convolve::ConvolveParams: Clone, Copy, Debug
 svtav1_dsp::port_convolve::FilterParams: Clone, Copy, Debug
 svtav1_dsp::port_convolve::InterpFilterKind: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_convolve::SrcView<'a>: Clone, Copy
-svtav1_dsp::port_convolve_hbd::HbdKernel: Clone, Copy, Debug, Eq, PartialEq
-svtav1_dsp::port_convolve_hbd::SrcView16<'a>: Clone, Copy
 svtav1_dsp::port_enc_make_pred::DstPlane<'a>: Debug
 svtav1_dsp::port_enc_make_pred::MakePredError: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_enc_make_pred::SrcPlanes<'a>: Clone, Copy, Debug
-svtav1_dsp::port_full_pd1_pred::PostPasses: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_ifs::IfsCandidateCost: Clone, Copy, Debug
 svtav1_dsp::port_ifs::IfsCtrls: Clone, Copy, Debug
 svtav1_dsp::port_ifs::IfsResult: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_ifs::SimpleLumaUnipred: Default
 svtav1_dsp::port_interintra::IiMasks: Default
-svtav1_dsp::port_interintra::InterIntraMode: Clone, Copy, Debug, Eq, PartialEq
-svtav1_dsp::port_make_pred::MakePredLeaf: Clone, Copy, Debug, Eq, PartialEq
-svtav1_dsp::port_make_pred::MaskedPredScratch: Clone, Copy, Debug, Eq, PartialEq
-svtav1_dsp::port_make_pred::PackedSrcGeom: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_masked_blend::InterInterCompoundData: Clone, Copy, Debug
-svtav1_dsp::port_masked_compound::CompoundType: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_masked_compound::DiffwtdMaskType: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_model_rd::PlaneRd: Clone, Copy, Debug, Default
 svtav1_dsp::port_obmc_build::NbPredGeom: Clone, Copy, Debug, Eq, PartialEq
@@ -1250,7 +1149,6 @@ svtav1_dsp::port_obmc_nb_pred::Neighbour: Clone, Copy, Debug
 svtav1_dsp::port_obmc_pred::NbMi: Clone, Copy, Debug
 svtav1_dsp::port_obmc_pred::PredEdges: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_dsp::port_obmc_pred::VisitedNb: Clone, Copy, Debug, Eq, PartialEq
-svtav1_dsp::port_obmc_single_pred::ObmcPicDims: Clone, Copy, Debug
 svtav1_dsp::port_pd_pred::BlkGeom: Clone, Copy, Debug
 svtav1_dsp::port_pd_pred::RefPlane16<'a>: Clone, Copy, Debug
 svtav1_dsp::port_scale_factors::DistWtdWeights: Clone, Copy, Debug, Eq, PartialEq
@@ -1260,7 +1158,6 @@ svtav1_dsp::port_sgr::SgrDst<'a>: Debug
 svtav1_dsp::port_sgr::SgrParamsType: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_sgr::SgrSrc<'a>: Clone, Copy, Debug
 svtav1_dsp::port_subpel_params::MbEdges: Clone, Copy, Debug
-svtav1_dsp::port_subpel_params::Mv: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_dsp::port_subpel_params::RefGeometry: Clone, Copy, Debug
 svtav1_dsp::port_tf_pred::TfDepthMismatch: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::port_tf_pred::TfDst<'a>: Debug
@@ -1278,19 +1175,18 @@ svtav1_dsp::restoration::RestUnitParams: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::restoration::StripeBoundariesT<T>: Clone, Debug, Default
 svtav1_dsp::restoration::TileLimits: Clone, Copy, Debug
 svtav1_dsp::restoration::WienerInfo: Clone, Copy, Debug, Default, Eq, PartialEq
-svtav1_dsp::scale::ScaleFactors: Clone, Copy, Debug
 svtav1_dsp::superres::TileColPad: Clone, Copy, Debug, Eq, PartialEq
 svtav1_dsp::txfm_dispatch::InvReconError: Clone, Copy, Debug, Eq, PartialEq
 
 ## auto traits
 
-68 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+58 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1_dsp::port_enc_make_pred::DstPlane<'a>: !UnwindSafe
 svtav1_dsp::port_enc_make_pred::MaskedCompound<'a>: !UnwindSafe
 svtav1_dsp::port_obmc_data::CalcTargetWeightedPredCtxt<'a>: !UnwindSafe
 svtav1_dsp::port_obmc_nb_pred::ObmcScratch<'a>: !UnwindSafe
 svtav1_dsp::port_obmc_pred::ObmcPlanes<'a>: !UnwindSafe
-svtav1_dsp::port_obmc_single_pred::ObmcPlaneIo<'a>: !UnwindSafe
+svtav1_dsp::port_obmc_pred::ObmcPlanesHbd<'a>: !UnwindSafe
 svtav1_dsp::port_pd_pred::PredPlanes16<'a>: !UnwindSafe
 svtav1_dsp::port_pd_pred::PredPlanes<'a>: !UnwindSafe
 svtav1_dsp::port_sgr::SgrDst<'a>: !UnwindSafe
@@ -1298,15 +1194,9 @@ svtav1_dsp::port_tf_pred::TfDst<'a>: !UnwindSafe
 svtav1_dsp::port_warp::WarpPlaneIo<'a>: !UnwindSafe
 svtav1_dsp::resize::FramePlane<'a>: !UnwindSafe
 svtav1_dsp::restoration::StripeBoundariesT<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-## arch shapes (13 shapes: 7 on every recorded arch, 6 arch-unique)
+## arch shapes (7 shapes: 7 on every recorded arch, 0 arch-unique)
 
-[aarch64] pub fn svtav1_dsp::me_sad::block_sad_<tier>(archmage::tokens::generated::<arch>::<ArchToken>, &[u8], usize, &[u8], usize, usize, usize) -> u32
-[x86_64] pub fn svtav1_dsp::me_sad::block_sad_<tier>(archmage::tokens::generated::<arch>::Desktop64, &[u8], usize, &[u8], usize, usize, usize) -> u32
-[aarch64] pub fn svtav1_dsp::me_sad::block_sad_arm_<tier>(archmage::tokens::generated::<arch>::<ArchToken>, &[u8], usize, &[u8], usize, usize, usize) -> u32
-[x86_64] pub fn svtav1_dsp::me_sad::block_sad_x4_<tier>(archmage::tokens::generated::<arch>::Desktop64, &[u8], usize, [&[u8]; 4], usize, usize, usize) -> [u32; 4]
 [all] pub fn svtav1_dsp::me_sad::block_sum_<tier>(&[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
-[aarch64] pub fn svtav1_dsp::me_sad::block_sum_sse_<tier>(archmage::tokens::generated::<arch>::<ArchToken>, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
-[x86_64] pub fn svtav1_dsp::me_sad::block_sum_sse_<tier>(archmage::tokens::generated::<arch>::Desktop64, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
 [all] pub fn svtav1_dsp::port_masked_compound::<tier>(&[u8], usize, &[u8], usize, usize, usize) -> i64
 [all] pub fn svtav1_dsp::port_masked_compound::highbd_<tier>(&[u16], usize, &[u16], usize, usize, usize) -> i64
 [all] pub fn svtav1_dsp::port_model_rd::model_rd_from_<tier>(svtav1_types::block::BlockSize, i16, u8, u64, bool) -> (u32, u64)
@@ -1316,10 +1206,7 @@ svtav1_dsp::restoration::StripeBoundariesT<T>: !Freeze !RefUnwindSafe !Send !Syn
 
 ## arch surface: aarch64 (10 lines)
 
-pub fn svtav1_dsp::me_sad::block_sad_arm_v2(archmage::tokens::generated::arm::Arm64V2Token, &[u8], usize, &[u8], usize, usize, usize) -> u32
-pub fn svtav1_dsp::me_sad::block_sad_neon(archmage::tokens::generated::arm::NeonToken, &[u8], usize, &[u8], usize, usize, usize) -> u32
 pub fn svtav1_dsp::me_sad::block_sum_sse(&[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
-pub fn svtav1_dsp::me_sad::block_sum_sse_neon(archmage::tokens::generated::arm::NeonToken, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
 pub fn svtav1_dsp::port_masked_compound::highbd_sse(&[u16], usize, &[u16], usize, usize, usize) -> i64
 pub fn svtav1_dsp::port_masked_compound::sse(&[u8], usize, &[u8], usize, usize, usize) -> i64
 pub fn svtav1_dsp::port_model_rd::model_rd_from_sse(svtav1_types::block::BlockSize, i16, u8, u64, bool) -> (u32, u64)
@@ -1327,12 +1214,9 @@ pub fn svtav1_dsp::subpel_variance::variance_diff_sse(&[u8], usize, usize, &[u8]
 pub fn svtav1_dsp::variance::sse(&[u8], usize, &[u8], usize, usize, usize) -> u64
 pub svtav1_dsp::port_model_rd::PlaneRd::sse: i64
 
-## arch surface: x86_64 (10 lines)
+## arch surface: x86_64 (7 lines)
 
-pub fn svtav1_dsp::me_sad::block_sad_v3(archmage::tokens::generated::x86::Desktop64, &[u8], usize, &[u8], usize, usize, usize) -> u32
-pub fn svtav1_dsp::me_sad::block_sad_x4_v3(archmage::tokens::generated::x86::Desktop64, &[u8], usize, [&[u8]; 4], usize, usize, usize) -> [u32; 4]
 pub fn svtav1_dsp::me_sad::block_sum_sse(&[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
-pub fn svtav1_dsp::me_sad::block_sum_sse_v3(archmage::tokens::generated::x86::Desktop64, &[u8], usize, &[u8], usize, usize, usize) -> (i32, u32)
 pub fn svtav1_dsp::port_masked_compound::highbd_sse(&[u16], usize, &[u16], usize, usize, usize) -> i64
 pub fn svtav1_dsp::port_masked_compound::sse(&[u8], usize, &[u8], usize, usize, usize) -> i64
 pub fn svtav1_dsp::port_model_rd::model_rd_from_sse(svtav1_types::block::BlockSize, i16, u8, u64, bool) -> (u32, u64)

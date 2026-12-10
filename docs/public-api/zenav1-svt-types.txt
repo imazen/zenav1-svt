@@ -6,26 +6,26 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-types.txt 880 lines (supported surface) | zenav1-svt-types.features.txt 2 added (features: fallible-alloc,std) | zenav1-svt-types.internal.txt 115 lines (115 hidden + 0 excluded-feature)
+# files: zenav1-svt-types.txt 954 lines (supported surface) | zenav1-svt-types.features.txt 2 added (features: fallible-alloc,std) | zenav1-svt-types.internal.txt 75 lines (75 hidden + 0 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
 #
-#   pub modules                                23
-#   pub types (struct/enum/trait/alias)        79
-#   pub consts/statics                        225
+#   pub modules                                29
+#   pub types (struct/enum/trait/alias)        82
+#   pub consts/statics                        266
 #   pub macros                                  2
-#   inherent methods                            3
+#   inherent methods                            5
 #   struct fields                             209
-#   enum variants                             268
-#   trait roster entries (type × trait)       384
-#   auto-trait-complete types                  73
+#   enum variants                             288
+#   trait roster entries (type × trait)       408
+#   auto-trait-complete types                  75
 #
 # per-module pub lines:
-#   (root)                           24
-#   svtav1_types                    785
+#   (root)                           52
+#   svtav1_types                    829
 
-## items (806 lines)
+## items (877 lines)
 
 pub mod svtav1_types
 pub mod svtav1_types::alloc_util
@@ -226,6 +226,20 @@ pub svtav1_types::block_mode::MbModeInfo::segment_id: u8
 pub struct svtav1_types::block_mode::PaletteLumaModeInfo
 pub svtav1_types::block_mode::PaletteLumaModeInfo::palette_colors: [u16; 8]
 pub svtav1_types::block_mode::PaletteLumaModeInfo::palette_size: u8
+pub mod svtav1_types::chroma
+#[repr(u8)] pub enum svtav1_types::chroma::ChromaFormat
+pub svtav1_types::chroma::ChromaFormat::Yuv400 = 0
+pub svtav1_types::chroma::ChromaFormat::Yuv420 = 1
+pub svtav1_types::chroma::ChromaFormat::Yuv422 = 2
+pub svtav1_types::chroma::ChromaFormat::Yuv444 = 3
+pub const fn svtav1_types::chroma::ChromaFormat::chroma_format_idc(self) -> u8
+pub const fn svtav1_types::chroma::ChromaFormat::chroma_height(self, usize) -> usize
+pub const fn svtav1_types::chroma::ChromaFormat::chroma_width(self, usize) -> usize
+pub const fn svtav1_types::chroma::ChromaFormat::is_chroma_reference(self, usize, usize, usize, usize) -> bool
+pub const fn svtav1_types::chroma::ChromaFormat::plane_block_size(self, svtav1_types::block::BlockSize) -> core::option::Option<svtav1_types::block::BlockSize>
+pub const fn svtav1_types::chroma::ChromaFormat::required_profile(self, u8) -> u8
+pub const fn svtav1_types::chroma::ChromaFormat::subsampling_x(self) -> u8
+pub const fn svtav1_types::chroma::ChromaFormat::subsampling_y(self) -> u8
 pub mod svtav1_types::constants
 pub const svtav1_types::constants::BLOCK_SIZE_64: u32
 pub const svtav1_types::constants::EB_HME_SEARCH_AREA_COLUMN_MAX_COUNT: usize
@@ -275,7 +289,9 @@ pub svtav1_types::frame::FrameType::IntraOnly = 2
 pub svtav1_types::frame::FrameType::Key = 0
 pub svtav1_types::frame::FrameType::Switch = 3
 pub const svtav1_types::frame::FrameType::COUNT: usize
-pub const fn svtav1_types::frame::FrameType::is_intra(self) -> bool
+pub const fn svtav1_types::frame::FrameType::as_rate_model_arg(self) -> i32
+pub const fn svtav1_types::frame::FrameType::is_intra_only(self) -> bool
+pub const fn svtav1_types::frame::FrameType::is_key(self) -> bool
 #[repr(u8)] pub enum svtav1_types::frame::MdBitDepthMode
 pub svtav1_types::frame::MdBitDepthMode::Bit10 = 1
 pub svtav1_types::frame::MdBitDepthMode::Bit8 = 0
@@ -288,6 +304,7 @@ pub svtav1_types::frame::Plane::Y = 0
 pub svtav1_types::frame::PlaneType::Uv = 1
 pub svtav1_types::frame::PlaneType::Y = 0
 #[repr(u8)] pub enum svtav1_types::frame::PredStructure
+pub svtav1_types::frame::PredStructure::AllIntra = 0
 pub svtav1_types::frame::PredStructure::LowDelay = 1
 pub svtav1_types::frame::PredStructure::RandomAccess = 2
 #[repr(u8)] pub enum svtav1_types::frame::RefreshFrameContextMode
@@ -358,6 +375,38 @@ pub svtav1_types::interp::SubpelSearchType::Use8Taps = 3
 pub svtav1_types::interp::SubpelStage::Me = 0
 pub svtav1_types::interp::SubpelStage::Pme = 1
 pub const svtav1_types::interp::AOM_INTERP_EXTEND: usize
+pub mod svtav1_types::math
+pub mod svtav1_types::math::rd
+pub const svtav1_types::math::rd::AV1_PROB_COST_SHIFT: u32
+pub const svtav1_types::math::rd::RDDIV_BITS: u32
+pub const fn svtav1_types::math::rd::rdcost_i64(i64, i64, i64) -> i64
+pub const fn svtav1_types::math::rd::rdcost_u64(u64, u64, u64) -> u64
+pub mod svtav1_types::math::shift_i32
+pub const fn svtav1_types::math::shift_i32::round_power_of_two_i32(i32, i32) -> i32
+pub const fn svtav1_types::math::shift_i32::round_power_of_two_i64(i64, i32) -> i64
+pub const fn svtav1_types::math::shift_i32::round_power_of_two_signed_i32(i32, i32) -> i32
+pub const fn svtav1_types::math::shift_i32::round_power_of_two_signed_i64(i64, i32) -> i64
+pub mod svtav1_types::math::shift_u32
+pub const fn svtav1_types::math::shift_u32::clip3_i32(i32, i32, i32) -> i32
+pub const fn svtav1_types::math::shift_u32::clip3_i64(i64, i64, i64) -> i64
+pub const fn svtav1_types::math::shift_u32::divide_and_round_i32(i32, i32) -> i32
+pub const fn svtav1_types::math::shift_u32::divide_and_round_i64(i64, i64) -> i64
+pub const fn svtav1_types::math::shift_u32::divide_and_round_u32(u32, u32) -> u32
+pub const fn svtav1_types::math::shift_u32::divide_and_round_u64(u64, u64) -> u64
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_i32(i32, u32) -> i32
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_i64(i64, u32) -> i64
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_signed_i32(i32, u32) -> i32
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_signed_i64(i64, u32) -> i64
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_u32(u32, u32) -> u32
+pub const fn svtav1_types::math::shift_u32::round_power_of_two_u64(u64, u32) -> u64
+pub mod svtav1_types::metadata
+pub svtav1_types::metadata::MetadataType::FrameSize = 6
+pub svtav1_types::metadata::MetadataType::HdrCll = 1
+pub svtav1_types::metadata::MetadataType::HdrMdcv = 2
+pub svtav1_types::metadata::MetadataType::ItutT35 = 4
+pub svtav1_types::metadata::MetadataType::Reserved0 = 0
+pub svtav1_types::metadata::MetadataType::Scalability = 3
+pub svtav1_types::metadata::MetadataType::Timecode = 5
 pub mod svtav1_types::motion
 #[repr(u8)] pub enum svtav1_types::motion::TransformationType
 pub svtav1_types::motion::TransformationType::Affine = 3
@@ -421,6 +470,8 @@ pub svtav1_types::partition::Part::V = 2
 pub svtav1_types::partition::Part::V4 = 4
 pub svtav1_types::partition::Part::Va = 7
 pub svtav1_types::partition::Part::Vb = 8
+pub fn svtav1_types::partition::Part::is_horizontal(self) -> bool
+pub fn svtav1_types::partition::Part::is_vertical(self) -> bool
 #[repr(u8)] pub enum svtav1_types::partition::PartitionType
 pub svtav1_types::partition::PartitionType::Horz = 1
 pub svtav1_types::partition::PartitionType::Horz4 = 8
@@ -444,6 +495,7 @@ pub svtav1_types::prediction::CompoundType::Average = 0
 pub svtav1_types::prediction::CompoundType::DiffWtd = 3
 pub svtav1_types::prediction::CompoundType::DistWtd = 1
 pub svtav1_types::prediction::CompoundType::Wedge = 2
+pub const svtav1_types::prediction::CompoundType::ALL: [Self; 4]
 pub const svtav1_types::prediction::CompoundType::COUNT: usize
 pub const svtav1_types::prediction::CompoundType::MASKED_TYPES: usize
 #[repr(u8)] pub enum svtav1_types::prediction::FilterIntraMode
@@ -458,6 +510,7 @@ pub svtav1_types::prediction::InterIntraMode::IiDcPred = 0
 pub svtav1_types::prediction::InterIntraMode::IiHPred = 2
 pub svtav1_types::prediction::InterIntraMode::IiSmoothPred = 3
 pub svtav1_types::prediction::InterIntraMode::IiVPred = 1
+pub const svtav1_types::prediction::InterIntraMode::ALL: [Self; 4]
 pub const svtav1_types::prediction::InterIntraMode::COUNT: usize
 #[repr(u8)] pub enum svtav1_types::prediction::MotionMode
 pub svtav1_types::prediction::MotionMode::ObmcCausal = 1
@@ -596,6 +649,7 @@ pub svtav1_types::reference::ReferenceFrame::None = -1
 pub const fn svtav1_types::reference::ReferenceFrame::as_i8(self) -> i8
 #[repr(u8)] pub enum svtav1_types::reference::ReferenceMode
 pub svtav1_types::reference::ReferenceMode::Compound = 1
+pub svtav1_types::reference::ReferenceMode::IntraSentinel = 255
 pub svtav1_types::reference::ReferenceMode::Select = 2
 pub svtav1_types::reference::ReferenceMode::Single = 0
 pub const svtav1_types::reference::ReferenceMode::COUNT: usize
@@ -609,6 +663,9 @@ pub svtav1_types::reference::UniDirCompRef::Last3Golden = 6
 pub svtav1_types::reference::UniDirCompRef::LastGolden = 2
 pub svtav1_types::reference::UniDirCompRef::LastLast2 = 0
 pub svtav1_types::reference::UniDirCompRef::LastLast3 = 1
+pub const svtav1_types::reference::ALTREF2_FRAME: i8
+pub const svtav1_types::reference::ALTREF_FRAME: i8
+pub const svtav1_types::reference::BWDREF_FRAME: i8
 pub const svtav1_types::reference::BWD_REFS: usize
 pub const svtav1_types::reference::COMP_GROUP_IDX_CONTEXTS: usize
 pub const svtav1_types::reference::COMP_INDEX_CONTEXTS: usize
@@ -618,11 +675,17 @@ pub const svtav1_types::reference::COMP_REF_TYPE_CONTEXTS: usize
 pub const svtav1_types::reference::DRL_MODE_CONTEXTS: usize
 pub const svtav1_types::reference::FWD_REFS: usize
 pub const svtav1_types::reference::GLOBALMV_MODE_CONTEXTS: usize
+pub const svtav1_types::reference::GOLDEN_FRAME: i8
 pub const svtav1_types::reference::INTER_MODE_CONTEXTS: usize
 pub const svtav1_types::reference::INTER_REFS_PER_FRAME: usize
+pub const svtav1_types::reference::INTRA_FRAME: i8
 pub const svtav1_types::reference::INTRA_INTER_CONTEXTS: usize
+pub const svtav1_types::reference::LAST2_FRAME: i8
+pub const svtav1_types::reference::LAST3_FRAME: i8
+pub const svtav1_types::reference::LAST_FRAME: i8
 pub const svtav1_types::reference::MODE_CTX_REF_FRAMES: usize
 pub const svtav1_types::reference::NEWMV_MODE_CONTEXTS: usize
+pub const svtav1_types::reference::NONE_FRAME: i8
 pub const svtav1_types::reference::REFMV_MODE_CONTEXTS: usize
 pub const svtav1_types::reference::REFS_PER_FRAME: usize
 pub const svtav1_types::reference::REF_CONTEXTS: usize
@@ -832,9 +895,17 @@ pub svtav1_types::EncodeError::InvalidDimensions::height: u32
 pub svtav1_types::EncodeError::InvalidDimensions::reason: &'static str
 pub svtav1_types::EncodeError::InvalidDimensions::width: u32
 pub svtav1_types::EncodeError::UnsupportedConfig(&'static str)
+#[repr(u8)] pub enum svtav1_types::MetadataType [also: svtav1_types::metadata]
+pub svtav1_types::MetadataType::FrameSize = 6
+pub svtav1_types::MetadataType::HdrCll = 1
+pub svtav1_types::MetadataType::HdrMdcv = 2
+pub svtav1_types::MetadataType::ItutT35 = 4
+pub svtav1_types::MetadataType::Reserved0 = 0
+pub svtav1_types::MetadataType::Scalability = 3
+pub svtav1_types::MetadataType::Timecode = 5
 pub type svtav1_types::EncodeResult<T> = core::result::Result<T, whereat::at::At<svtav1_types::error::EncodeError>> [also: svtav1_types::error]
 
-## trait impls (73 types)
+## trait impls (76 types)
 
 svtav1_types::bitstream::DecoderModelInfo: Clone, Copy, Debug, Default
 svtav1_types::bitstream::DeltaLfParams: Clone, Copy, Debug, Default
@@ -854,11 +925,12 @@ svtav1_types::block::BlockSize: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, Pa
 svtav1_types::block_mode::BlockModeInfo: Clone, Copy, Debug, Default
 svtav1_types::block_mode::MbModeInfo: Clone, Copy, Debug, Default
 svtav1_types::block_mode::PaletteLumaModeInfo: Clone, Copy, Debug, Default
+svtav1_types::chroma::ChromaFormat: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, TryFrom<zenpixels::sample::plane::ChromaSubsampling>
 svtav1_types::error::EncodeError: Debug, Display, Error, From<enough::reason::StopReason>
 svtav1_types::frame::BitstreamProfile: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::frame::ColorConfig: Clone, Copy, Debug, Default
 svtav1_types::frame::FrameContextIndex: Clone, Copy, Debug, Eq, Hash, PartialEq
-svtav1_types::frame::FrameType: Clone, Copy, Debug, Eq, Hash, PartialEq
+svtav1_types::frame::FrameType: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 svtav1_types::frame::MdBitDepthMode: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::frame::Plane: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::frame::PlaneType: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -872,15 +944,16 @@ svtav1_types::interp::SubpelForceStop: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::interp::SubpelSearchMethod: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::interp::SubpelSearchType: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::interp::SubpelStage: Clone, Copy, Debug, Eq, Hash, PartialEq
+svtav1_types::metadata::MetadataType: Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd
 svtav1_types::motion::CandidateMv: Clone, Copy, Debug, Default
 svtav1_types::motion::FullMvLimits: Clone, Copy, Debug, Default
 svtav1_types::motion::Mv: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-svtav1_types::motion::SubpelMvLimits: Clone, Copy, Debug, Default
-svtav1_types::motion::TransformationType: Clone, Copy, Debug, Eq, Hash, PartialEq
+svtav1_types::motion::SubpelMvLimits: Clone, Copy, Debug, Default, Eq, PartialEq
+svtav1_types::motion::TransformationType: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 svtav1_types::motion::WarpedMotionParams: Clone, Copy, Debug, Default
 svtav1_types::partition::Part: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::partition::PartitionType: Clone, Copy, Debug, Eq, Hash, PartialEq
-svtav1_types::prediction::CompoundType: Clone, Copy, Debug, Eq, Hash, PartialEq
+svtav1_types::prediction::CompoundType: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 svtav1_types::prediction::FilterIntraMode: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::prediction::InterInterCompoundData: Clone, Copy, Debug, Default
 svtav1_types::prediction::InterIntraMode: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -888,7 +961,7 @@ svtav1_types::prediction::MotionMode: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::prediction::PaletteSize: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::prediction::PredictionMode: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::prediction::UvPredictionMode: Clone, Copy, Debug, Eq, Hash, PartialEq
-svtav1_types::quantization::DistortionType: Clone, Copy, Debug, Eq, Hash, PartialEq
+svtav1_types::quantization::DistortionType: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 svtav1_types::quantization::QuantizationParams: Clone, Copy, Debug, Default
 svtav1_types::reference::CompReferenceType: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::reference::PredDirection: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -909,7 +982,8 @@ svtav1_types::transform::TxSize: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, P
 svtav1_types::transform::TxType: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::transform::TxType1D: Clone, Copy, Debug, Eq, Hash, PartialEq
 svtav1_types::transform::TxfmParam: Clone, Copy, Debug
+zenpixels::sample::plane::ChromaSubsampling: From<svtav1_types::chroma::ChromaFormat>
 
 ## auto traits
 
-73 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+75 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

@@ -199,6 +199,10 @@ fn classify_planar_view<'a>(
 impl EncodePipeline {
     /// Encode one frame from a [`zenpixels::PlanarView`].
     ///
+    /// The pipeline's configured CICP applies to the whole sequence. Set it
+    /// with [`Self::with_cicp`] before submitting the first frame. Strided
+    /// planes are borrowed and banded planes are packed before encoding.
+    ///
     /// Supports:
     /// - 1 plane (`PlaneRole::Y`) when the pipeline is configured for monochrome;
     /// - 3 planes (`Y`, `Cb`, `Cr`) matching the pipeline's configured

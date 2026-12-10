@@ -160,7 +160,7 @@ impl svtav1::avif::AvifEncoder
 pub const fn svtav1::avif::AvifEncoder::bit_depth(&self) -> u8
 pub fn svtav1::avif::AvifEncoder::chroma_subsampling(&self) -> svtav1::avif::ChromaSubsampling
 pub fn svtav1::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
-pub fn svtav1::avif::AvifEncoder::encode_planar(&self, &zenpixels::buffer::PlanarView<'_>) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u32) -> core::result::Result<svtav1::avif::EncodedAvif, svtav1::avif::EncodeError>
@@ -197,6 +197,7 @@ pub fn svtav1::avif::AvifEncoder::with_policy(self, svtav1::policy::EncodingPoli
 pub fn svtav1::avif::AvifEncoder::with_qm(self, bool) -> Self
 pub fn svtav1::avif::AvifEncoder::with_quality(self, f32) -> Self
 pub fn svtav1::avif::AvifEncoder::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub fn svtav1::avif::AvifEncoder::with_sharpness(self, i8) -> Self
 pub fn svtav1::avif::AvifEncoder::with_speed(self, impl core::convert::Into<svtav1::policy::Speed>) -> Self
 pub fn svtav1::avif::AvifEncoder::with_srgb(self) -> Self
 pub fn svtav1::avif::AvifEncoder::with_stop(self, impl enough::Stop + 'static) -> Self

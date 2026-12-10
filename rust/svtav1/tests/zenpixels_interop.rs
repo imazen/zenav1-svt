@@ -236,6 +236,29 @@ fn encode_planar_10bit_ignores_out_of_range_slack_and_matches_tight() {
         enc10.encode_planar(&tight_view_420).unwrap().data
     );
 
+    let mut luma_bands = zenpixels::PlaneBuf::new_banded(
+        w as u32,
+        h as u32,
+        y_fmt,
+        zenpixels::BandSizing::RowsPerBand(8),
+    )
+    .unwrap();
+    let mut luma_view = luma_bands.as_view_mut();
+    for (row, samples) in y.chunks_exact(w).enumerate() {
+        luma_view
+            .row_as_mut::<u16>(row as u32)
+            .unwrap()
+            .copy_from_slice(samples);
+    }
+    let banded_luma = luma_bands.as_view();
+    assert!(banded_luma.is_banded());
+    let banded_view_420 =
+        PlanarView::new(w as u32, h as u32, &[banded_luma, cb_pv, cr_pv]).unwrap();
+    assert_eq!(
+        encoded_420.data,
+        enc10.encode_planar(&banded_view_420).unwrap().data
+    );
+
     let mut raw_pipe = EncodePipeline::new(
         w as u32,
         h as u32,
@@ -1088,6 +1111,40 @@ fn animation_planar_and_pixels_roundtrip_via_zenavif_parse() {
     ];
     let _ = ColorSpace::SRGB; // ensure import stays used if features vary
     let gray_bytes = enc.encode_pixels_animation(&gray_frames).unwrap();
+    let gray_tight = [
+        PixelAnimationFrame {
+            pixels: PixelView::from_bytes(&y0, w as u32, h as u32, &gray_fmt).unwrap(),
+            duration_ms: 40,
+        },
+        gray_frames[1].clone(),
+    ];
+    assert_eq!(
+        gray_bytes,
+        enc.encode_pixels_animation(&gray_tight).unwrap()
+    );
+    let mut gray_bands = zenpixels::PixelBuf::new_banded(
+        w as u32,
+        h as u32,
+        gray_fmt.clone(),
+        zenpixels::BandSizing::RowsPerBand(8),
+    )
+    .unwrap();
+    for (row, samples) in y0.chunks_exact(w).enumerate() {
+        gray_bands.row_mut(row as u32).copy_from_slice(samples);
+    }
+    let gray_banded_frame = gray_bands.as_view();
+    assert!(gray_banded_frame.is_banded());
+    let gray_banded = [
+        PixelAnimationFrame {
+            pixels: gray_banded_frame,
+            duration_ms: 40,
+        },
+        gray_frames[1].clone(),
+    ];
+    assert_eq!(
+        gray_bytes,
+        enc.encode_pixels_animation(&gray_banded).unwrap()
+    );
     let gray_parser = zenavif_parse::AvifParser::from_bytes(&gray_bytes).unwrap();
     assert_eq!(gray_parser.animation_info().unwrap().frame_count, 2);
     assert_eq!(

@@ -136,6 +136,7 @@ impl Default for AnimationOptions {
 /// One planar 4:2:0 image with an optional full-resolution alpha plane.
 /// Use `u8` for 8-bit samples or `u16` for native 10-bit samples.
 /// Chroma and alpha are tightly packed; luma may have a larger stride.
+#[derive(Debug)]
 pub struct AnimationFrame<'a, T = u8> {
     pub y: &'a [T],
     pub u: &'a [T],
@@ -149,6 +150,7 @@ pub struct AnimationFrame<'a, T = u8> {
 /// One grayscale image with optional full-resolution alpha. Use `u8` for
 /// 8-bit samples or `u16` for native 10-bit samples. Alpha is tightly packed;
 /// luma may have a larger stride. No chroma planes are required or encoded.
+#[derive(Debug)]
 pub struct MonochromeAnimationFrame<'a, T = u8> {
     pub y: &'a [T],
     pub y_stride: usize,
@@ -169,6 +171,7 @@ pub struct AnimationTiming {
 /// Accepts monochrome (`[Y]`) or 4:2:0 (`[Y, Cb, Cr]`), optionally paired with
 /// a full-resolution `PlaneRole::Alpha` plane, at 8-bit (`U8` + `Full`) or
 /// 10-bit (`U16` + `U10_LSB`), with arbitrary per-plane strides.
+#[derive(Debug)]
 pub struct PlanarAnimationFrame<'a> {
     pub view: zenpixels::PlanarView<'a>,
     /// Duration in the animation's timescale ticks, strictly positive.

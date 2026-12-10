@@ -14,7 +14,7 @@ Rust; SIMD uses `archmage`/`magetypes` 0.9.33 with `0` tier gaps and zero
 public SIMD token exposure.
 
 Still encoding supports 8/10-bit 4:2:0, Ratchet High Profile 8/10-bit 4:4:4,
-coded-lossless QP 0, monochrome/alpha extensions, and `zenpixels 0.5`
+coded-lossless QP 0, monochrome/alpha extensions, and `zenpixels 0.6`
 `PlanarView`/`PixelView` interop (including native-u16 pipeline inputs and odd
 dimensions). `AvifEncoder` returns OBUs. The `avif-container` animation module
 writes inter-coded animated AVIF by default (`Keyframes::Every(120)`), falling

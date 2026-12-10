@@ -165,7 +165,7 @@ pub struct AvifEncoder {
     policy: Option<EncodingPolicy>,
     reference: SvtReference,
     enhancements: ZenEnhancements,
-    /// Bit depth (8, 10, or 12).
+    /// Bit depth (8 or 10).
     bit_depth: u8,
     /// Chroma subsampling format.
     /// Used when full YUV encoding with chroma-aware QP offsets is wired through.
@@ -523,7 +523,7 @@ impl AvifEncoder {
     /// LIVE: sets `EncodePipeline::hdr.enable_qm`, which drives the frame
     /// header's `using_qmatrix` + qm levels and the quantizer itself. Unset,
     /// the selected reference's default applies (off under mainline,
-    /// on under Ghost Robot). Proven to change the emitted
+    /// on under Ratchet). Proven to change the emitted
     /// bytes by `qm_knob_changes_bytes` below. Lossless encoding uses identity
     /// matrices, as required by the decoder's lossless reconstruction.
     pub fn with_qm(mut self, enable: bool) -> Self {
@@ -540,7 +540,7 @@ impl AvifEncoder {
     /// (default 2; `Docs/Appendix-Variance-Boost.md:43` recommends 3 for
     /// still images); a value outside it is refused when the encoder is
     /// validated, as C refuses it, not clamped. Unset, the selected reference's
-    /// default applies (off under mainline, on under Ghost Robot). Proven
+    /// default applies (off under mainline, on under Ratchet). Proven
     /// to change the emitted bytes by `variance_boost_knob_changes_bytes`
     /// below.
     pub fn with_variance_boost(mut self, enable: bool, strength: u8) -> Self {
@@ -549,9 +549,19 @@ impl AvifEncoder {
         self
     }
 
+    /// Override SVT-AV1 sharpness for stills or animation.
+    ///
+    /// Configuration validation enforces the native range `-7..=7` and
+    /// checks whether the selected reference supports the override.
+    pub fn with_sharpness(mut self, sharpness: i8) -> Self {
+        self.fork.sharpness = Some(sharpness);
+        self
+    }
+
     /// Override fork and mainline knobs by their C names. Each field `fork`
     /// sets replaces any earlier setting of it (including by
-    /// [`Self::with_qm`] and [`Self::with_variance_boost`]); unset fields
+    /// [`Self::with_qm`], [`Self::with_variance_boost`] and
+    /// [`Self::with_sharpness`]); unset fields
     /// keep their current value. Values are passed through unclamped:
     /// [`Self::validate_configuration`] refuses what C's
     /// `svt_av1_verify_settings` refuses, and what the port has not
@@ -974,6 +984,9 @@ impl AvifEncoder {
     /// Alpha planes (`PlaneRole::Alpha`) are refused cleanly because this returns
     /// a single raw AV1 OBU bitstream without a container (use
     /// `AvifEncoder::encode_animation_planar` when `avif-container` is enabled).
+    /// Strided planes are borrowed. Banded planes are packed into contiguous
+    /// storage before encoding. Callers that own the container can carry color
+    /// metadata that has no AV1 CICP representation in the container.
     pub fn encode_planar(
         &self,
         view: &zenpixels::PlanarView<'_>,

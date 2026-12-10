@@ -36,9 +36,11 @@ pub svtav1::avif::animation::AnimationFrame::v: &'a [T]
 pub svtav1::avif::animation::AnimationFrame::y: &'a [T]
 pub svtav1::avif::animation::AnimationFrame::y_stride: usize
 impl<'a> svtav1::avif::animation::AnimationFrame<'a, u16>
-pub fn svtav1::avif::animation::AnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::buffer::PlanarView<'a>, whereat::at::At<zenpixels::buffer::BufferError>>
+pub fn svtav1::avif::animation::AnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
 impl<'a> svtav1::avif::animation::AnimationFrame<'a, u8>
-pub fn svtav1::avif::animation::AnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::buffer::PlanarView<'a>, whereat::at::At<zenpixels::buffer::BufferError>>
+pub fn svtav1::avif::animation::AnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+impl<'a, T: core::fmt::Debug> core::fmt::Debug for svtav1::avif::animation::AnimationFrame<'a, T>
+pub fn svtav1::avif::animation::AnimationFrame<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, T> core::marker::Freeze for svtav1::avif::animation::AnimationFrame<'a, T> where &'a [T]: core::marker::Freeze + core::marker::Freeze + core::marker::Freeze, core::option::Option<&'a [T]>: core::marker::Freeze
 impl<'a, T> core::marker::Send for svtav1::avif::animation::AnimationFrame<'a, T> where &'a [T]: core::marker::Send + core::marker::Send + core::marker::Send, core::option::Option<&'a [T]>: core::marker::Send
 impl<'a, T> core::marker::Sync for svtav1::avif::animation::AnimationFrame<'a, T> where &'a [T]: core::marker::Sync + core::marker::Sync + core::marker::Sync, core::option::Option<&'a [T]>: core::marker::Sync
@@ -98,9 +100,11 @@ pub svtav1::avif::animation::MonochromeAnimationFrame::duration: u32
 pub svtav1::avif::animation::MonochromeAnimationFrame::y: &'a [T]
 pub svtav1::avif::animation::MonochromeAnimationFrame::y_stride: usize
 impl<'a> svtav1::avif::animation::MonochromeAnimationFrame<'a, u16>
-pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::buffer::PlanarView<'a>, whereat::at::At<zenpixels::buffer::BufferError>>
+pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
 impl<'a> svtav1::avif::animation::MonochromeAnimationFrame<'a, u8>
-pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::buffer::PlanarView<'a>, whereat::at::At<zenpixels::buffer::BufferError>>
+pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+impl<'a, T: core::fmt::Debug> core::fmt::Debug for svtav1::avif::animation::MonochromeAnimationFrame<'a, T>
+pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, T> core::marker::Freeze for svtav1::avif::animation::MonochromeAnimationFrame<'a, T> where &'a [T]: core::marker::Freeze, core::option::Option<&'a [T]>: core::marker::Freeze
 impl<'a, T> core::marker::Send for svtav1::avif::animation::MonochromeAnimationFrame<'a, T> where &'a [T]: core::marker::Send, core::option::Option<&'a [T]>: core::marker::Send
 impl<'a, T> core::marker::Sync for svtav1::avif::animation::MonochromeAnimationFrame<'a, T> where &'a [T]: core::marker::Sync, core::option::Option<&'a [T]>: core::marker::Sync
@@ -110,14 +114,16 @@ impl<'a, T> core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::animation:
 impl<'a, T> core::panic::unwind_safe::UnwindSafe for svtav1::avif::animation::MonochromeAnimationFrame<'a, T> where &'a [T]: core::panic::unwind_safe::UnwindSafe, core::option::Option<&'a [T]>: core::panic::unwind_safe::UnwindSafe
 pub struct svtav1::avif::animation::PlanarAnimationFrame<'a>
 pub svtav1::avif::animation::PlanarAnimationFrame::duration: u32
-pub svtav1::avif::animation::PlanarAnimationFrame::view: zenpixels::buffer::PlanarView<'a>
+pub svtav1::avif::animation::PlanarAnimationFrame::view: zenpixels::planar::PlanarView<'a>
+impl<'a> core::fmt::Debug for svtav1::avif::animation::PlanarAnimationFrame<'a>
+pub fn svtav1::avif::animation::PlanarAnimationFrame<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Freeze for svtav1::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> core::marker::Send for svtav1::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> core::marker::Sync for svtav1::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> core::marker::Unpin for svtav1::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> core::marker::UnsafeUnpin for svtav1::avif::animation::PlanarAnimationFrame<'a>
-impl<'a> core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::animation::PlanarAnimationFrame<'a>
-impl<'a> core::panic::unwind_safe::UnwindSafe for svtav1::avif::animation::PlanarAnimationFrame<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for svtav1::avif::animation::PlanarAnimationFrame<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for svtav1::avif::animation::PlanarAnimationFrame<'a>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono_hbd(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono_hbd_with_options(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
@@ -167,7 +173,7 @@ impl core::panic::unwind_safe::UnwindSafe for svtav1::avif::SvtEncodeParams
 pub mod svtav1::rgba
 pub struct svtav1::rgba::PixelAnimationFrame<'a>
 pub svtav1::rgba::PixelAnimationFrame::duration_ms: u32
-pub svtav1::rgba::PixelAnimationFrame::pixels: zenpixels::buffer::PixelView<'a>
+pub svtav1::rgba::PixelAnimationFrame::pixels: zenpixels::pixel::view::PixelView<'a>
 impl<'a> core::clone::Clone for svtav1::rgba::PixelAnimationFrame<'a>
 pub fn svtav1::rgba::PixelAnimationFrame<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for svtav1::rgba::PixelAnimationFrame<'a>
@@ -177,8 +183,8 @@ impl<'a> core::marker::Send for svtav1::rgba::PixelAnimationFrame<'a>
 impl<'a> core::marker::Sync for svtav1::rgba::PixelAnimationFrame<'a>
 impl<'a> core::marker::Unpin for svtav1::rgba::PixelAnimationFrame<'a>
 impl<'a> core::marker::UnsafeUnpin for svtav1::rgba::PixelAnimationFrame<'a>
-impl<'a> core::panic::unwind_safe::RefUnwindSafe for svtav1::rgba::PixelAnimationFrame<'a>
-impl<'a> core::panic::unwind_safe::UnwindSafe for svtav1::rgba::PixelAnimationFrame<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for svtav1::rgba::PixelAnimationFrame<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for svtav1::rgba::PixelAnimationFrame<'a>
 pub struct svtav1::rgba::RgbaFrame<'a>
 pub svtav1::rgba::RgbaFrame::duration_ms: u32
 pub svtav1::rgba::RgbaFrame::rgba: &'a [u8]

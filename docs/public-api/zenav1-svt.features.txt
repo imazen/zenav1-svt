@@ -1,5 +1,5 @@
 # zenav1-svt public API — additions from non-default features
-# features: avif-container,fallible-alloc,std,symtrace,unsafe_encoding
+# features: avif-container,avx512,fallible-alloc,std,symtrace,unsafe_encoding,zencodec
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,20 +9,24 @@
 
 ## summary
 #
-#   pub modules                                 1
-#   pub types (struct/enum/trait/alias)         4
-#   inherent methods                            8
-#   struct fields                              24
-#   re-exports                                  7
-#   trait roster entries (type × trait)         3
-#   auto-trait-complete types                   2
-#   auto-trait exceptions                       2
+#   pub modules                                 2
+#   pub types (struct/enum/trait/alias)         9
+#   pub consts/statics                         11
+#   inherent methods                           16
+#   struct fields                              31
+#   enum variants                               2
+#   re-exports                                  8
+#   trait roster entries (type × trait)        29
+#   auto-trait-complete types                   5
+#   auto-trait exceptions                       4
 #
 # per-module pub lines:
-#   svtav1                           44
+#   (root)                           11
+#   svtav1                           68
 
-## items (44 lines)
+## items (79 lines)
 
+pub use svtav1::zencodec
 pub mod svtav1::avif::animation
 pub use svtav1::avif::animation::AmveBox
 pub use svtav1::avif::animation::CclvBox
@@ -31,6 +35,9 @@ pub use svtav1::avif::animation::CropRect
 pub use svtav1::avif::animation::MdcvBox
 pub use svtav1::avif::animation::PaspBox
 pub use svtav1::avif::animation::RepetitionCount
+pub enum svtav1::avif::animation::Keyframes
+pub svtav1::avif::animation::Keyframes::Every(u32)
+pub svtav1::avif::animation::Keyframes::EveryFrame
 pub struct svtav1::avif::animation::AnimationFrame<'a, T>
 pub svtav1::avif::animation::AnimationFrame::alpha: core::option::Option<&'a [T]>
 pub svtav1::avif::animation::AnimationFrame::duration: u32
@@ -38,6 +45,8 @@ pub svtav1::avif::animation::AnimationFrame::u: &'a [T]
 pub svtav1::avif::animation::AnimationFrame::v: &'a [T]
 pub svtav1::avif::animation::AnimationFrame::y: &'a [T]
 pub svtav1::avif::animation::AnimationFrame::y_stride: usize
+pub fn svtav1::avif::animation::AnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+pub fn svtav1::avif::animation::AnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
 #[non_exhaustive] pub struct svtav1::avif::animation::AnimationOptions
 pub svtav1::avif::animation::AnimationOptions::amve: core::option::Option<zenavif_serialize::boxes::AmveBox>
 pub svtav1::avif::animation::AnimationOptions::cclv: core::option::Option<zenavif_serialize::boxes::CclvBox>
@@ -45,6 +54,7 @@ pub svtav1::avif::animation::AnimationOptions::clli: core::option::Option<zenavi
 pub svtav1::avif::animation::AnimationOptions::crop: core::option::Option<zenavif_serialize::animated::CropRect>
 pub svtav1::avif::animation::AnimationOptions::exif: core::option::Option<alloc::vec::Vec<u8>>
 pub svtav1::avif::animation::AnimationOptions::icc: core::option::Option<alloc::vec::Vec<u8>>
+pub svtav1::avif::animation::AnimationOptions::keyframes: svtav1::avif::animation::Keyframes
 pub svtav1::avif::animation::AnimationOptions::mdcv: core::option::Option<zenavif_serialize::boxes::MdcvBox>
 pub svtav1::avif::animation::AnimationOptions::mirror: core::option::Option<u8>
 pub svtav1::avif::animation::AnimationOptions::pixel_aspect_ratio: core::option::Option<zenavif_serialize::boxes::PaspBox>
@@ -59,21 +69,59 @@ pub svtav1::avif::animation::MonochromeAnimationFrame::alpha: core::option::Opti
 pub svtav1::avif::animation::MonochromeAnimationFrame::duration: u32
 pub svtav1::avif::animation::MonochromeAnimationFrame::y: &'a [T]
 pub svtav1::avif::animation::MonochromeAnimationFrame::y_stride: usize
+pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u16>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+pub fn svtav1::avif::animation::MonochromeAnimationFrame<'a, u8>::as_planar_view(&self, u32, u32) -> core::result::Result<zenpixels::planar::PlanarView<'a>, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+pub struct svtav1::avif::animation::PlanarAnimationFrame<'a>
+pub svtav1::avif::animation::PlanarAnimationFrame::duration: u32
+pub svtav1::avif::animation::PlanarAnimationFrame::view: zenpixels::planar::PlanarView<'a>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono_hbd(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono_hbd_with_options(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_mono_with_options(&self, &[svtav1::avif::animation::MonochromeAnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::encode_animation_planar(&self, &[svtav1::avif::animation::PlanarAnimationFrame<'_>], svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420(&self, &[svtav1::avif::animation::AnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420_hbd(&self, &[svtav1::avif::animation::AnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420_hbd_with_options(&self, &[svtav1::avif::animation::AnimationFrame<'_, u16>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
 pub fn svtav1::avif::AvifEncoder::encode_animation_yuv420_with_options(&self, &[svtav1::avif::animation::AnimationFrame<'_>], u32, u32, svtav1::avif::animation::AnimationTiming, &svtav1::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::encode_pixels_animation(&self, &[svtav1::rgba::PixelAnimationFrame<'_>]) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::encode_rgba_animation(&self, &[svtav1::rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, svtav1::avif::EncodeError>
+pub fn svtav1::avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, svtav1::avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), zencodec::operating_point::EncodeParamsError>
+#[non_exhaustive] pub struct svtav1::avif::SvtEncodeParams
+pub const fn svtav1::avif::SvtEncodeParams::bit_depth(&self) -> core::option::Option<u8>
+pub const fn svtav1::avif::SvtEncodeParams::chroma_subsampling(&self) -> core::option::Option<svtav1::avif::ChromaSubsampling>
+pub const fn svtav1::avif::SvtEncodeParams::new() -> Self
+pub const fn svtav1::avif::SvtEncodeParams::preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
+pub const fn svtav1::avif::SvtEncodeParams::reference(&self) -> core::option::Option<svtav1_encoder::reference::SvtReference>
+pub const fn svtav1::avif::SvtEncodeParams::tune(&self) -> core::option::Option<svtav1_encoder::tune::SvtTune>
+pub const fn svtav1::avif::SvtEncodeParams::with_bit_depth(self, u8) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_chroma_subsampling(self, svtav1::avif::ChromaSubsampling) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
+pub const fn svtav1::avif::SvtEncodeParams::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
+pub mod svtav1::rgba
+pub struct svtav1::rgba::PixelAnimationFrame<'a>
+pub svtav1::rgba::PixelAnimationFrame::duration_ms: u32
+pub svtav1::rgba::PixelAnimationFrame::pixels: zenpixels::pixel::view::PixelView<'a>
+pub struct svtav1::rgba::RgbaFrame<'a>
+pub svtav1::rgba::RgbaFrame::duration_ms: u32
+pub svtav1::rgba::RgbaFrame::rgba: &'a [u8]
 
-## trait impls (1 types)
+## trait impls (9 types)
 
+svtav1::avif::SvtEncodeParams: Clone, Copy, Debug, Default, Eq, PartialEq, zencodec::operating_point::CustomCodecParams
+svtav1::avif::animation::AnimationFrame<'a, T>: Debug
 svtav1::avif::animation::AnimationOptions: Clone, Debug, Default
+svtav1::avif::animation::AnimationTiming: Clone, Copy, Debug, Eq, PartialEq
+svtav1::avif::animation::Keyframes: Clone, Copy, Debug, Default, Eq, PartialEq
+svtav1::avif::animation::MonochromeAnimationFrame<'a, T>: Debug
+svtav1::avif::animation::PlanarAnimationFrame<'a>: Debug
+svtav1::rgba::PixelAnimationFrame<'a>: Clone, Debug
+svtav1::rgba::RgbaFrame<'a>: Clone, Copy, Debug
 
 ## auto traits
 
-2 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+5 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1::avif::animation::AnimationFrame<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 svtav1::avif::animation::MonochromeAnimationFrame<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+svtav1::avif::animation::PlanarAnimationFrame<'a>: !RefUnwindSafe !UnwindSafe
+svtav1::rgba::PixelAnimationFrame<'a>: !RefUnwindSafe !UnwindSafe
