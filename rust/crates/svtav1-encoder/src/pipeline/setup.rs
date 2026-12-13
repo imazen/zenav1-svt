@@ -74,6 +74,7 @@ impl<'stop> EncodePipeline<'stop> {
         );
         let (sb_size, sb128_fallback) = Self::resolve_sb_size(derived_sb, None, preset);
         Self {
+            fast_decode: FastDecode::Normal,
             hdr: crate::hdr_mode::HdrForkConfig::default(),
             reference: crate::reference::SvtReference::Mainline431,
             enhancements: crate::enhancements::ZenEnhancements::default(),
@@ -258,6 +259,12 @@ impl<'stop> EncodePipeline<'stop> {
     /// reads the `last_recon*` fields — they are `None` otherwise.
     pub fn with_recon_output(mut self, enabled: bool) -> Self {
         self.recon_output = enabled;
+        self
+    }
+
+    /// Set the sequence's in-loop filter policy before submitting frames.
+    pub fn with_fast_decode(mut self, fast_decode: FastDecode) -> Self {
+        self.fast_decode = fast_decode;
         self
     }
 

@@ -4,15 +4,16 @@ use zencodec::{
     ImageFormat,
     encode::{
         ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError, DecodeComplexity,
-        DecodeComplexityError, Effort, EffortError, EncodeParams, EncodeParamsError, Fidelity,
-        FidelityTargetError, LossyTarget, OperatingPoint, ResolutionAdjustment, ResolutionAxis,
-        custom_params_eq,
+        DecodeComplexityError, DecodeComplexityOption, Effort, EffortError, EncodeParams,
+        EncodeParamsError, Fidelity, FidelityTargetError, LossyTarget, OperatingPoint,
+        ResolutionAdjustment, ResolutionAxis, custom_params_eq,
     },
     estimate::ImageCharacteristics,
 };
 
 use super::{
-    AvifEncoder, ChromaSubsampling, NativePreset, Speed, StillInputFormat, SvtReference, SvtTune,
+    AvifEncoder, ChromaSubsampling, FastDecode, NativePreset, Speed, StillInputFormat,
+    SvtReference, SvtTune,
 };
 use crate::policy::Effort as StillEffort;
 
@@ -27,6 +28,7 @@ pub struct SvtEncodeParams {
     tune: Option<SvtTune>,
     bit_depth: Option<u8>,
     chroma_subsampling: Option<ChromaSubsampling>,
+    fast_decode: Option<FastDecode>,
 }
 
 impl SvtEncodeParams {
@@ -38,6 +40,7 @@ impl SvtEncodeParams {
             tune: None,
             bit_depth: None,
             chroma_subsampling: None,
+            fast_decode: None,
         }
     }
 
@@ -95,6 +98,17 @@ impl SvtEncodeParams {
     pub const fn chroma_subsampling(&self) -> Option<ChromaSubsampling> {
         self.chroma_subsampling
     }
+
+    /// Select the native in-loop filter policy.
+    pub const fn with_fast_decode(mut self, fast_decode: FastDecode) -> Self {
+        self.fast_decode = Some(fast_decode);
+        self
+    }
+
+    /// Selected native in-loop filter policy.
+    pub const fn fast_decode(&self) -> Option<FastDecode> {
+        self.fast_decode
+    }
 }
 
 impl CustomCodecParams for SvtEncodeParams {
@@ -107,7 +121,35 @@ impl CustomCodecParams for SvtEncodeParams {
     }
 }
 
+const DECODE_OPTIONS: [(FastDecode, DecodeComplexityOption); 3] = [
+    (
+        FastDecode::Fastest,
+        DecodeComplexityOption::new(DecodeComplexity::Fastest, "no in-loop filters")
+            .with_native_level(FastDecode::Fastest.level() as i32),
+    ),
+    (
+        FastDecode::Fast,
+        DecodeComplexityOption::new(DecodeComplexity::Fast, "no loop restoration")
+            .with_native_level(FastDecode::Fast.level() as i32),
+    ),
+    (
+        FastDecode::Normal,
+        DecodeComplexityOption::new(DecodeComplexity::Normal, "preset filters")
+            .with_alias(DecodeComplexity::Unconstrained)
+            .with_native_level(FastDecode::Normal.level() as i32),
+    ),
+];
+
 impl AvifEncoder {
+    /// Still-image decode tiers in fastest-first order.
+    pub const fn supported_decode_complexities() -> &'static [DecodeComplexityOption] {
+        &[
+            DECODE_OPTIONS[0].1,
+            DECODE_OPTIONS[1].1,
+            DECODE_OPTIONS[2].1,
+        ]
+    }
+
     /// Apply a zencodec request and report the settings used for a raw AV1 still.
     ///
     /// Use the returned encoder with the declared dimensions and input format.
@@ -117,8 +159,9 @@ impl AvifEncoder {
     /// An explicit native preset in the custom patch or template shares the
     /// effort axis. The custom patch supplies the native preset when both set it.
     ///
-    /// Decode complexity uses the normal encoder toolset. Faster decode tiers
-    /// require [`ConflictPolicy::SnapToSupported`] to resolve to that toolset.
+    /// Decode complexity selects the sequence's filter policy. The effective
+    /// level describes that policy, including for coded-lossless frames, which
+    /// bypass all in-loop filters independently of the configured level.
     /// A false streaming preference is satisfied by the complete-frame route.
     /// Work budgets and perceptual targets require calibration.
     /// Lossless requests require source-preserving settings. Codec quality
@@ -141,7 +184,13 @@ impl AvifEncoder {
     ) -> Result<(Self, OperatingPoint), EncodeParamsError> {
         let policy = params.conflict_policy();
         let (custom, foreign) = policy.extract_custom::<SvtEncodeParams>(params)?;
-        let mut point = decode_point(params.decode_complexity(), policy)?;
+        let (fast_decode, mut point) = resolve_decode(
+            self.fast_decode,
+            custom.and_then(SvtEncodeParams::fast_decode),
+            params.decode_complexity(),
+            policy,
+        )?;
+        self.fast_decode = fast_decode;
         if let Some(adjustment) = foreign {
             point = point.with_adjustment(adjustment);
         }
@@ -198,7 +247,8 @@ impl AvifEncoder {
                     .with_reference(self.reference)
                     .with_tune(self.tune)
                     .with_bit_depth(self.bit_depth)
-                    .with_chroma_subsampling(self.chroma_subsampling),
+                    .with_chroma_subsampling(self.chroma_subsampling)
+                    .with_fast_decode(self.fast_decode),
             );
         Ok((self, point))
     }
@@ -289,27 +339,50 @@ fn advisory_adjustments(
     Ok(point)
 }
 
-fn decode_point(
+fn resolve_decode(
+    template: FastDecode,
+    custom: Option<FastDecode>,
     tier: Option<DecodeComplexity>,
     policy: ConflictPolicy,
-) -> Result<OperatingPoint, EncodeParamsError> {
-    let mut point = OperatingPoint::new(DecodeComplexity::Normal).with_effective_decode_level(0);
+) -> Result<(FastDecode, OperatingPoint), EncodeParamsError> {
+    let axis = ResolutionAxis::DecodeComplexity;
+    let mut effective = custom.unwrap_or(template);
+    let mut adjustment = None;
     if let Some(tier) = tier {
-        point = point.with_requested_decode_complexity(tier);
-        if !matches!(
-            tier,
-            DecodeComplexity::Normal | DecodeComplexity::Unconstrained
-        ) {
-            if policy != ConflictPolicy::SnapToSupported {
-                return Err(DecodeComplexityError::Unsupported.into());
+        if let Some(&(requested, _)) = DECODE_OPTIONS.iter().find(|(_, opt)| opt.matches(tier)) {
+            if custom.is_some_and(|native| native != requested) {
+                let detail = "native filter policy conflicts with requested decode complexity";
+                let (winner, change) = policy.resolve_conflict(axis, "fast_decode", detail)?;
+                adjustment = Some(change);
+                if winner == ConflictResolution::UseStandard {
+                    effective = requested;
+                }
+            } else {
+                effective = requested;
             }
-            point = point.with_adjustment(ResolutionAdjustment::Snapped {
-                axis: ResolutionAxis::DecodeComplexity,
-                detail: "SVT-AV1 stills use the normal decode toolset",
+        } else if policy == ConflictPolicy::SnapToSupported {
+            adjustment = Some(ResolutionAdjustment::Snapped {
+                axis,
+                detail: "decode complexity resolved to the configured SVT filter policy",
             });
+        } else {
+            return Err(DecodeComplexityError::Unsupported.into());
         }
     }
-    Ok(point)
+    let option = DECODE_OPTIONS
+        .iter()
+        .find(|(native, _)| *native == effective)
+        .expect("every SVT filter policy has a decode option")
+        .1;
+    let mut point = OperatingPoint::new(option.tier())
+        .with_effective_decode_level(i32::from(effective.level()));
+    if let Some(tier) = tier {
+        point = point.with_requested_decode_complexity(tier);
+    }
+    if let Some(adjustment) = adjustment {
+        point = point.with_adjustment(adjustment);
+    }
+    Ok((effective, point))
 }
 
 fn resolve_speed(

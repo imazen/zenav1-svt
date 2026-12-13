@@ -372,6 +372,7 @@ impl EncodePipeline<'_> {
             }
         });
         let dlf_level = derive_dlf_level(
+            self.fast_decode,
             is_single_frame,
             dlf_enc_mode,
             dlf_resolution,
@@ -601,11 +602,7 @@ impl EncodePipeline<'_> {
             is_single_frame,
             dlf_resolution,
             dlf_is_base,
-            if seq_tools.enable_cdef {
-                SEQ_CDEF_LEVEL
-            } else {
-                0
-            },
+            u8::from(seq_tools.enable_cdef),
         );
         // `set_cdef_search_controls`' `is_base` is `frame_is_boosted` =
         // `frame_is_kf_gf_arf` = intra-only OR ARF OR GF update, and
@@ -636,20 +633,25 @@ impl EncodePipeline<'_> {
         // :1200). ANOTHER arm ladder, and the port ran neither side of it: the
         // allintra arm is `enc_mode <= M7 ? 0 : 1` (`:2432`) and the video arm
         // `<= M8 ? 0 : <= M10 ? 1 : 2` (`:2102`), both at C's default
-        // `fast_decode == 0` (the `fast_decode` branches are unreachable here
-        // for the same reason the CDEF search ladder's are). Only
+        // `fast_decode == 0`. Only
         // `zero_fs_cost_bias` is live on a KEY frame — see `CdefSearchCfg`.
         //
         // The allintra M10..M13 -> M9 clamp does not move this: every preset
         // from M8 up lands on level 1 either way.
         let cdef_recon_level: u8 = if is_single_frame {
-            u8::from(self.speed_config.preset > 7)
-        } else if self.speed_config.preset <= 8 {
-            0
-        } else if self.speed_config.preset <= 10 {
-            1
+            if self.fast_decode == FastDecode::Fast
+                && dlf_resolution > crate::port_enc_mode_config::ResolutionRange::R360p
+            {
+                if self.speed_config.preset <= 7 { 1 } else { 3 }
+            } else {
+                u8::from(self.speed_config.preset > 7)
+            }
         } else {
-            2
+            crate::port_enc_mode_config::tail::cdef_recon_level_default(
+                self.speed_config.preset,
+                self.fast_decode.level(),
+                dlf_resolution,
+            )
         };
         let cdef_recon_ctrls = crate::port_enc_mode_config::tail::set_cdef_recon_controls(
             cdef_recon_level,

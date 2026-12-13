@@ -142,10 +142,11 @@ fn adaptive_effort_resolves_for_the_image_and_records_snaps() {
     assert_eq!(large.effective_native_effort(), Some(7));
     assert_eq!(
         small.effective_decode_complexity(),
-        DecodeComplexity::Normal
+        DecodeComplexity::Fastest
     );
+    assert_eq!(small.effective_decode_level(), Some(2));
     assert!(
-        small
+        !small
             .adjustments()
             .iter()
             .any(|adj| adj.axis() == Some(ResolutionAxis::DecodeComplexity))
@@ -400,17 +401,6 @@ fn request_uses_the_same_configuration_validation_as_encode() {
     let image = mono_image();
     let apply =
         |request: &EncodeParams, input| AvifEncoder::new().try_with_params(request, &image, input);
-    assert!(matches!(
-        apply(
-            &EncodeParams::new().with_decode_complexity(DecodeComplexity::Fast),
-            StillInputFormat::Monochrome
-        )
-        .as_ref()
-        .map_err(|error| error.error()),
-        Err(super::super::EncodeError::Params(
-            EncodeParamsError::DecodeComplexity(_)
-        ))
-    ));
     let unsupported = EncodeParams::new().with_custom(
         SvtEncodeParams::new()
             .with_bit_depth(10)
@@ -429,4 +419,92 @@ fn request_uses_the_same_configuration_validation_as_encode() {
         .try_with_params(&EncodeParams::new(), &image, StillInputFormat::Monochrome)
         .unwrap();
     assert_eq!(point.effective_fidelity(), Some(Fidelity::Lossless));
+}
+
+#[test]
+fn decode_complexity_options_match_native_configuration() {
+    let options = AvifEncoder::supported_decode_complexities();
+    assert_eq!(options.len(), 3);
+    for (requested, policy, tier) in [
+        (
+            DecodeComplexity::Fastest,
+            FastDecode::Fastest,
+            DecodeComplexity::Fastest,
+        ),
+        (
+            DecodeComplexity::Fast,
+            FastDecode::Fast,
+            DecodeComplexity::Fast,
+        ),
+        (
+            DecodeComplexity::Normal,
+            FastDecode::Normal,
+            DecodeComplexity::Normal,
+        ),
+        (
+            DecodeComplexity::Unconstrained,
+            FastDecode::Normal,
+            DecodeComplexity::Normal,
+        ),
+    ] {
+        let (encoder, point) = AvifEncoder::new()
+            .try_with_params(
+                &EncodeParams::new().with_decode_complexity(requested),
+                &mono_image(),
+                StillInputFormat::Monochrome,
+            )
+            .unwrap();
+        let option = options
+            .iter()
+            .find(|option| option.matches(requested))
+            .unwrap();
+        assert_eq!(point.requested_decode_complexity(), Some(requested));
+        assert_eq!(point.effective_decode_complexity(), tier);
+        assert_eq!(point.effective_decode_level(), option.native_level());
+        assert_eq!(
+            point.effective_decode_level(),
+            Some(i32::from(policy.level()))
+        );
+        assert_eq!(encoder.fast_decode(), policy);
+        assert_eq!(
+            point
+                .resolved_custom_as::<SvtEncodeParams>()
+                .unwrap()
+                .fast_decode(),
+            Some(policy)
+        );
+        assert!(point.adjustments().is_empty());
+    }
+}
+
+#[test]
+fn native_decode_policy_conflicts_and_lossless_are_reported() {
+    let request = EncodeParams::new()
+        .with_decode_complexity(DecodeComplexity::Fast)
+        .with_fidelity(Fidelity::Lossless)
+        .with_custom(SvtEncodeParams::new().with_fast_decode(FastDecode::Fastest));
+    let apply = |request: &EncodeParams| {
+        AvifEncoder::new().try_with_params(request, &mono_image(), StillInputFormat::Monochrome)
+    };
+    assert!(matches!(
+        apply(&request).unwrap_err().error(),
+        super::super::EncodeError::Params(EncodeParamsError::Custom(CustomParamsError::Conflict {
+            axis: ResolutionAxis::DecodeComplexity,
+            ..
+        }))
+    ));
+    for (policy, tier, level) in [
+        (ConflictPolicy::PreferCustom, DecodeComplexity::Fastest, 2),
+        (ConflictPolicy::PreferStandard, DecodeComplexity::Fast, 1),
+        (ConflictPolicy::SnapToSupported, DecodeComplexity::Fast, 1),
+    ] {
+        let (_, point) = apply(&request.clone().with_conflict_policy(policy)).unwrap();
+        assert_eq!(point.effective_decode_complexity(), tier);
+        assert_eq!(point.effective_decode_level(), Some(level));
+        assert_eq!(point.effective_fidelity(), Some(Fidelity::Lossless));
+        assert_eq!(
+            point.adjustments()[0].axis(),
+            Some(ResolutionAxis::DecodeComplexity)
+        );
+    }
 }

@@ -19,9 +19,90 @@ fn defaults() {
     assert_eq!(enc.bit_depth, 8);
     assert_eq!(enc.chroma_subsampling, ChromaSubsampling::Yuv420);
     assert!(enc.threads.is_none());
+    assert_eq!(enc.fast_decode(), FastDecode::Normal);
     // Unset: the selected reference's defaults apply (C mainline: off).
     assert_eq!(enc.fork, ForkConfig::default());
     assert!(!enc.lossless);
+}
+
+#[test]
+fn fast_decode_still_signals_filters_and_decodes() {
+    use rav1d_safe::{Decoder, InloopFilters, Planes, Settings};
+
+    let (width, height) = (128, 96);
+    let y: Vec<u8> = (0..width * height)
+        .map(|i| ((i / width * 255 / height) ^ ((i % width * 3) & 63)) as u8)
+        .collect();
+    let uv = vec![128; (width * height / 4) as usize];
+    let encoder = AvifEncoder::new()
+        .with_speed(NativePreset::new(6).unwrap())
+        .with_quality(45.0);
+    let encode = |settings: AvifEncoder| {
+        settings
+            .encode_yuv420(&y, &uv, &uv, width, height, width)
+            .unwrap()
+            .into_data()
+    };
+
+    // This reduced still starts with an empty temporal delimiter and the
+    // sequence header, whose short OBU length fits in one byte.
+    let sequence_flags = |obu: &[u8]| {
+        assert_eq!(&obu[..3], &[0x12, 0, 0x0a]);
+        let size = usize::from(obu[3]);
+        assert!(size < 128);
+        let header = &obu[4..4 + size];
+        let read = |base, num_bits| {
+            (base..base + num_bits).fold(0usize, |value, bit: usize| {
+                (value << 1) | usize::from((header[bit / 8] >> (7 - bit % 8)) & 1)
+            })
+        };
+        assert_eq!(
+            read(3, 2),
+            3,
+            "still_picture and reduced_still_picture_header"
+        );
+        // After the level index and dimension fields come SB size, filter
+        // intra, intra edge filter and super-resolution, then the two flags.
+        let cdef_bit = 18 + (read(10, 4) + 1) + (read(14, 4) + 1) + 4;
+        (read(cdef_bit, 1), read(cdef_bit + 1, 1))
+    };
+
+    let decode = |obu: &[u8], filters| {
+        let mut settings = Settings::default();
+        settings.threads = 1;
+        settings.inloop_filters = filters;
+        let mut decoder = Decoder::with_settings(settings).unwrap();
+        let frame = decoder.decode(obu).unwrap().unwrap();
+        assert_eq!((frame.width(), frame.height()), (width, height));
+        assert!(decoder.flush().unwrap().is_empty());
+        let Planes::Depth8(planes) = frame.planes() else {
+            panic!("expected 8-bit decoded planes");
+        };
+        [planes.y(), planes.u().unwrap(), planes.v().unwrap()]
+            .map(|plane| plane.rows().flatten().copied().collect::<Vec<_>>())
+    };
+
+    let normal = encode(encoder.clone());
+    let fast = encode(encoder.clone().with_fast_decode(FastDecode::Fast));
+    let fastest = encode(encoder.clone().with_fast_decode(FastDecode::Fastest));
+    assert_eq!(
+        normal,
+        encode(encoder.clone().with_fast_decode(FastDecode::Normal))
+    );
+    assert_eq!(sequence_flags(&normal), (1, 1));
+    assert_eq!(sequence_flags(&fast), (1, 0));
+    assert_eq!(sequence_flags(&fastest), (0, 0));
+    let all = InloopFilters::all();
+    let none = InloopFilters::none();
+    assert_ne!(decode(&fast, all), decode(&fast, none));
+    assert_eq!(decode(&fastest, all), decode(&fastest, none));
+
+    let lossless = encode(
+        encoder
+            .with_lossless(true)
+            .with_fast_decode(FastDecode::Fastest),
+    );
+    assert_eq!(decode(&lossless, all), [y, uv.clone(), uv]);
 }
 
 #[test]

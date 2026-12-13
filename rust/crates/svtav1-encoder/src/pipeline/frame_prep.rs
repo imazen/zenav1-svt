@@ -179,6 +179,7 @@ pub(super) fn fill_canvas10(
 
 #[inline(always)]
 pub(super) fn derive_dlf_level(
+    fast_decode: FastDecode,
     is_single_frame: bool,
     dlf_enc_mode: i8,
     dlf_resolution: crate::port_enc_mode_config::ResolutionRange,
@@ -189,11 +190,14 @@ pub(super) fn derive_dlf_level(
     // video-arm ladder (`<= M2 -> 1`, `<= M5 -> 3`, `<= M9`/tail 7s).
     reference: crate::reference::SvtReference,
 ) -> u8 {
-    if is_single_frame {
+    if fast_decode == FastDecode::Fastest {
+        // The preset ladders can retain deblocking even at native level 2.
+        0
+    } else if is_single_frame {
         // `get_dlf_level_allintra(dlf_enc_mode, fast_decode, resolution)`.
         crate::port_enc_mode_config::leaf::get_dlf_level_allintra(
             dlf_enc_mode,
-            DLF_FAST_DECODE,
+            fast_decode.level(),
             dlf_resolution,
         )
     } else {
@@ -211,7 +215,7 @@ pub(super) fn derive_dlf_level(
         crate::port_enc_mode_config::leaf::get_dlf_level_default(
             dlf_enc_mode,
             dlf_is_not_last_layer,
-            DLF_FAST_DECODE,
+            fast_decode.level(),
             dlf_resolution,
             dlf_is_base,
             crate::port_enc_mode_config::InputCoeffLvl::Normal,

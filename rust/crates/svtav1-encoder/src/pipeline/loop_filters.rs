@@ -452,7 +452,7 @@ impl EncodePipeline<'_> {
         if is_single_frame {
             crate::port_enc_mode_config::cdef_search::cdef_search_level_allintra(
                 self.speed_config.preset,
-                CDEF_FAST_DECODE,
+                self.fast_decode.level(),
                 dlf_resolution,
                 seq_cdef_level,
                 sc_derivation.allow_intrabc,

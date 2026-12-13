@@ -81,8 +81,33 @@ pub(super) struct FrameDecision {
     pub(super) vmaf_sharpening_amount: i32,
 }
 
+/// In-loop filter policy for faster decoding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FastDecode {
+    /// Use the default preset-derived filter policy.
+    #[default]
+    Normal,
+    /// Disable loop restoration and use SVT's fast CDEF policy.
+    Fast,
+    /// Disable loop restoration, CDEF and deblocking.
+    Fastest,
+}
+
+impl FastDecode {
+    /// SVT Rust decode level (0, 1 or 2).
+    pub const fn level(self) -> u8 {
+        match self {
+            Self::Normal => 0,
+            Self::Fast => 1,
+            Self::Fastest => 2,
+        }
+    }
+}
+
 /// Encoder pipeline state.
 pub struct EncodePipeline<'stop> {
+    pub(super) fast_decode: FastDecode,
     /// Pinned source identity, independent of HDR mode. Constructors default
     /// to Mainline431 (pristine v4.3.1).
     pub reference: crate::reference::SvtReference,
@@ -678,19 +703,3 @@ pub(super) struct HbdSuperresSrc {
     pub(super) u: alloc::vec::Vec<u16>,
     pub(super) v: alloc::vec::Vec<u16>,
 }
-
-// `scs->static_config.fast_decode`. The port has no fast-decode
-// config; C's default is 0. Both dlf ladders take their first arm on
-// `fast_decode <= 1`, so the dlf resolution is currently unread —
-// it is passed faithfully so the fast-decode arm stays correct if that
-// config ever lands.
-pub(super) const DLF_FAST_DECODE: u8 = 0;
-
-// `scs->seq_header.cdef_level` is 1 in this port (obu.rs writes
-// `enable_cdef = 1` unconditionally) and there is no `--cdef-level`
-// config, so both ladders take their derived arm.
-pub(super) const SEQ_CDEF_LEVEL: u8 = 1;
-
-// `scs->static_config.fast_decode` — the port carries no fast-decode
-// config and C's default is 0, the same value as `DLF_FAST_DECODE`.
-pub(super) const CDEF_FAST_DECODE: u8 = 0;

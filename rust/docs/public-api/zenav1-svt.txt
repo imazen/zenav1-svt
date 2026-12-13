@@ -1,8 +1,10 @@
 pub mod zenav1_svt
 pub use zenav1_svt::At
 pub use zenav1_svt::enough
+pub use zenav1_svt::how_far
 pub use zenav1_svt::zenpixels
 pub mod zenav1_svt::avif
+pub use zenav1_svt::avif::FastDecode
 pub use zenav1_svt::avif::FilmGrainConfig
 pub use zenav1_svt::avif::ForkConfig
 pub use zenav1_svt::avif::MetadataType
@@ -165,6 +167,7 @@ pub const fn zenav1_svt::avif::AvifEncoder::bit_depth(&self) -> u8
 pub fn zenav1_svt::avif::AvifEncoder::chroma_subsampling(&self) -> zenav1_svt::avif::ChromaSubsampling
 pub fn zenav1_svt::avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
 pub fn zenav1_svt::avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_pulse(&self, &zenpixels::planar::PlanarView<'_>, &dyn how_far::pulse::Pulse) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_stop(&self, &zenpixels::planar::PlanarView<'_>, &dyn enough::Stop) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
@@ -172,6 +175,7 @@ pub fn zenav1_svt::avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], 
 pub fn zenav1_svt::avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn zenav1_svt::avif::AvifEncoder::fast_decode(&self) -> svtav1_encoder::pipeline::state::FastDecode
 pub fn zenav1_svt::avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
 pub const fn zenav1_svt::avif::AvifEncoder::lossless(&self) -> bool
 pub fn zenav1_svt::avif::AvifEncoder::new() -> Self
@@ -193,6 +197,7 @@ pub fn zenav1_svt::avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> 
 pub fn zenav1_svt::avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
 pub fn zenav1_svt::avif::AvifEncoder::with_display_p3(self) -> Self
 pub fn zenav1_svt::avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
+pub fn zenav1_svt::avif::AvifEncoder::with_fast_decode(self, svtav1_encoder::pipeline::state::FastDecode) -> Self
 pub fn zenav1_svt::avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
 pub fn zenav1_svt::avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
 pub fn zenav1_svt::avif::AvifEncoder::with_lossless(self, bool) -> Self

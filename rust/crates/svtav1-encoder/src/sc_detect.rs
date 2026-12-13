@@ -334,12 +334,45 @@ pub fn sc_aa_collect_counts(
     var_thresh: u32,
     fast_detection: bool,
 ) -> ScAaCounts {
+    sc_aa_collect_counts_with_stop(
+        y,
+        y_stride,
+        width,
+        height,
+        blk_w,
+        blk_h,
+        complex_initial_color_thresh,
+        simple_color_thresh,
+        complex_final_color_thresh,
+        var_thresh,
+        fast_detection,
+        &enough::Unstoppable,
+    )
+    .expect("unstoppable screen detection")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sc_aa_collect_counts_with_stop(
+    y: &[u8],
+    y_stride: usize,
+    width: usize,
+    height: usize,
+    blk_w: usize,
+    blk_h: usize,
+    complex_initial_color_thresh: i32,
+    simple_color_thresh: i32,
+    complex_final_color_thresh: i32,
+    var_thresh: u32,
+    fast_detection: bool,
+    stop: &dyn enough::Stop,
+) -> crate::EncodeResult<ScAaCounts> {
     let mut out = ScAaCounts::default();
     let multiplier: usize = if fast_detection { 2 } else { 1 };
     let mut dilated = alloc::vec![0u8; blk_w * blk_h];
 
     let mut r = 0usize;
     while r + blk_h <= height {
+        crate::stop_check(stop)?;
         let initial_col = if fast_detection && (r / blk_h) % 2 == 1 {
             blk_w
         } else {
@@ -419,7 +452,7 @@ pub fn sc_aa_collect_counts(
             out.region_intrabc[i] *= multiplier as i32;
         }
     }
-    out
+    Ok(out)
 }
 
 /// The six frame-level screen-content classes.
@@ -444,6 +477,25 @@ pub fn is_screen_content_antialiasing_aware(
     height: usize,
     fast_detection: bool,
 ) -> ScClasses {
+    screen_content_with_stop(
+        y,
+        y_stride,
+        width,
+        height,
+        fast_detection,
+        &enough::Unstoppable,
+    )
+    .expect("unstoppable screen detection")
+}
+
+fn screen_content_with_stop(
+    y: &[u8],
+    y_stride: usize,
+    width: usize,
+    height: usize,
+    fast_detection: bool,
+    stop: &dyn enough::Stop,
+) -> crate::EncodeResult<ScClasses> {
     const BLK_AREA16: i64 = 256;
     const BLK_AREA8: i64 = 64;
     // Experimentally-selected C thresholds (pic_analysis_process.c:1228-1236).
@@ -457,7 +509,7 @@ pub fn is_screen_content_antialiasing_aware(
 
     let area = width as i64 * height as i64;
 
-    let c16 = sc_aa_collect_counts(
+    let c16 = sc_aa_collect_counts_with_stop(
         y,
         y_stride,
         width,
@@ -469,8 +521,9 @@ pub fn is_screen_content_antialiasing_aware(
         COMPLEX_FINAL_COLOR_THRESH,
         VAR_THRESH,
         fast_detection,
-    );
-    let c8 = sc_aa_collect_counts(
+        stop,
+    )?;
+    let c8 = sc_aa_collect_counts_with_stop(
         y,
         y_stride,
         width,
@@ -482,7 +535,8 @@ pub fn is_screen_content_antialiasing_aware(
         COMPLEX_FINAL_COLOR_THRESH_8,
         VAR_THRESH_8,
         fast_detection,
-    );
+        stop,
+    )?;
 
     let mut out = ScClasses::default();
     // Photo-like blocks penalized at 1/16th the weight of a palettizable one.
@@ -509,7 +563,7 @@ pub fn is_screen_content_antialiasing_aware(
     out.sc_class5 = pass >= 3
         && c8.count_palette * BLK_AREA8 * 10 > area
         && c8.count_intrabc * BLK_AREA8 * 23 > area;
-    out
+    Ok(out)
 }
 
 /// Per-picture screen-content derivation for the allintra still path —
@@ -628,6 +682,27 @@ pub fn derive_sc(
     width: usize,
     height: usize,
 ) -> ScDerivation {
+    derive_sc_with_stop(
+        arm,
+        preset,
+        y,
+        y_stride,
+        width,
+        height,
+        &enough::Unstoppable,
+    )
+    .expect("unstoppable screen detection")
+}
+
+pub(crate) fn derive_sc_with_stop(
+    arm: ScArm,
+    preset: i8,
+    y: &[u8],
+    y_stride: usize,
+    width: usize,
+    height: usize,
+    stop: &dyn enough::Stop,
+) -> crate::EncodeResult<ScDerivation> {
     // scm mode (enc_handle.c:4638-4670): the CLI default (2) is overridden on
     // both arms — allintra <= M7 / video <= M8 auto-detect with the AA-aware
     // detector (3), above that detection is forced off (0). (User-forced 0/1
@@ -640,17 +715,15 @@ pub fn derive_sc(
         let fast_detection = preset >= 3; // enc_handle.c:4377
         match pad_to_multiple_of_8(y, y_stride, width, height) {
             Some((padded, ps, pw, ph)) => {
-                is_screen_content_antialiasing_aware(&padded, ps, pw, ph, fast_detection)
+                screen_content_with_stop(&padded, ps, pw, ph, fast_detection, stop)?
             }
-            None => {
-                is_screen_content_antialiasing_aware(y, y_stride, width, height, fast_detection)
-            }
+            None => screen_content_with_stop(y, y_stride, width, height, fast_detection, stop)?,
         }
     } else {
         ScClasses::default()
     };
 
-    derive_sc_classes(arm, preset, classes)
+    Ok(derive_sc_classes(arm, preset, classes))
 }
 
 /// Derive coding tools from the resolved picture classes. Forced SCM 0/1

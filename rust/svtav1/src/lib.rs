@@ -32,6 +32,7 @@
 whereat::define_at_crate_info!();
 
 pub use enough;
+pub use how_far;
 pub use whereat::At;
 #[cfg(feature = "zencodec")]
 pub use zencodec;
@@ -52,7 +53,7 @@ pub mod pipeline {
     pub use svtav1_encoder::film_grain_config::FilmGrainConfig;
     pub use svtav1_encoder::fork_config::ForkConfig;
     pub use svtav1_encoder::hdr_mode::{HdrForkConfig, SvtHdrMode};
-    pub use svtav1_encoder::pipeline::{EncodePipeline, MetadataType, OwnedMetadata};
+    pub use svtav1_encoder::pipeline::{EncodePipeline, FastDecode, MetadataType, OwnedMetadata};
     pub use svtav1_encoder::rate_control::{RcConfig, RcMode};
     pub use svtav1_encoder::reference::SvtReference;
     pub use svtav1_types::chroma::ChromaFormat;

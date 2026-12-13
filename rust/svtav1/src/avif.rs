@@ -35,6 +35,7 @@ pub use svtav1_encoder::enhancements::{ZenEnhancement, ZenEnhancements};
 /// C film-grain estimation and synthesis configuration accepted by [`AvifEncoder::with_film_grain`].
 pub use svtav1_encoder::film_grain_config::FilmGrainConfig;
 pub use svtav1_encoder::fork_config::ForkConfig;
+pub use svtav1_encoder::pipeline::FastDecode;
 /// Raw AV1 metadata OBU payload kind accepted by [`AvifEncoder::with_metadata`].
 pub use svtav1_encoder::pipeline::MetadataType;
 /// Pinned C source identity, separate from speed and policy.
@@ -318,6 +319,7 @@ pub struct AvifEncoder {
     /// bundle C applies in `svt_av1_enc_set_parameter`. Wired to
     /// `EncodePipeline::hdr.tune`; see [`AvifEncoder::with_tune`].
     tune: SvtTune,
+    fast_decode: FastDecode,
     film_grain: svtav1_encoder::film_grain_config::FilmGrainConfig,
     /// Raw metadata OBUs forwarded to every encoded frame.
     metadata: Vec<svtav1_encoder::pipeline::OwnedMetadata>,
@@ -364,6 +366,7 @@ impl AvifEncoder {
             // silently override them.
             fork: ForkConfig::default(),
             tune: SvtTune::Psnr,
+            fast_decode: FastDecode::Normal,
             film_grain: Default::default(),
             metadata: Vec::new(),
             lossless: false,
@@ -430,6 +433,17 @@ impl AvifEncoder {
     /// Expiry reports [`enough::StopReason::TimedOut`].
     pub fn with_timeout(self, budget: core::time::Duration) -> Self {
         self.with_stop(almost_enough::WithTimeout::new(enough::Unstoppable, budget))
+    }
+
+    /// Select the filter policy for raw stills and AVIF stills or animations.
+    pub fn with_fast_decode(mut self, fast_decode: FastDecode) -> Self {
+        self.fast_decode = fast_decode;
+        self
+    }
+
+    /// The configured filter policy. Coded-lossless frames bypass in-loop filters.
+    pub fn fast_decode(&self) -> FastDecode {
+        self.fast_decode
     }
 
     /// Set CICP color space for wide gamut / HDR encoding.
@@ -849,7 +863,8 @@ impl AvifEncoder {
         // Feature 4: route the `threads` knob into the bounded tile-parallel
         // encode (`None`/`Some(0)` = auto-detect). Byte-neutral where the
         // grid is left at its default — see the tile derivation below.
-        .with_thread_count(self.threads.unwrap_or(0));
+        .with_thread_count(self.threads.unwrap_or(0))
+        .with_fast_decode(self.fast_decode);
         // Issue #24: the wave executor only engages when `num_tiles() > 1`,
         // which without a request happens only at forced-tile geometry
         // (width > MAX_TILE_WIDTH or area > MAX_TILE_AREA) — so an explicit
@@ -1140,6 +1155,30 @@ impl AvifEncoder {
         view: &zenpixels::PlanarView<'_>,
     ) -> Result<EncodedAvif, At<EncodeError>> {
         self.encode_planar_with_stop(view, &enough::Unstoppable)
+    }
+
+    /// Encode raw AV1 OBUs with call-scoped cancellation and progress.
+    ///
+    /// The pulse counts one unit for the encoded still. Its caller owns
+    /// completion. An owned stop installed with [`Self::with_stop`] also applies.
+    pub fn encode_planar_with_pulse(
+        &self,
+        view: &zenpixels::PlanarView<'_>,
+        pulse: &dyn how_far::Pulse,
+    ) -> Result<EncodedAvif, At<EncodeError>> {
+        pulse
+            .check()
+            .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))?;
+        let encoded = self.encode_planar_with_stop(view, pulse)?;
+        Self::step_still_pulse(pulse)?;
+        Ok(encoded)
+    }
+
+    pub(crate) fn step_still_pulse(pulse: &dyn how_far::Pulse) -> Result<(), At<EncodeError>> {
+        use how_far::ProgressExt;
+        pulse
+            .step(1)
+            .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))
     }
 
     /// Encode borrowed planes to raw AV1 OBUs, polling a call-scoped stop.
