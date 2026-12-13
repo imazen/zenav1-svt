@@ -12,6 +12,10 @@ use svtav1_encoder::{
 };
 #[cfg(feature = "__expert")]
 use zenav1_svt::pipeline::{EncodePipeline, RcConfig, RcMode};
+use zenav1_svt::{
+    avif::{AvifEncoder, EncodeError},
+    zenpixels::{PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType},
+};
 
 #[derive(Debug)]
 enum ProbeError {
@@ -199,4 +203,96 @@ fn a_shared_pulse_cancels_inside_the_encoder() {
         svtav1_types::EncodeError::Cancelled(how_far::StopReason::TimedOut)
     ));
     pulse.finish(Outcome::Cancelled).unwrap();
+}
+
+fn mono_view(samples: &[u8], side: u32) -> PlanarView<'_> {
+    let plane = PlaneView::new(
+        samples,
+        side,
+        side,
+        side as usize,
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+    )
+    .unwrap();
+    PlanarView::new(side, side, &[plane]).unwrap()
+}
+
+#[test]
+fn planar_pulse_reports_one_still_with_identical_output() {
+    let y = [128; 64 * 64];
+    let view = mono_view(&y, 64);
+    let pulse = PulseTree::new(Phase::new("still", Total::Exact(1)), how_far::Unstoppable);
+    let observer = pulse.observer();
+    let encoder = AvifEncoder::new();
+    let reported = encoder.encode_planar_with_pulse(&view, &pulse).unwrap();
+    assert_eq!(
+        reported.data(),
+        encoder.encode_planar(&view).unwrap().data()
+    );
+    assert_eq!(observer.snapshot().completed, 1);
+    assert_eq!(observer.snapshot().status, Status::Running);
+    pulse.finish(Outcome::Succeeded).unwrap();
+}
+
+#[test]
+fn planar_pulse_propagates_a_stop_from_inside_encoding() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct StopAfterPolls(AtomicUsize);
+    impl how_far::Stop for StopAfterPolls {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) < 32 {
+                Ok(())
+            } else {
+                Err(how_far::StopReason::TimedOut)
+            }
+        }
+    }
+
+    let pulse = PulseTree::new(
+        Phase::new("still", Total::Exact(1)),
+        StopAfterPolls(AtomicUsize::new(0)),
+    );
+    let observer = pulse.observer();
+    let y: Vec<u8> = (0..256 * 256)
+        .map(|i| ((i / 256) ^ (i % 256)) as u8)
+        .collect();
+    let view = mono_view(&y, 256);
+    let error = AvifEncoder::new()
+        .with_speed(2)
+        .encode_planar_with_pulse(&view, &pulse)
+        .unwrap_err();
+    assert!(matches!(
+        error.error(),
+        EncodeError::Cancelled(how_far::StopReason::TimedOut)
+    ));
+    assert_eq!(observer.snapshot().completed, 0);
+    pulse.finish(Outcome::Cancelled).unwrap();
+}
+
+#[cfg(feature = "avif-container")]
+#[test]
+fn packed_pulse_preserves_alpha_and_the_owned_stop() {
+    use zenav1_svt::zenpixels::{PixelView, formats::RGBA8_SRGB};
+
+    let rgba = [128; 64 * 64 * 4];
+    let view = PixelView::from_bytes(&rgba, 64, 64, &RGBA8_SRGB).unwrap();
+    let pulse = PulseTree::new(Phase::new("AVIF", Total::Exact(1)), how_far::Unstoppable);
+    let observer = pulse.observer();
+    let encoder = AvifEncoder::new();
+    assert_eq!(
+        encoder.encode_pixels_with_pulse(&view, &pulse).unwrap(),
+        encoder.encode_pixels(&view).unwrap(),
+    );
+    assert_eq!(observer.snapshot().completed, 1);
+    pulse.finish(Outcome::Succeeded).unwrap();
+
+    let error = encoder
+        .with_timeout(core::time::Duration::ZERO)
+        .encode_pixels_with_pulse(&view, &NoPulse)
+        .unwrap_err();
+    assert!(matches!(
+        error.error(),
+        EncodeError::Cancelled(how_far::StopReason::TimedOut)
+    ));
 }

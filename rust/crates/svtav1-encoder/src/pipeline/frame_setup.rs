@@ -723,8 +723,14 @@ impl EncodePipeline<'_> {
             // allintra path) BEFORE the SH derivation, so the SH bit is 0.
             // Uses the TRUE (unaligned) dims — a 60x60 frame aligns to
             // 64x64 but still trips this.
-            if self.true_width < 64 || self.true_height < 64 {
+            if self.true_width < 64
+                || self.true_height < 64
+                || self.fast_decode != FastDecode::Normal
+            {
                 t.enable_restoration = false;
+            }
+            if self.fast_decode == FastDecode::Fastest {
+                t.enable_cdef = false;
             }
             t
         }
@@ -740,7 +746,8 @@ impl EncodePipeline<'_> {
         h: usize,
         encode_input: &[u8],
         sc_preset: i8,
-    ) -> crate::sc_detect::ScDerivation {
+        stop: &dyn Stop,
+    ) -> crate::EncodeResult<crate::sc_detect::ScDerivation> {
         // `sc_arm` is bound at frame level above; it matters HERE because C
         // picks a DIFFERENT derivation function per arm of `scs->allintra`.
         // On the video arm the intra-BC ladder is
@@ -754,7 +761,7 @@ impl EncodePipeline<'_> {
                 // C forces every classification, not just the header flag.
                 // Keep the real preset for palette/IntraBC tool selection.
                 let forced = mode == 1;
-                crate::sc_detect::derive_sc_classes(
+                Ok(crate::sc_detect::derive_sc_classes(
                     sc_arm,
                     self.speed_config.preset,
                     crate::sc_detect::ScClasses {
@@ -765,9 +772,17 @@ impl EncodePipeline<'_> {
                         sc_class4: forced,
                         sc_class5: forced,
                     },
-                )
+                ))
             }
-            _ => crate::sc_detect::derive_sc(sc_arm, sc_preset, encode_input, w, w, h),
+            _ => crate::sc_detect::derive_sc_with_stop(
+                sc_arm,
+                sc_preset,
+                encode_input,
+                w,
+                w,
+                h,
+                stop,
+            ),
         }
     }
 

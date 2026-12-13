@@ -79,8 +79,8 @@ impl EncodePipeline<'_> {
                         lr_resolution,
                         lr_is_not_last_layer,
                     );
-                    // `scs->static_config.fast_decode` is 0 for every
-                    // configuration this port and the inter harness produce.
+                    // Faster decode profiles clear the sequence's restoration
+                    // bit before this stage, so only the default reaches here.
                     let sg = crate::port_lr_level::sg_filter_level_default(
                         lr_enc_mode,
                         lr_resolution,

@@ -49,6 +49,18 @@ fn pixels(w: usize, h: usize) -> Vec<u8> {
 }
 
 #[test]
+fn screen_detection_cancels_within_each_grid_pass() {
+    use crate::sc_detect::{ScArm, derive_sc_with_stop};
+
+    let (w, h) = (64, 128);
+    let y = pixels(w, h);
+    // The detector scans eight 16x16 rows and sixteen 8x8 rows.
+    exercise(24, |stop| {
+        derive_sc_with_stop(ScArm::Allintra, 6, &y, w, w, h, stop)
+    });
+}
+
+#[test]
 fn cdef_apply_and_search_cancel_within_frame_at_both_depths() {
     let (w, h) = (64, 128);
     let mut geom = deblock::DeblockGeom::new(w, h, w, h);

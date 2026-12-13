@@ -144,20 +144,24 @@ pub fn zenav1_svt::avif::AvifEncoder::encode_animation_yuv420_hbd_with_options(&
 pub fn zenav1_svt::avif::AvifEncoder::encode_animation_yuv420_with_options(&self, &[zenav1_svt::avif::animation::AnimationFrame<'_>], u32, u32, zenav1_svt::avif::animation::AnimationTiming, &zenav1_svt::avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_pixels(&self, &zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_pixels_animation(&self, &[zenav1_svt::rgba::PixelAnimationFrame<'_>]) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_pixels_with_pulse(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_pixels_with_stop(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_rgba(&self, &[u8], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_rgba_animation(&self, &[zenav1_svt::rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub const fn zenav1_svt::avif::AvifEncoder::supported_decode_complexities() -> &'static [zencodec::decode_complexity::DecodeComplexityOption]
 pub fn zenav1_svt::avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, zenav1_svt::avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), whereat::at::At<zenav1_svt::avif::EncodeError>>
 #[non_exhaustive] pub struct zenav1_svt::avif::SvtEncodeParams
 impl zenav1_svt::avif::SvtEncodeParams
 pub const fn zenav1_svt::avif::SvtEncodeParams::bit_depth(&self) -> core::option::Option<u8>
 pub const fn zenav1_svt::avif::SvtEncodeParams::chroma_subsampling(&self) -> core::option::Option<zenav1_svt::avif::ChromaSubsampling>
+pub const fn zenav1_svt::avif::SvtEncodeParams::fast_decode(&self) -> core::option::Option<svtav1_encoder::pipeline::state::FastDecode>
 pub const fn zenav1_svt::avif::SvtEncodeParams::new() -> Self
 pub const fn zenav1_svt::avif::SvtEncodeParams::preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
 pub const fn zenav1_svt::avif::SvtEncodeParams::reference(&self) -> core::option::Option<svtav1_encoder::reference::SvtReference>
 pub const fn zenav1_svt::avif::SvtEncodeParams::tune(&self) -> core::option::Option<svtav1_encoder::tune::SvtTune>
 pub const fn zenav1_svt::avif::SvtEncodeParams::with_bit_depth(self, u8) -> Self
 pub const fn zenav1_svt::avif::SvtEncodeParams::with_chroma_subsampling(self, zenav1_svt::avif::ChromaSubsampling) -> Self
+pub const fn zenav1_svt::avif::SvtEncodeParams::with_fast_decode(self, svtav1_encoder::pipeline::state::FastDecode) -> Self
 pub const fn zenav1_svt::avif::SvtEncodeParams::with_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
 pub const fn zenav1_svt::avif::SvtEncodeParams::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
 pub const fn zenav1_svt::avif::SvtEncodeParams::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self

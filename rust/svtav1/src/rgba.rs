@@ -287,6 +287,20 @@ impl AvifEncoder {
         self.encode_pixels_with_stop(view, &Unstoppable)
     }
 
+    /// Encode a packed still AVIF with call-scoped cancellation and progress.
+    ///
+    /// The pulse counts one unit for the completed AVIF, including any alpha
+    /// image. Its caller owns completion. An owned encoder stop also applies.
+    pub fn encode_pixels_with_pulse(
+        &self,
+        view: &PixelView<'_>,
+        pulse: &dyn how_far::Pulse,
+    ) -> Result<Vec<u8>, At<EncodeError>> {
+        let encoded = self.encode_pixels_with_stop(view, pulse)?;
+        Self::step_still_pulse(pulse)?;
+        Ok(encoded)
+    }
+
     /// Encode a still AVIF with a borrowed stop, polled during conversion
     /// and encoding. An owned stop installed on the encoder also applies.
     pub fn encode_pixels_with_stop(

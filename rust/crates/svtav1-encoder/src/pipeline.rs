@@ -686,7 +686,8 @@ impl<'stop> EncodePipeline<'stop> {
             }
             _ => self.speed_config.preset,
         };
-        let mut sc_derivation = self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset);
+        let mut sc_derivation =
+            self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset, &stop)?;
         crate::stop_check(&stop)?;
         // ZenEnhancement::AomScreenTools: libaom keeps palette and IntraBC
         // ENABLED whenever the detector says screen — the allintra ladders
