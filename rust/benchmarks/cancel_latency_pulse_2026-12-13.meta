@@ -1,0 +1,31 @@
+# Measurement snapshot, 2026-12-13 UTC
+
+Encoder source: 608c8a322a13e4dc4cc2ac707f4ff853cf1ed6f0
+Host hardware: Intel Core Ultra 7 265K, x86-64, 20 logical CPUs
+Build: Rust 1.99.1, standalone Cargo release profile with line tables,
+       default zenav1-svt features
+Scheduler: nice 19, taskset -c 2,3,4,5
+
+The probe used AvifEncoder::encode_planar_with_pulse at quality 45 on a square
+8-bit monochrome gradient. The pixel at row r and column c was
+(r * 255 / side) XOR ((c * 3) & 63), using integer arithmetic. A borrowed
+how_far::StopOnly returned TimedOut when Instant reached its deadline. Latency
+was measured from the deadline to the encode return.
+
+The replay used 256, 1024, 2048 and 4096 square inputs with M2/M6/M9 on one
+thread and M6 on four threads, omitting M2 at 4096. Deadlines were scheduled at
+1%, 10%, 25%, 50%, 75% and 90% of one uncancelled encode, with a 300 ms cap.
+89 calls returned TimedOut, one completed before its deadline, and the maximum
+latency was 12.634 ms. Peak load was 2.57 and peak RSS was 0.35 GiB.
+
+The focused sweep tested 256 square M2 on one thread and 4096 square M6 on
+four threads. Each of three repetitions used a fresh uncancelled baseline,
+then deadlines at 1%, 5% through 95% in 5-point increments, and 99%. The six
+uncancelled Pulse outputs matched the six plain outputs byte for byte.
+
+Cell                     Timeouts  Early completions  Maximum latency
+256 square, M2, 1 thread      63                  0          15.563 ms
+4096 square, M6, 4 threads    57                  6           8.999 ms
+
+Both sweeps finished with zero timeouts above 20 ms. The focused sweep's
+peak load was 5.01 and peak RSS was 0.28 GiB.
