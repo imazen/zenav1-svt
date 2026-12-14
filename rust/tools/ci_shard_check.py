@@ -62,10 +62,10 @@ def _join_shell_continuations(script: str) -> list[str]:
             buf.append(stripped[:-1])
         else:
             buf.append(raw)
-            lines.append(" ".join(buf))
+            lines.append("".join(buf))
             buf = []
     if buf:
-        lines.append(" ".join(buf))
+        lines.append("".join(buf))
     return lines
 
 
