@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-encoder.txt 369 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 2429 lines (3842 hidden + 3 excluded-feature)
+# files: zenav1-svt-encoder.txt 365 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 2429 lines (3842 hidden + 3 excluded-feature)
 # arch-unique surface: aarch64 5
 
 ## summary
@@ -14,9 +14,9 @@
 #   pub modules                                10
 #   pub types (struct/enum/trait/alias)        20
 #   pub consts/statics                         28
-#   free functions                             28
+#   free functions                             26
 #   inherent methods                           70
-#   struct fields                             169
+#   struct fields                             167
 #   enum variants                              20
 #   re-exports                                  3
 #   trait roster entries (type × trait)        89
@@ -25,9 +25,9 @@
 #
 # per-module pub lines:
 #   (root)                           13
-#   svtav1_encoder                  335
+#   svtav1_encoder                  331
 
-## items (348 lines)
+## items (344 lines)
 
 pub mod svtav1_encoder
 pub use svtav1_encoder::EncodeError
@@ -161,8 +161,6 @@ pub svtav1_encoder::pipeline::EncodePipeline::frame_count: u64
 pub svtav1_encoder::pipeline::EncodePipeline::gop: svtav1_encoder::picture::GopStructure
 pub svtav1_encoder::pipeline::EncodePipeline::hdr: svtav1_encoder::hdr_mode::HdrForkConfig
 pub svtav1_encoder::pipeline::EncodePipeline::height: u32
-pub svtav1_encoder::pipeline::EncodePipeline::last_cdef_signaled: core::option::Option<crate::cdef::CdefFrameParams>
-pub svtav1_encoder::pipeline::EncodePipeline::last_cdef_stats: crate::cdef::CdefStats
 pub svtav1_encoder::pipeline::EncodePipeline::last_lr_stats: ([u8; 3], usize)
 pub svtav1_encoder::pipeline::EncodePipeline::last_lr_unit_size: core::option::Option<usize>
 pub svtav1_encoder::pipeline::EncodePipeline::last_recon: core::option::Option<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>, alloc::vec::Vec<u8>)>
@@ -343,8 +341,6 @@ pub svtav1_encoder::speed_config::SpeedConfig::rdo_tx_decision: bool
 pub fn svtav1_encoder::speed_config::SpeedConfig::from_native_preset(svtav1_encoder::speed_config::NativePreset) -> Self
 pub fn svtav1_encoder::speed_config::SpeedConfig::from_preset(u8) -> Self
 pub fn svtav1_encoder::speed_config::SpeedConfig::lambda_scale(&self) -> f64
-pub fn svtav1_encoder::speed_config::seq_tools_for_preset(i8, bool, usize) -> crate::entropy::obu::SeqTools
-pub fn svtav1_encoder::speed_config::seq_tools_video(i8, usize) -> crate::entropy::obu::SeqTools
 pub mod svtav1_encoder::tune
 #[non_exhaustive] pub enum svtav1_encoder::tune::SvtTune
 pub svtav1_encoder::tune::SvtTune::FilmGrain

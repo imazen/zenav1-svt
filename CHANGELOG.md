@@ -17,8 +17,8 @@ public API cleanup (`zenav1-svt-types` remains at `0.1.0`).
 - **HBD CDEF re-export cleanup (`zenav1-svt-dsp`):**
   - Replaced `pub use cdef::*;` in `hbd` with explicit re-export of `cdef_filter_block_hbd`, keeping unimplemented `dc_quant_qtx`, `ac_quant_qtx`, `dc_qlookup_10`, `ac_qlookup_10`, `dc_qlookup_12`, and `ac_qlookup_12` stubs crate-internal.
 - **Public API surface tightening (`zenav1-svt-dsp`, `zenav1-svt-encoder`):**
-  - Marked `svtav1_dsp::bench` and encoder test/implementation-internal modules (`bd10`, `cdef`, `chroma_q`, `deblock`, `encode_loop`, `entropy`, `inter_mvp`, `mode_decision`, `motion_est`, `partition`, `port_picstruct`, `port_preanalysis`, `port_tpl`, `quant`, `sc_detect`, `segmentation`) `#[doc(hidden)]`, restricted `leaf_funnel` to `pub(crate)`, made `film_grain_config::validate_parameters` private and `parameters_equal` `pub(crate)`, and gated `FilmGrainConfig::with_table` strictly behind `#[cfg(feature = "__expert")]` (matching `table()`).
-  - Updated workspace internal dependencies to pin `zenav1-svt-dsp = "=0.2.0"` and `zenav1-svt-encoder = "=0.2.0"`, and included `LICENSE-AGPL3` and `LICENSE-COMMERCIAL` in the `zenav1-svt-dsp` crate archive.
+  - Marked `svtav1_dsp::bench`, encoder test/implementation-internal modules (`bd10`, `cdef`, `chroma_q`, `deblock`, `encode_loop`, `entropy`, `inter_mvp`, `leaf_funnel`, `mode_decision`, `motion_est`, `partition`, `port_picstruct`, `port_preanalysis`, `port_tpl`, `quant`, `sc_detect`, `segmentation`), `EncodePipeline::{last_cdef_stats, last_cdef_signaled}`, and `speed_config::{seq_tools_for_preset, seq_tools_video}` `#[doc(hidden)]`, made `film_grain_config::validate_parameters` private and `parameters_equal` `pub(crate)`, and gated `FilmGrainConfig::with_table` strictly behind `#[cfg(feature = "__expert")]` (matching `table()`).
+  - Updated workspace internal dependencies to pin `zenav1-svt-dsp = "=0.2.0"` and `zenav1-svt-encoder = "=0.2.0"`, refreshed standalone probe lockfiles (`dct64_probe`, `dr_zone2_probe`), and included `LICENSE-AGPL3` and `LICENSE-COMMERCIAL` in the `zenav1-svt-dsp` crate archive.
 
 ## [0.1.1] - 2026-12-14
 
