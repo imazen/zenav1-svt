@@ -8,6 +8,18 @@ The pre-v0.1 development diary is archived verbatim at
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Version `0.2.0` bumps `zenav1-svt`, `zenav1-svt-encoder`, and `zenav1-svt-dsp` for
+public API cleanup (`zenav1-svt-types` remains at `0.1.0`).
+
+### Changed
+- **HBD CDEF re-export cleanup (`zenav1-svt-dsp`):**
+  - Replaced `pub use cdef::*;` in `hbd` with explicit re-export of `cdef_filter_block_hbd`, keeping unimplemented `dc_quant_qtx`, `ac_quant_qtx`, `dc_qlookup_10`, `ac_qlookup_10`, `dc_qlookup_12`, and `ac_qlookup_12` stubs crate-internal.
+- **Public API surface tightening (`zenav1-svt-dsp`, `zenav1-svt-encoder`):**
+  - Marked `svtav1_dsp::bench` and encoder test/implementation-internal modules (`bd10`, `cdef`, `chroma_q`, `deblock`, `encode_loop`, `entropy`, `inter_mvp`, `mode_decision`, `motion_est`, `partition`, `port_picstruct`, `port_preanalysis`, `port_tpl`, `quant`, `sc_detect`, `segmentation`) `#[doc(hidden)]`, restricted `leaf_funnel` to `pub(crate)`, made `film_grain_config::validate_parameters` private and `parameters_equal` `pub(crate)`, and gated `FilmGrainConfig::with_table` strictly behind `#[cfg(feature = "__expert")]` (matching `table()`).
+  - Updated workspace internal dependencies to pin `zenav1-svt-dsp = "=0.2.0"` and `zenav1-svt-encoder = "=0.2.0"`, and included `LICENSE-AGPL3` and `LICENSE-COMMERCIAL` in the `zenav1-svt-dsp` crate archive.
+
 ## [0.1.1] - 2026-12-14
 
 Version `0.1.1` bumps `zenav1-svt` and `zenav1-svt-encoder` (`zenav1-svt-types`

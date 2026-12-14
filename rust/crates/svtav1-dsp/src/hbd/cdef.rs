@@ -419,11 +419,13 @@ pub(super) fn cdef_filter_block_hbd_core(
 // =============================================================================
 
 /// C `MAXQ` (definitions.h:1658).
+#[allow(dead_code)]
 pub(super) const MAXQ: i32 = 255;
 
 /// C `svt_aom_dc_quant_qtx` (inv_transforms.c:3462-3475): bit-depth switch
 /// dispatching to the per-bd dc qlookup table.
-pub fn dc_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
+#[allow(dead_code)]
+fn dc_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
     let q_clamped = (qindex + delta).clamp(0, MAXQ) as usize;
     match bd {
         8 => DC_QLOOKUP_8[q_clamped],
@@ -435,7 +437,8 @@ pub fn dc_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
 
 /// C `svt_aom_ac_quant_qtx` (inv_transforms.c:3477-3490): bit-depth switch
 /// dispatching to the per-bd ac qlookup table.
-pub fn ac_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
+#[allow(dead_code)]
+fn ac_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
     let q_clamped = (qindex + delta).clamp(0, MAXQ) as usize;
     match bd {
         8 => AC_QLOOKUP_8[q_clamped],
@@ -451,7 +454,8 @@ pub fn ac_quant_qtx(qindex: i32, delta: i32, bd: u8) -> i16 {
 /// `svtav1_encoder::bd10::DC_QLOOKUP_10` — this DSP crate cannot depend on the
 /// encoder crate, so this placeholder stays until the tables are relocated to
 /// a shared crate. Wire, don't re-transcribe.
-pub fn dc_qlookup_10(_qindex: u8) -> i16 {
+#[allow(dead_code)]
+fn dc_qlookup_10(_qindex: u8) -> i16 {
     unimplemented!("bd10 DC qlookup lives in svtav1_encoder::bd10 (FFI-verified); share it here")
 }
 
@@ -459,7 +463,8 @@ pub fn dc_qlookup_10(_qindex: u8) -> i16 {
 ///
 /// See [`dc_qlookup_10`] — the FFI-verified body is
 /// `svtav1_encoder::bd10::AC_QLOOKUP_10`.
-pub fn ac_qlookup_10(_qindex: u8) -> i16 {
+#[allow(dead_code)]
+fn ac_qlookup_10(_qindex: u8) -> i16 {
     unimplemented!("bd10 AC qlookup lives in svtav1_encoder::bd10 (FFI-verified); share it here")
 }
 
@@ -467,12 +472,14 @@ pub fn ac_qlookup_10(_qindex: u8) -> i16 {
 /// only"); kept only so `dc_quant_qtx`'s switch shape matches C's real
 /// 3-arm dispatch. PORT-NOTE(unverified): never intended to be transcribed
 /// under this task.
-pub fn dc_qlookup_12(_qindex: u8) -> i16 {
+#[allow(dead_code)]
+fn dc_qlookup_12(_qindex: u8) -> i16 {
     unimplemented!("bd12 out of scope per docs/bd10-port-map.md")
 }
 
 /// See [`dc_qlookup_12`].
-pub fn ac_qlookup_12(_qindex: u8) -> i16 {
+#[allow(dead_code)]
+fn ac_qlookup_12(_qindex: u8) -> i16 {
     unimplemented!("bd12 out of scope per docs/bd10-port-map.md")
 }
 

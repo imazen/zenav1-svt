@@ -33,12 +33,16 @@ whereat::define_at_crate_info!();
 // `svtav1_encoder::{EncodeError, EncodeResult}` alongside the pipeline.
 pub use svtav1_types::{EncodeError, EncodeResult};
 
+#[doc(hidden)]
 pub mod bd10;
+#[doc(hidden)]
 pub mod cdef;
+#[doc(hidden)]
 pub mod chroma_q;
 /// Cached presence checks for the debug env vars (internal; see the module doc
 /// for why the uncached `getenv` was ~1 % of encode wall time).
 mod dbgenv;
+#[doc(hidden)]
 pub mod deblock;
 pub(crate) mod depth_refine;
 // Modules marked `cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))`
@@ -51,8 +55,10 @@ pub(crate) mod depth_refine;
 pub(crate) mod dist_facade;
 pub(crate) mod dlf_arm;
 pub(crate) mod encdec_arm;
+#[doc(hidden)]
 pub mod encode_loop;
 pub mod enhancements;
+#[doc(hidden)]
 pub mod entropy;
 pub mod film_grain_config;
 pub(crate) mod film_grain_denoise;
@@ -71,6 +77,7 @@ pub(crate) mod inter_me;
 pub(crate) mod inter_me_arm;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod inter_mv_code;
+#[doc(hidden)]
 pub mod inter_mvp;
 pub(crate) mod inter_pred_arm;
 pub(crate) mod inter_search_arm;
@@ -84,13 +91,16 @@ pub(crate) mod intrabc_hash;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod intrabc_mvp;
 pub(crate) mod intrabc_pred;
+#[doc(hidden)]
 pub mod leaf_funnel;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod lf_levels;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod md_subpel;
 pub(crate) mod mds0_arm;
+#[doc(hidden)]
 pub mod mode_decision;
+#[doc(hidden)]
 pub mod motion_est;
 pub(crate) mod nic_arm;
 pub(crate) mod noise_gen;
@@ -99,6 +109,7 @@ pub(crate) mod obmc_pred_arm;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod palette;
 pub(crate) mod part_arm;
+#[doc(hidden)]
 pub mod partition;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod pd0;
@@ -144,8 +155,10 @@ pub(crate) mod port_pcs_geom;
 pub(crate) mod port_pd0_detector;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod port_pd_gop;
+#[doc(hidden)]
 pub mod port_picstruct;
 pub(crate) mod port_picstruct_ra;
+#[doc(hidden)]
 pub mod port_preanalysis;
 pub(crate) mod port_ransac;
 pub(crate) mod port_rc_driver;
@@ -175,11 +188,13 @@ pub(crate) mod port_superres_decision;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code, unused_imports))]
 pub(crate) mod port_temporal_filtering;
 pub(crate) mod port_tf_driver;
+#[doc(hidden)]
 pub mod port_tpl;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod port_tune_vmaf;
 pub(crate) mod qm;
 pub(crate) mod qm_tables;
+#[doc(hidden)]
 pub mod quant;
 pub(crate) mod rate_arm;
 pub mod rate_control;
@@ -189,7 +204,9 @@ pub(crate) mod restoration;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
 pub(crate) mod sb128_geom;
 pub(crate) mod sb_qindex;
+#[doc(hidden)]
 pub mod sc_detect;
+#[doc(hidden)]
 pub mod segmentation;
 pub mod speed_config;
 #[cfg_attr(not(feature = "__dead_code_audit"), allow(dead_code))]
