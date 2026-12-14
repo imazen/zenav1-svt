@@ -967,7 +967,10 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     recovered_b_bytes.extend_from_slice(&pipe_b.try_flush().unwrap());
     assert_eq!(recovered_b_bytes, ctrl_b_bytes);
 
-    // Case C: multi-window try_flush cancel in window 2 preserves window 1 bytes and remaining queue.
+    // Case C: multi-window try_flush cancel BOTH (i) in a later window's run_tpl_stage
+    // and (ii) post-commit mid-window inside encode_frame_impl after >= 1 member of
+    // that multi-frame window already emitted into ra_pending_out -> disarm -> try_flush
+    // recovers byte-exact parity in both cases.
     let mut ctrl_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
         .with_chroma_420(true)
         .with_pred_structure(PredStructure::RandomAccess);
@@ -986,9 +989,9 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     let total_c_checks = probe_total.0.load(Ordering::Relaxed);
     assert!(!ctrl_c_bytes.is_empty());
 
+    let mut saw_window2_post_commit_mid = false;
     let mut saw_window3_pre_commit = false;
-    let mut cancel_at = total_c_checks.saturating_sub(1);
-    while cancel_at > 48 {
+    for cancel_at in (1..total_c_checks).rev() {
         let mut pipe_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
             .with_chroma_420(true)
             .with_pred_structure(PredStructure::RandomAccess);
@@ -1011,25 +1014,50 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
             EncodeError::Cancelled(enough::StopReason::Cancelled)
         ));
         assert_eq!(probe_c.0.load(Ordering::Relaxed), cancel_at + 1);
-        if !pipe_c.ra_pending_out.is_empty()
+
+        let is_window3_pre = !saw_window3_pre_commit
+            && pipe_c.ra_in_flight.is_none()
+            && !pipe_c.ra_pending_out.is_empty()
             && pipe_c.ra_input.len() == 1
-            && pipe_c.frame_count == 3
-        {
+            && pipe_c.frame_count == 3;
+        let is_window2_post_mid = !saw_window2_post_commit_mid
+            && pipe_c
+                .ra_in_flight
+                .as_ref()
+                .is_some_and(|w| !w.emit_delayed_intra_first || w.emit_pos > 0)
+            && !pipe_c.ra_pending_out.is_empty()
+            && pipe_c.ra_input.len() == 1
+            && pipe_c.frame_count >= 1
+            && pipe_c.frame_count < 3;
+
+        if is_window3_pre || is_window2_post_mid {
             pipe_c.stop = almost_enough::StopToken::new(enough::Unstoppable);
             let recovered_c_bytes = pipe_c.try_flush().unwrap();
             assert_eq!(recovered_c_bytes, ctrl_c_bytes);
             assert!(pipe_c.ra_pending_out.is_empty());
-            saw_window3_pre_commit = true;
-            break;
+            assert!(pipe_c.ra_in_flight.is_none());
+            if is_window3_pre {
+                saw_window3_pre_commit = true;
+            }
+            if is_window2_post_mid {
+                saw_window2_post_commit_mid = true;
+            }
+            if saw_window3_pre_commit && saw_window2_post_commit_mid {
+                break;
+            }
         }
-        cancel_at -= 8;
     }
     assert!(
         saw_window3_pre_commit,
         "final window run_tpl_stage cancel must preserve earlier ra_pending_out bytes"
     );
+    assert!(
+        saw_window2_post_commit_mid,
+        "mid-window encode_frame_impl cancel after partial emit must recover byte-exact output"
+    );
 
-    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl must NOT pop spillover frames.
+    // Case D: post-commit mid-window cancel inside ra_try_release -> encode_frame_impl
+    // must preserve spillover ra_input AND ra_in_flight, recovering byte-exact parity.
     let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
         .with_chroma_420(true)
         .with_pred_structure(PredStructure::RandomAccess);
@@ -1063,7 +1091,7 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
                 .is_empty()
         );
     }
-    // Cancel near the end of trigger_idx's release (well past pack_ra_frame + run_tpl_stage commit).
+    // Cancel near the end of trigger_idx's release (after >= 1 member emitted into ra_pending_out).
     let post_commit_at = trigger_checks - 2;
     assert!(post_commit_at > 25);
     let stop_d = ArcStopAfter(Arc::new(AtomicUsize::new(0)), post_commit_at);
@@ -1079,4 +1107,14 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     assert_eq!(probe_d.0.load(Ordering::Relaxed), post_commit_at + 1);
     let actual_spillover: Vec<u64> = pipe_d.ra_input.iter().map(|f| f.display_order).collect();
     assert_eq!(actual_spillover, expected_spillover);
+    assert!(pipe_d.ra_in_flight.is_some());
+    assert!(!pipe_d.ra_pending_out.is_empty());
+
+    pipe_d.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let mut recovered_d_bytes = Vec::new();
+    for fy in &frames_y[trigger_idx + 1..] {
+        recovered_d_bytes.extend_from_slice(&pipe_d.try_encode_frame_420(fy, &uv, &uv, w).unwrap());
+    }
+    recovered_d_bytes.extend_from_slice(&pipe_d.try_flush().unwrap());
+    assert_eq!(recovered_d_bytes, ctrl_b_bytes);
 }

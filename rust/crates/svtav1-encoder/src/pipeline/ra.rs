@@ -335,6 +335,10 @@ impl EncodePipeline<'_> {
                 reason: "4:2:0 RA planes must cover the true dims (y at y_stride, u/v at u_stride/v_stride over ceil(true_w/2) x ceil(true_h/2))",
             }));
         }
+        if self.ra_in_flight.is_some() {
+            let mut rb = false;
+            self.encode_ra_window_tracked(&mut rb)?;
+        }
         let display_order = self.ra_display_next;
 
         // Stage the frame at TRUE dims; the encode pads per picture. The
@@ -386,8 +390,11 @@ impl EncodePipeline<'_> {
         emitted_any: &mut bool,
         rolled_back: &mut bool,
     ) -> EncodeResult<Vec<u8>> {
-        let mut out = core::mem::take(&mut self.ra_pending_out);
         *rolled_back = false;
+        if self.ra_in_flight.is_some() {
+            self.encode_ra_window_tracked(rolled_back)?;
+            *emitted_any = true;
+        }
         loop {
             let len = self.ra_input.len();
             let mg = self.gop.mini_gop_size as usize;
@@ -404,20 +411,10 @@ impl EncodePipeline<'_> {
             if !fire {
                 break;
             }
-            match self.encode_ra_window_tracked(rolled_back) {
-                Ok(bytes) => {
-                    out.extend_from_slice(&bytes);
-                    *emitted_any = true;
-                }
-                Err(e) => {
-                    if !out.is_empty() {
-                        self.ra_pending_out = out;
-                    }
-                    return Err(e);
-                }
-            }
+            self.encode_ra_window_tracked(rolled_back)?;
+            *emitted_any = true;
         }
-        Ok(out)
+        Ok(core::mem::take(&mut self.ra_pending_out))
     }
 
     /// Pack one input into a [`RaBufferedFrame`] at TRUE dims.
@@ -600,7 +597,9 @@ impl EncodePipeline<'_> {
     /// stream is silently un-emitted.
     pub fn try_flush(&mut self) -> EncodeResult<Vec<u8>> {
         if self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
-            || (self.ra_input.is_empty() && self.delayed_intra.is_none())
+            || (self.ra_in_flight.is_none()
+                && self.ra_input.is_empty()
+                && self.delayed_intra.is_none())
         {
             return Ok(core::mem::take(&mut self.ra_pending_out));
         }
@@ -614,21 +613,19 @@ impl EncodePipeline<'_> {
         // C releases the whole reorder queue at EOS in queue order — an
         // intra-terminated release first when an intra is queued, then
         // `mini_gop_size` windows, then the cut-short remainder
-        // (`pre_assignment_buffer_eos_flag`). Each `encode_ra_window` call
-        // commits exactly one release and always makes progress.
-        let mut out = core::mem::take(&mut self.ra_pending_out);
+        // (`pre_assignment_buffer_eos_flag`). Each `encode_ra_window_tracked`
+        // call commits exactly one release and always makes progress.
         let mut emitted_any = false;
-        while !self.ra_input.is_empty() || self.delayed_intra.is_some() {
+        while self.ra_in_flight.is_some()
+            || !self.ra_input.is_empty()
+            || self.delayed_intra.is_some()
+        {
             let mut rolled_back = false;
             match self.encode_ra_window_tracked(&mut rolled_back) {
-                Ok(bytes) => {
-                    out.extend_from_slice(&bytes);
+                Ok(()) => {
                     emitted_any = true;
                 }
                 Err(e) => {
-                    if !out.is_empty() {
-                        self.ra_pending_out = out;
-                    }
                     if !emitted_any
                         && rolled_back
                         && let (Some(last), Some(was_eos)) =
@@ -640,7 +637,7 @@ impl EncodePipeline<'_> {
                 }
             }
         }
-        Ok(out)
+        Ok(core::mem::take(&mut self.ra_pending_out))
     }
 
     /// One random-access pre-assignment buffer's worth of packets.
@@ -654,19 +651,23 @@ impl EncodePipeline<'_> {
     #[allow(dead_code)]
     pub(super) fn encode_ra_window(&mut self) -> EncodeResult<Vec<u8>> {
         let mut rolled_back = false;
-        self.encode_ra_window_tracked(&mut rolled_back)
+        self.encode_ra_window_tracked(&mut rolled_back)?;
+        Ok(core::mem::take(&mut self.ra_pending_out))
     }
 
-    pub(super) fn encode_ra_window_tracked(
-        &mut self,
-        rolled_back: &mut bool,
-    ) -> EncodeResult<Vec<u8>> {
+    pub(super) fn encode_ra_window_tracked(&mut self, rolled_back: &mut bool) -> EncodeResult<()> {
+        if let Some(win) = self.ra_in_flight.take() {
+            *rolled_back = false;
+            return self.resume_ra_window(win);
+        }
         *rolled_back = false;
         let mg = self.gop.mini_gop_size as usize;
         // A held `prev_delayed_intra` with an empty queue still gets its
         // deferred `mctf_frame` + `send_picture_out` — C's `process_pics`
         // runs it ahead of any member work; here there are no members.
         if self.ra_input.is_empty() && self.delayed_intra.is_some() {
+            let saved_delayed_intra = self.delayed_intra.clone();
+            let saved_pd_ctx = self.pd_ctx.clone();
             let scs_tf = self.ra_tf_scs();
             let (q_weight, q_weight_denom) =
                 crate::port_enc_mode_config::me::get_qp_based_th_scaling_factors(
@@ -685,7 +686,20 @@ impl EncodePipeline<'_> {
                 rh,
                 /*mg_len=*/ 0,
             );
-            return self.encode_delayed_intra();
+            return match self.encode_delayed_intra() {
+                Ok(pkt) => {
+                    self.ra_pending_out.extend_from_slice(&pkt);
+                    Ok(())
+                }
+                Err(e) => {
+                    self.delayed_intra = saved_delayed_intra;
+                    self.pd_ctx = saved_pd_ctx;
+                    self.delayed_intra_out = None;
+                    self.delayed_intra_metadata.clear();
+                    *rolled_back = true;
+                    Err(e)
+                }
+            };
         }
         // Queue order decides the release shape: an intra inside the next
         // `mg` entries terminates the release at `[tail + intra]`
@@ -709,7 +723,7 @@ impl EncodePipeline<'_> {
         // One display-order pass of detection + histogram carry for every
         // committed queue entry (`pd_process.c:5378-5386, 5449-5452`).
         self.ra_pump_release(n + usize::from(key_member));
-        let (mut pics, emit, frames_tf) = match self.run_ra_picture_decision(n, key_member) {
+        let (pics, emit, frames_tf) = match self.run_ra_picture_decision(n, key_member) {
             Ok(res) => res,
             Err(e) => {
                 self.pd_ctx = saved_pd_ctx;
@@ -793,13 +807,46 @@ impl EncodePipeline<'_> {
             });
         }
         self.delayed_intra_tpl = tpl_stage.as_mut().and_then(|s| s.key.take());
-        let mut out = alloc::vec::Vec::new();
+        let emit_delayed_intra_first = self.delayed_intra_out.is_some();
+        let win = super::state::RaInFlightWindow {
+            frames,
+            pics,
+            emit,
+            emit_pos: 0,
+            frames_tf,
+            tpl_stage,
+            pending_decision: None,
+            tu_open: false,
+            emit_delayed_intra_first,
+        };
+        self.resume_ra_window(win)
+    }
+
+    /// Resume encoding a committed random-access window into [`Self::ra_pending_out`].
+    ///
+    /// On any error (such as cancellation mid-frame), saves the interrupted
+    /// [`super::state::RaInFlightWindow`] back into [`Self::ra_in_flight`] with
+    /// the current [`FrameDecision`] intact so retrying after clearing the stop
+    /// token finishes the exact same bitstream.
+    pub(super) fn resume_ra_window(
+        &mut self,
+        mut win: super::state::RaInFlightWindow,
+    ) -> EncodeResult<()> {
         // `send_picture_out(ctx->prev_delayed_intra)` (`pd_process.c:5129`):
         // the delayed intra's packet lands inside THIS release, after its
         // `mctf_frame` in pass 4 staged `delayed_intra_out`, ahead of the
         // member packets.
-        if self.delayed_intra_out.is_some() {
-            out.extend_from_slice(&self.encode_delayed_intra()?);
+        if win.emit_delayed_intra_first {
+            match self.encode_delayed_intra() {
+                Ok(pkt) => {
+                    self.ra_pending_out.extend_from_slice(&pkt);
+                    win.emit_delayed_intra_first = false;
+                }
+                Err(e) => {
+                    self.ra_in_flight = Some(win);
+                    return Err(e);
+                }
+            }
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
         let (aw, ah) = (self.width as usize, self.height as usize);
@@ -809,29 +856,28 @@ impl EncodePipeline<'_> {
         // temporal unit is [hidden frames]* + ONE displayable frame — the TD
         // opens each TU and a `show_frame` picture closes it. The emit loop
         // is in decode order, so a shown picture simply ends the open TU.
-        let mut tu_open = false;
-        for idx in emit {
-            let metadata = core::mem::take(&mut frames[idx].metadata);
-            let frame = &frames[idx];
-            let pic = pics[idx]
-                .take()
-                .expect("emit order visits each picture once");
-            let display_order = frame.display_order;
-            let show_frame = pic.show_frame;
-            let has_show_existing = pic.has_show_existing;
-            let show_slot = pic.show_existing_frame;
-            let decided = Some(FrameDecision {
-                display_order,
-                pic,
-                tpl: tpl_stage.as_mut().and_then(|s| s.frames[idx].take()),
-                metadata,
-                vmaf_sharpening_amount: frame.vmaf_sharpening_amount,
-            });
-            if !tu_open {
-                out.extend_from_slice(&td);
-                tu_open = true;
-            }
-            let pkt = if let Some(tf_pic) = frames_tf.get(idx).filter(|t| t.do_tf) {
+        while win.emit_pos < win.emit.len() {
+            let idx = win.emit[win.emit_pos];
+            let decided = match win.pending_decision.take() {
+                Some(d) => d,
+                None => {
+                    let frame = &mut win.frames[idx];
+                    let metadata = core::mem::take(&mut frame.metadata);
+                    let pic = win.pics[idx]
+                        .take()
+                        .expect("emit order visits each picture once");
+                    FrameDecision {
+                        display_order: frame.display_order,
+                        pic,
+                        tpl: win.tpl_stage.as_mut().and_then(|s| s.frames[idx].take()),
+                        metadata,
+                        vmaf_sharpening_amount: frame.vmaf_sharpening_amount,
+                    }
+                }
+            };
+            let backup = decided.clone();
+            let frame = &win.frames[idx];
+            let res = if let Some(tf_pic) = win.frames_tf.get(idx).filter(|t| t.do_tf) {
                 // The temporally filtered planes ARE the aligned-dims
                 // source C's `enhanced_pic` carries out of
                 // `svt_av1_init_temporal_filtering` — feed them to the
@@ -845,29 +891,50 @@ impl EncodePipeline<'_> {
                     &y_f,
                     aw,
                     Some(StridedChroma::tight(&u_f, &v_f, acw)),
-                    decided,
-                )?
+                    Some(decided),
+                )
             } else if aw == tw && ah == th {
                 let cw = tw.div_ceil(2);
                 self.encode_frame_impl(
                     &frame.y,
                     tw,
                     Some(StridedChroma::tight(&frame.u, &frame.v, cw)),
-                    decided,
-                )?
+                    Some(decided),
+                )
             } else {
                 let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
                 let (acw, ach) = (aw.div_ceil(2), ah.div_ceil(2));
-                let y_pad = pad_plane_replicate(&frame.y, tw, tw, th, aw, ah)?;
-                let u_pad = pad_plane_replicate(&frame.u, cw, cw, ch, acw, ach)?;
-                let v_pad = pad_plane_replicate(&frame.v, cw, cw, ch, acw, ach)?;
-                self.encode_frame_impl(
-                    &y_pad,
-                    aw,
-                    Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
-                    decided,
-                )?
+                let pad_res = (|| -> EncodeResult<_> {
+                    let y_pad = pad_plane_replicate(&frame.y, tw, tw, th, aw, ah)?;
+                    let u_pad = pad_plane_replicate(&frame.u, cw, cw, ch, acw, ach)?;
+                    let v_pad = pad_plane_replicate(&frame.v, cw, cw, ch, acw, ach)?;
+                    Ok((y_pad, u_pad, v_pad))
+                })();
+                match pad_res {
+                    Ok((y_pad, u_pad, v_pad)) => self.encode_frame_impl(
+                        &y_pad,
+                        aw,
+                        Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
+                        Some(decided),
+                    ),
+                    Err(e) => Err(e),
+                }
             };
+            let pkt = match res {
+                Ok(pkt) => pkt,
+                Err(e) => {
+                    win.pending_decision = Some(backup);
+                    self.ra_in_flight = Some(win);
+                    return Err(e);
+                }
+            };
+            let show_frame = backup.pic.show_frame;
+            let has_show_existing = backup.pic.has_show_existing;
+            let show_slot = backup.pic.show_existing_frame;
+            if !win.tu_open {
+                self.ra_pending_out.extend_from_slice(&td);
+                win.tu_open = true;
+            }
             // `encode_frame_impl` prepends the sequential path's
             // one-TU-per-frame TD; an RA TU spans hidden+shown frames, so the
             // loop above owns TD placement and each packet's copy is dropped.
@@ -876,15 +943,15 @@ impl EncodePipeline<'_> {
                 td[..],
                 "frame packet must begin with the TD it always emits"
             );
-            out.extend_from_slice(&pkt[td.len()..]);
+            self.ra_pending_out.extend_from_slice(&pkt[td.len()..]);
             if show_frame {
-                tu_open = false;
+                win.tu_open = false;
             }
             if has_show_existing {
                 // C emits each show_existing as its own temporal unit
                 // (TD + OBU_FRAME_HEADER); without the TD a decoder treats
                 // it as part of the preceding frame's TU and drops it.
-                out.extend_from_slice(&td);
+                self.ra_pending_out.extend_from_slice(&td);
                 // C holds a hidden frame's ITU-T T.35 metadata on its output
                 // buffer and writes it before the frame header that displays
                 // the frame (`encode_show_existing`, packetization_process.c).
@@ -893,16 +960,18 @@ impl EncodePipeline<'_> {
                     .get_mut(usize::from(show_slot))
                     .map(core::mem::take)
                     .unwrap_or_default();
-                out.extend_from_slice(&Self::metadata_obus_from(
-                    &show_md,
-                    crate::pipeline::MetadataType::ItutT35,
-                ));
-                out.extend_from_slice(&crate::entropy::obu::write_show_existing_obu(
-                    show_slot, tiles_log2,
-                ));
+                self.ra_pending_out
+                    .extend_from_slice(&Self::metadata_obus_from(
+                        &show_md,
+                        crate::pipeline::MetadataType::ItutT35,
+                    ));
+                self.ra_pending_out.extend_from_slice(
+                    &crate::entropy::obu::write_show_existing_obu(show_slot, tiles_log2),
+                );
             }
+            win.emit_pos += 1;
         }
-        Ok(out)
+        Ok(())
     }
 
     /// C `svt_aom_picture_decision_kernel`'s mini-GOP loop
@@ -1646,28 +1715,37 @@ impl EncodePipeline<'_> {
     /// picture; re-running it here would advance the `pd_ctx` toggles a
     /// second time.
     pub(super) fn encode_delayed_intra(&mut self) -> EncodeResult<Vec<u8>> {
-        let metadata = core::mem::take(&mut self.delayed_intra_metadata);
-        let Some((bufs, pic, vmaf_amount)) = self.delayed_intra_out.take() else {
-            return Ok(alloc::vec::Vec::new());
+        let (y_f, u_f, v_f, pic, vmaf_amount) = {
+            let Some((bufs, pic, vmaf_amount)) = self.delayed_intra_out.as_ref() else {
+                self.delayed_intra_metadata.clear();
+                return Ok(alloc::vec::Vec::new());
+            };
+            (
+                bufs.extract_luma(),
+                bufs.extract_u(),
+                bufs.extract_v(),
+                pic.clone(),
+                *vmaf_amount,
+            )
         };
         let aw = self.width as usize;
-        let y_f = bufs.extract_luma();
-        let u_f = bufs.extract_u();
-        let v_f = bufs.extract_v();
-        let tpl = self.delayed_intra_tpl.take();
         let acw = aw.div_ceil(2);
-        self.encode_frame_impl(
+        let pkt = self.encode_frame_impl(
             &y_f,
             aw,
             Some(StridedChroma::tight(&u_f, &v_f, acw)),
             Some(FrameDecision {
                 display_order: pic.picture_number,
                 pic,
-                tpl,
-                metadata,
+                tpl: self.delayed_intra_tpl.clone(),
+                metadata: self.delayed_intra_metadata.clone(),
                 vmaf_sharpening_amount: vmaf_amount,
             }),
-        )
+        )?;
+        self.delayed_intra_out = None;
+        self.delayed_intra_tpl = None;
+        self.delayed_intra_metadata.clear();
+        Ok(pkt)
     }
 
     pub(super) fn run_ra_tf_prep(

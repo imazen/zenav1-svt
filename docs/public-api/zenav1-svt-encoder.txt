@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-encoder.txt 2396 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 146 lines (132 hidden + 28 excluded-feature)
+# files: zenav1-svt-encoder.txt 2397 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 146 lines (132 hidden + 28 excluded-feature)
 # arch-unique surface: aarch64 5 | x86_64 5
 
 ## summary
@@ -19,7 +19,7 @@
 #   struct fields                            1049
 #   enum variants                              71
 #   re-exports                                 31
-#   trait roster entries (type × trait)       529
+#   trait roster entries (type × trait)       530
 #   auto-trait-complete types                 140
 #   auto-trait exceptions                       8
 #
@@ -2289,7 +2289,7 @@ pub fn svtav1_encoder::tune::ssim_scale_for_block(&[f64], usize, usize, usize, u
 pub fn svtav1_encoder::tune::tune_chroma_boost(u8, i32) -> i32
 pub fn svtav1_encoder::tune::tune_uses_ssim_rdmult(u8) -> bool
 
-## trait impls (128 types)
+## trait impls (129 types)
 
 svtav1_encoder::cdef::CdefFrameParams: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_encoder::cdef::CdefPick: Clone, Debug, Eq, PartialEq
@@ -2387,6 +2387,7 @@ svtav1_encoder::port_preanalysis::HmeEnables: Clone, Copy, Debug, Default
 svtav1_encoder::port_preanalysis::PictureStatistics: Clone, Default
 svtav1_encoder::port_preanalysis::PreProcessingArm: Clone, Copy, Debug, Eq, PartialEq
 svtav1_encoder::port_tpl::CodedBlockStats: Clone, Copy, Debug
+svtav1_encoder::port_tpl::FrameTplIn: Clone
 svtav1_encoder::port_tpl::TplData: Clone, Debug, Default
 svtav1_encoder::port_tpl::TplPic<'a>: Clone, Copy, Debug
 svtav1_encoder::port_tpl::TplPicMut<'a>: Debug

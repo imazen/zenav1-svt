@@ -54,6 +54,7 @@ pub(super) struct DelayedIntra {
 /// `pa_me_data->tpl_beta`/`tpl_rdmult_scaling_factors`/`me_results`, carried
 /// across the stage boundary so `encode_frame_impl` consumes them without
 /// re-deriving.
+#[derive(Clone)]
 pub(super) struct TplStageOut {
     /// `FrameTplIn` per `ra_input` slot (`None` = this member ran no TPL —
     /// e.g. `tpl_ctrls.enable == 0` at its hierarchy level).
@@ -69,6 +70,7 @@ pub(super) struct TplStageOut {
 /// `pa_me_data`-equivalent results C computes in `initial_rc_process` —
 /// `r0`, the per-SB `tpl_beta` offsets, the pre-`sb_setup_lambda` rdmult
 /// grid, and the picture's own open-loop ME results.
+#[derive(Clone)]
 pub(super) struct FrameDecision {
     /// Display-order POC (the `pcs->picture_number` analogue).
     pub(super) display_order: u64,
@@ -81,6 +83,24 @@ pub(super) struct FrameDecision {
     pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
     /// Q15 unsharp amount applied to this input when TUNE_VMAF is active.
     pub(super) vmaf_sharpening_amount: i32,
+}
+
+/// Committed random-access window awaiting or mid-way through packet emission.
+///
+/// Saved on `EncodePipeline::ra_in_flight` whenever `encode_delayed_intra` or
+/// `encode_frame_impl` returns `Err` mid-window so a subsequent `try_flush` or
+/// `try_encode_frame_420` resumes the remaining pictures in decode order
+/// without dropping drained frames or already-emitted reference packets.
+pub(super) struct RaInFlightWindow {
+    pub(super) frames: alloc::vec::Vec<RaBufferedFrame>,
+    pub(super) pics: alloc::vec::Vec<Option<crate::port_picstruct::PicParams>>,
+    pub(super) emit: alloc::vec::Vec<usize>,
+    pub(super) emit_pos: usize,
+    pub(super) frames_tf: alloc::vec::Vec<crate::port_tf_driver::TfPicBufs>,
+    pub(super) tpl_stage: Option<TplStageOut>,
+    pub(super) pending_decision: Option<FrameDecision>,
+    pub(super) tu_open: bool,
+    pub(super) emit_delayed_intra_first: bool,
 }
 
 /// In-loop filter policy for faster decoding.
@@ -199,10 +219,12 @@ pub struct EncodePipeline<'stop> {
     /// `pred_structure == RandomAccess`; emptied by
     /// [`Self::encode_ra_window`].
     pub(super) ra_input: alloc::vec::Vec<RaBufferedFrame>,
-    /// Packets already emitted by earlier committed windows of an interrupted
-    /// multi-window [`Self::try_flush`] or [`Self::ra_try_release`] call,
-    /// drained on the next successful call.
+    /// Packets already emitted by earlier committed windows (or completed
+    /// pictures of an interrupted [`Self::ra_in_flight`] window), drained on
+    /// the next successful [`Self::try_flush`] or [`Self::ra_try_release`].
     pub(super) ra_pending_out: alloc::vec::Vec<u8>,
+    /// Committed random-access window whose emission was interrupted mid-window.
+    pub(super) ra_in_flight: Option<RaInFlightWindow>,
     /// The picture-analysis statistics `svt_aom_gathering_picture_statistics`
     /// produces per buffered input — region histograms and `avg_luma`,
     /// indexed exactly like `ra_input`. `None` per slot while `calc_hist` is

@@ -859,6 +859,7 @@ pub fn tpl_mc_flow<'a>(
 /// `src_ops_process.c`'s `tpl_prep_info`/`tpl_mc_flow`, and
 /// `rc_init_frame_stats`' `svt_aom_generate_r0beta`, at `tpl_lad_mg == 0`
 /// (the only lookahead shape the one-mini-GOP RA buffer can express).
+#[derive(Clone)]
 pub struct FrameTplIn {
     /// `pcs->tpl_ctrls` — this picture's own copy, from `set_tpl_group` +
     /// `set_tpl_params` on its `PicParams`.
