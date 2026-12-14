@@ -566,6 +566,7 @@ impl<'stop> EncodePipeline<'stop> {
     /// caller's explicit `Cancelled`, which is what makes an encode wedged
     /// on adversarial input (or an encoder-side infinite loop) *detectable*
     /// rather than merely killed by an outer `timeout(1)`.
+    #[cfg(feature = "std")]
     pub fn with_timeout(self, budget: core::time::Duration) -> Self {
         let existing = self.stop.clone();
         self.with_stop(almost_enough::OrStop::new(

@@ -296,3 +296,67 @@ fn packed_pulse_preserves_alpha_and_the_owned_stop() {
         EncodeError::Cancelled(how_far::StopReason::TimedOut)
     ));
 }
+
+#[cfg(feature = "__expert")]
+#[test]
+fn random_access_tpl_screen_detection_cancels_cleanly() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use zenav1_svt::encoder::port_picstruct::PredStructure;
+    use zenav1_svt::types::EncodeError as PipelineEncodeError;
+
+    struct StopAfter(AtomicUsize, usize);
+    impl how_far::Stop for StopAfter {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) >= self.1 {
+                Err(how_far::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    let (w, h) = (64usize, 128usize);
+    let y: Vec<u8> = (0..w * h)
+        .map(|i| (96 + (i * 7 + i / w * 3) % 32) as u8)
+        .collect();
+    let uv = vec![128u8; (w / 2) * (h / 2)];
+    let rc = RcConfig {
+        mode: RcMode::Cqp,
+        qp: 35,
+        aq_mode: 2,
+        ..RcConfig::default()
+    };
+
+    // Feed 2 frames into a hier=1 RA pipeline so try_flush() enters
+    // run_tpl_stage with one I frame and one inter frame (24 sc_detect grid rows).
+    let mut pipe = EncodePipeline::new(w as u32, h as u32, 6, rc, 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        pipe.try_encode_frame_420(&y, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        pipe.try_encode_frame_420(&y, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+
+    let stop = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), 12));
+    struct ArcStop(std::sync::Arc<StopAfter>);
+    impl how_far::Stop for ArcStop {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            self.0.check()
+        }
+    }
+    let mut pipe = pipe.with_stop(ArcStop(std::sync::Arc::clone(&stop)));
+    let err = pipe
+        .try_flush()
+        .expect_err("RA TPL screen detection must cancel cleanly at grid-row checkpoint");
+    assert!(matches!(
+        err.error(),
+        PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+    ));
+    assert_eq!(stop.0.load(Ordering::Relaxed), 13);
+}

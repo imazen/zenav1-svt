@@ -846,3 +846,50 @@ fn low_delay_cqp_reused_filter_stop_preserves_state_and_retry_matches_control() 
     assert_eq!(pipe.last_recon, ctrl.last_recon);
     assert_eq!(pipe.recon_frames, ctrl.recon_frames);
 }
+
+#[test]
+fn random_access_tpl_screen_detection_cancels_cleanly() {
+    use crate::pipeline::EncodePipeline;
+    use crate::port_picstruct::PredStructure;
+    use crate::rate_control::{RcConfig, RcMode};
+    use alloc::sync::Arc;
+
+    let (w, h) = (64usize, 128usize);
+    let y = pixels(w, h);
+    let uv = vec![128u8; (w / 2) * (h / 2)];
+    let rc = RcConfig {
+        mode: RcMode::Cqp,
+        qp: 35,
+        aq_mode: 2,
+        ..RcConfig::default()
+    };
+
+    // Feed 2 frames into a hier=1 RA pipeline so try_flush() enters
+    // run_tpl_stage with one I frame and one inter frame (24 sc_detect rows).
+    let mut pipe = EncodePipeline::new(w as u32, h as u32, 6, rc, 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        pipe.try_encode_frame_420(&y, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        pipe.try_encode_frame_420(&y, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+
+    let stop = ArcStopAfter(Arc::new(AtomicUsize::new(0)), 12);
+    let probe = stop.clone();
+    pipe.stop = almost_enough::StopToken::new(stop);
+    let err = pipe
+        .try_flush()
+        .expect_err("RA TPL screen detection must cancel cleanly at grid-row checkpoint");
+    assert!(matches!(
+        err.error(),
+        EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_eq!(probe.0.load(Ordering::Relaxed), 13);
+    assert_eq!(pipe.frame_count, 0);
+}
