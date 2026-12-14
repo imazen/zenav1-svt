@@ -6,9 +6,11 @@ of the SVT-AV1 encoder.
 ## Features
 
 - **`default` (`["std", "avx512"]`)**: raw AV1 OBU encoding through `AvifEncoder`, with runtime SIMD dispatch.
-- **`std`**: compatibility flag. The facade uses the standard library even
-  with default features disabled. The supporting encoder and DSP crates can
-  build without it.
+- **`std`**: compatibility flag. `zenav1-svt`, `zenav1-svt-dsp`, and
+  `zenav1-svt-encoder` still require `std` in their dependency graph
+  (`archmage`/`magetypes` defaults and `f32`/`f64` math, even when
+  `default-features = false` disables threading and timeouts), while
+  `zenav1-svt-types` is `no_std + alloc` (verified on `thumbv7em-none-eabihf`).
 - **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize`.
 - **`__expert`**: exposes the raw frame-by-frame pipeline without a semver stability guarantee.
 - **`zencodec`**: apply shared `EncodeParams` from zencodec 0.2 to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still.
