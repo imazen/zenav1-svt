@@ -6,9 +6,13 @@ of the SVT-AV1 encoder.
 ## Features
 
 - **`default` (`["std", "avx512"]`)**: raw AV1 OBU encoding through `AvifEncoder`, with runtime SIMD dispatch.
-- **`std`**: compatibility flag. The facade uses the standard library even
-  with default features disabled. The supporting encoder and DSP crates can
-  build without it.
+- **`std`**: compatibility flag. `zenav1-svt` always enables `std` (threading
+  and timeouts remain available even with `default-features = false`). Among
+  the internal crates, `zenav1-svt-types` is `no_std + alloc` (verified on
+  `thumbv7em-none-eabihf`), `zenav1-svt-encoder` gates threading and
+  `EncodePipeline::with_timeout` behind its `std` feature, and both
+  `zenav1-svt-dsp` and `zenav1-svt-encoder` still pull `std` transitively via
+  `archmage`/`magetypes` defaults and `f32`/`f64` math.
 - **`avif-container`**: still and animated AVIF container output, including `encode_rgba` and `encode_pixels` via `zenavif-serialize`.
 - **`__expert`**: exposes the raw frame-by-frame pipeline without a semver stability guarantee.
 - **`zencodec`**: apply shared `EncodeParams` from zencodec 0.2 to `AvifEncoder` and inspect the resolved `OperatingPoint` for a raw still.
@@ -39,8 +43,9 @@ the identity matrix for planar RGB. Strided views borrow input planes.
 For 4:2:0, planar views can signal left or top-left chroma siting in AV1.
 Banded planes are packed before encoding. With `avif-container`, use
 `encode_rgba` for tight RGBA8 or `encode_pixels` for a packed view to write
-a complete AVIF still with optional lossless alpha. Use `encode_planar_with_stop`
-or `encode_pixels_with_stop` to poll a borrowed cancellation source.
+a complete AVIF still with optional lossless alpha. Use `encode_planar_with_stop`, `encode_pixels_with_stop`,
+`encode_planar_with_pulse`, or `encode_pixels_with_pulse` to poll a borrowed
+cancellation source or `how_far::Pulse`.
 
 ## Shared still parameters
 
@@ -51,7 +56,7 @@ With the `zencodec` feature enabled, resolve quality and effort alongside native
 | Reference, tune, bit depth, subsampling | Use the encoder template unless the SVT custom options provide a value. |
 | Effort and native preset | Fixed and adaptive effort map to the existing still presets. Integer effort uses the native preset scale, capped at M9. If effort and an explicit preset resolve to different presets, the conflict policy decides which to use or rejects the request. |
 | Fidelity | Accept lossless or SVT quality. Lossless requires source-preserving settings. An explicit lossy quality that maps to QP 0 requires `SnapToSupported`. |
-| Decode complexity, alpha, streaming | Raw stills use normal decode complexity. Faster tiers require `SnapToSupported`. Raw stills carry one image without alpha and encode a complete frame. The operating point records accepted snaps and ignored hints. |
+| Decode complexity, alpha, streaming | Decode complexity maps to `FastDecode` (`Normal`, `Fast`, `Fastest`), and `supported_decode_complexities()` lists the supported tiers. Raw stills carry one image without alpha and encode a complete frame. The operating point records accepted snaps and ignored hints. |
 
 ```rust,no_run
 use zenav1_svt::{
@@ -76,8 +81,9 @@ let encoded = encoder.encode_y8(&[128; 64 * 64], 64, 64, 64)?;
 
 Use `Speed::Avif` for the 1–10 AVIF scale, `Speed::Preset` for an exact
 SVT preset, or `Speed::Effort` for normalized still effort. `with_tune`,
-`with_sharpness`, `with_qm`, and `with_variance_boost` configure the
-selected reference's tuning. Use `with_film_grain` for supported 4:2:0
+`with_fast_decode`, `with_sharpness`, `with_qm`, and `with_variance_boost`
+configure the selected reference's tuning and filter policy. Use
+`with_film_grain` for supported 4:2:0
 encodes. The encoder validates the combined settings, including lossless
 restrictions.
 
@@ -90,8 +96,8 @@ variance boost.
 ## Production Supply Chain
 
 The facade uses the workspace's types, DSP, and encoder crates,
-`zenpixels` for pixel views, `whereat` for error frames, and `enough`
-and `almost-enough` for cancellation. The implementation uses `bytemuck`
+`zenpixels` for pixel views, `whereat` for error frames, and `enough`,
+`almost-enough`, and `how-far` for cancellation and progress pulses. The implementation uses `bytemuck`
 for typed slice casts, `smallvec` for inline buffers, `spin` for
 synchronization, and `safe_unaligned_simd` for SIMD loads and stores.
 The `archmage` and `magetypes` SIMD APIs are internal. `zencodec` and

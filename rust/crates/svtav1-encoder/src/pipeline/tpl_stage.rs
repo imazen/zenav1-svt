@@ -48,6 +48,7 @@ impl EncodePipeline<'_> {
         if !self.scs_tpl() {
             return Ok(None);
         }
+        let stop = self.active_stop();
         // `scs->tpl_lad_mg` — C's lookahead in mini-GOP units
         // (`initial_rc_process.c`'s lad-queue window). This pipeline's
         // one-mini-GOP RA buffer is the `tpl_lad_mg == 0` shape; the
@@ -264,8 +265,15 @@ impl EncodePipeline<'_> {
                         })
                         .unwrap_or_default()
                 });
-            let sc_derivation =
-                crate::sc_detect::derive_sc(sc_arm, self.speed_config.preset, &y_src, aw, aw, ah);
+            let sc_derivation = crate::sc_detect::derive_sc_with_stop(
+                sc_arm,
+                self.speed_config.preset,
+                &y_src,
+                aw,
+                aw,
+                ah,
+                &stop,
+            )?;
             let mut out = self
                 .me_scratch
                 .take()

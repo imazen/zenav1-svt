@@ -6,7 +6,8 @@ use super::*;
 /// chroma `⌈true_width/2⌉ × ⌈true_height/2⌉` for 4:2:0) — the same contract
 /// `try_encode_frame_420` hands to `encode_frame_420_prepared`, which pads
 /// per frame at encode time. `u`/`v` are empty on the monochrome arm.
-pub(super) struct RaBufferedFrame {
+#[derive(Clone)]
+pub(crate) struct RaBufferedFrame {
     pub(super) y: Vec<u8>,
     pub(super) u: Vec<u8>,
     pub(super) v: Vec<u8>,
@@ -33,6 +34,7 @@ pub(super) struct RaBufferedFrame {
 /// slots come from the pictures that follow it (`pd_process.c:3979-3995`).
 /// Its packet lands ahead of that next release's — the release ordering C
 /// produces at `pd_process.c:5129-5131`.
+#[derive(Clone)]
 pub(super) struct DelayedIntra {
     pub(super) frame: RaBufferedFrame,
     /// `gather_tf_stats` for this frame — the centre histogram `calc_ahd`
@@ -52,6 +54,7 @@ pub(super) struct DelayedIntra {
 /// `pa_me_data->tpl_beta`/`tpl_rdmult_scaling_factors`/`me_results`, carried
 /// across the stage boundary so `encode_frame_impl` consumes them without
 /// re-deriving.
+#[derive(Clone)]
 pub(super) struct TplStageOut {
     /// `FrameTplIn` per `ra_input` slot (`None` = this member ran no TPL —
     /// e.g. `tpl_ctrls.enable == 0` at its hierarchy level).
@@ -67,6 +70,7 @@ pub(super) struct TplStageOut {
 /// `pa_me_data`-equivalent results C computes in `initial_rc_process` —
 /// `r0`, the per-SB `tpl_beta` offsets, the pre-`sb_setup_lambda` rdmult
 /// grid, and the picture's own open-loop ME results.
+#[derive(Clone)]
 pub(super) struct FrameDecision {
     /// Display-order POC (the `pcs->picture_number` analogue).
     pub(super) display_order: u64,
@@ -79,6 +83,24 @@ pub(super) struct FrameDecision {
     pub(super) metadata: Vec<crate::pipeline::OwnedMetadata>,
     /// Q15 unsharp amount applied to this input when TUNE_VMAF is active.
     pub(super) vmaf_sharpening_amount: i32,
+}
+
+/// Committed random-access window awaiting or mid-way through packet emission.
+///
+/// Saved on `EncodePipeline::ra_in_flight` whenever `encode_delayed_intra` or
+/// `encode_frame_impl` returns `Err` mid-window so a subsequent `try_flush` or
+/// `try_encode_frame_420` resumes the remaining pictures in decode order
+/// without dropping drained frames or already-emitted reference packets.
+pub(crate) struct RaInFlightWindow {
+    pub(super) frames: alloc::vec::Vec<RaBufferedFrame>,
+    pub(super) pics: alloc::vec::Vec<Option<crate::port_picstruct::PicParams>>,
+    pub(super) emit: alloc::vec::Vec<usize>,
+    pub(crate) emit_pos: usize,
+    pub(super) frames_tf: alloc::vec::Vec<crate::port_tf_driver::TfPicBufs>,
+    pub(super) tpl_stage: Option<TplStageOut>,
+    pub(super) pending_decision: Option<FrameDecision>,
+    pub(super) tu_open: bool,
+    pub(crate) emit_delayed_intra_first: bool,
 }
 
 /// In-loop filter policy for faster decoding.
@@ -196,7 +218,17 @@ pub struct EncodePipeline<'stop> {
     /// at TRUE dims (the encode pads per frame). Populated only while
     /// `pred_structure == RandomAccess`; emptied by
     /// [`Self::encode_ra_window`].
-    pub(super) ra_input: alloc::vec::Vec<RaBufferedFrame>,
+    pub(crate) ra_input: alloc::vec::Vec<RaBufferedFrame>,
+    /// Packets already emitted by earlier committed windows (or completed
+    /// pictures of an interrupted [`Self::ra_in_flight`] window), drained on
+    /// the next successful [`Self::try_flush`] or [`Self::ra_try_release`].
+    pub(crate) ra_pending_out: alloc::vec::Vec<u8>,
+    /// Committed random-access window whose emission was interrupted mid-window.
+    pub(crate) ra_in_flight: Option<RaInFlightWindow>,
+    /// Set when a random-access frame submission fails after committing state
+    /// (so frame acceptance cannot be rolled back unambiguously). Subsequent
+    /// RA submissions or `try_flush` return `EncodeError::UnsupportedConfig`.
+    pub(crate) ra_poisoned: bool,
     /// The picture-analysis statistics `svt_aom_gathering_picture_statistics`
     /// produces per buffered input — region histograms and `avg_luma`,
     /// indexed exactly like `ra_input`. `None` per slot while `calc_hist` is

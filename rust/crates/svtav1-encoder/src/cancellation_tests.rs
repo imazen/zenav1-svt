@@ -846,3 +846,290 @@ fn low_delay_cqp_reused_filter_stop_preserves_state_and_retry_matches_control() 
     assert_eq!(pipe.last_recon, ctrl.last_recon);
     assert_eq!(pipe.recon_frames, ctrl.recon_frames);
 }
+
+#[test]
+fn random_access_tpl_screen_detection_cancels_cleanly() {
+    use crate::pipeline::EncodePipeline;
+    use crate::port_picstruct::PredStructure;
+    use crate::rate_control::{RcConfig, RcMode};
+    use alloc::sync::Arc;
+
+    let (w, h) = (64usize, 128usize);
+    let make_y = |shift: usize| -> Vec<u8> {
+        (0..w * h)
+            .map(|i| (96 + ((i + shift * 13) * 7 + i / w * 3) % 32) as u8)
+            .collect()
+    };
+    let uv = vec![128u8; (w / 2) * (h / 2)];
+    let mk_rc = || RcConfig {
+        mode: RcMode::Cqp,
+        qp: 35,
+        aq_mode: 2,
+        ..RcConfig::default()
+    };
+
+    // Case A: cancel inside run_tpl_stage during try_flush() and retry to byte-exact parity.
+    let y0 = make_y(0);
+    let y1 = make_y(1);
+    let mut ctrl_a = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        ctrl_a
+            .try_encode_frame_420(&y0, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        ctrl_a
+            .try_encode_frame_420(&y1, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    let ctrl_a_bytes = ctrl_a.try_flush().unwrap();
+    assert!(!ctrl_a_bytes.is_empty());
+
+    let mut pipe_a = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        pipe_a
+            .try_encode_frame_420(&y0, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        pipe_a
+            .try_encode_frame_420(&y1, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+
+    let stop_a = ArcStopAfter(Arc::new(AtomicUsize::new(0)), 12);
+    let probe_a = stop_a.clone();
+    pipe_a.stop = almost_enough::StopToken::new(stop_a);
+    let err_a = pipe_a
+        .try_flush()
+        .expect_err("RA TPL screen detection in try_flush must cancel at grid-row checkpoint");
+    assert!(matches!(
+        err_a.error(),
+        EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_eq!(probe_a.0.load(Ordering::Relaxed), 13);
+    assert_eq!(pipe_a.frame_count, 0);
+
+    pipe_a.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let recovered_a_bytes = pipe_a.try_flush().unwrap();
+    assert_eq!(recovered_a_bytes, ctrl_a_bytes);
+
+    // Case B: mid-stream cancel inside ra_try_release -> run_tpl_stage on try_encode_frame_420 and retry.
+    let frames_y: Vec<Vec<u8>> = (0..12).map(make_y).collect();
+    let mut ctrl_b = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    let mut ctrl_b_bytes = Vec::new();
+    let mut trigger_idx = None;
+    for (idx, fy) in frames_y.iter().enumerate() {
+        let out = ctrl_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap();
+        if !out.is_empty() && trigger_idx.is_none() {
+            trigger_idx = Some(idx);
+        }
+        ctrl_b_bytes.extend_from_slice(&out);
+    }
+    ctrl_b_bytes.extend_from_slice(&ctrl_b.try_flush().unwrap());
+    let trigger_idx = trigger_idx.expect("12 frames at hier=1 must trigger a mid-stream release");
+
+    let mut pipe_b = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    let mut recovered_b_bytes = Vec::new();
+    for fy in &frames_y[..trigger_idx] {
+        let out = pipe_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap();
+        assert!(out.is_empty());
+    }
+    let stop_b = ArcStopAfter(Arc::new(AtomicUsize::new(0)), 12);
+    let probe_b = stop_b.clone();
+    pipe_b.stop = almost_enough::StopToken::new(stop_b);
+    let err_b = pipe_b
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("RA TPL screen detection in ra_try_release must cancel cleanly");
+    assert!(matches!(
+        err_b.error(),
+        EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_eq!(probe_b.0.load(Ordering::Relaxed), 13);
+    assert_eq!(pipe_b.frame_count, 0);
+
+    pipe_b.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    for fy in &frames_y[trigger_idx..] {
+        recovered_b_bytes.extend_from_slice(&pipe_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap());
+    }
+    recovered_b_bytes.extend_from_slice(&pipe_b.try_flush().unwrap());
+    assert_eq!(recovered_b_bytes, ctrl_b_bytes);
+
+    // Case C: multi-window try_flush cancel BOTH (i) in a later window's run_tpl_stage
+    // and (ii) post-commit mid-window inside encode_frame_impl after >= 1 member of
+    // that multi-frame window already emitted into ra_pending_out -> disarm -> try_flush
+    // recovers byte-exact parity in both cases.
+    let mut ctrl_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..4] {
+        assert!(
+            ctrl_c
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_total = ArcStopAfter(Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let probe_total = stop_total.clone();
+    ctrl_c.stop = almost_enough::StopToken::new(stop_total);
+    let ctrl_c_bytes = ctrl_c.try_flush().unwrap();
+    let total_c_checks = probe_total.0.load(Ordering::Relaxed);
+    assert!(!ctrl_c_bytes.is_empty());
+
+    let mut saw_window2_post_commit_mid = false;
+    let mut saw_window3_pre_commit = false;
+    for cancel_at in (1..total_c_checks).rev() {
+        let mut pipe_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+            .with_chroma_420(true)
+            .with_pred_structure(PredStructure::RandomAccess);
+        for fy in &frames_y[..4] {
+            assert!(
+                pipe_c
+                    .try_encode_frame_420(fy, &uv, &uv, w)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let stop_c = ArcStopAfter(Arc::new(AtomicUsize::new(0)), cancel_at);
+        let probe_c = stop_c.clone();
+        pipe_c.stop = almost_enough::StopToken::new(stop_c);
+        let err_c = pipe_c
+            .try_flush()
+            .expect_err("cancel_at < total_c_checks must cancel");
+        assert!(matches!(
+            err_c.error(),
+            EncodeError::Cancelled(enough::StopReason::Cancelled)
+        ));
+        assert_eq!(probe_c.0.load(Ordering::Relaxed), cancel_at + 1);
+
+        let is_window3_pre = !saw_window3_pre_commit
+            && pipe_c.ra_in_flight.is_none()
+            && !pipe_c.ra_pending_out.is_empty()
+            && pipe_c.ra_input.len() == 1
+            && pipe_c.frame_count == 3;
+        let is_window2_post_mid = !saw_window2_post_commit_mid
+            && pipe_c
+                .ra_in_flight
+                .as_ref()
+                .is_some_and(|w| !w.emit_delayed_intra_first || w.emit_pos > 0)
+            && !pipe_c.ra_pending_out.is_empty()
+            && pipe_c.ra_input.len() == 1
+            && pipe_c.frame_count >= 1
+            && pipe_c.frame_count < 3;
+
+        if is_window3_pre || is_window2_post_mid {
+            pipe_c.stop = almost_enough::StopToken::new(enough::Unstoppable);
+            let recovered_c_bytes = pipe_c.try_flush().unwrap();
+            assert_eq!(recovered_c_bytes, ctrl_c_bytes);
+            assert!(pipe_c.ra_pending_out.is_empty());
+            assert!(pipe_c.ra_in_flight.is_none());
+            if is_window3_pre {
+                saw_window3_pre_commit = true;
+            }
+            if is_window2_post_mid {
+                saw_window2_post_commit_mid = true;
+            }
+            if saw_window3_pre_commit && saw_window2_post_commit_mid {
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_window3_pre_commit,
+        "final window run_tpl_stage cancel must preserve earlier ra_pending_out bytes"
+    );
+    assert!(
+        saw_window2_post_commit_mid,
+        "mid-window encode_frame_impl cancel after partial emit must recover byte-exact output"
+    );
+
+    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl during
+    // try_encode_frame_420 marks the RA pipeline terminal so neither retry nor flush can
+    // accept ambiguous state.
+    let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            ctrl_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_trigger = ArcStopAfter(Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let probe_trigger = stop_trigger.clone();
+    ctrl_d.stop = almost_enough::StopToken::new(stop_trigger);
+    let out_d = ctrl_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .unwrap();
+    assert!(!out_d.is_empty());
+    let trigger_checks = probe_trigger.0.load(Ordering::Relaxed);
+
+    let mut pipe_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            pipe_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // Cancel near the end of trigger_idx's release (well past pre-commit rollback).
+    let post_commit_at = trigger_checks - 2;
+    assert!(post_commit_at > 25);
+    let stop_d = ArcStopAfter(Arc::new(AtomicUsize::new(0)), post_commit_at);
+    let probe_d = stop_d.clone();
+    pipe_d.stop = almost_enough::StopToken::new(stop_d);
+    let err_d = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("post-commit cancel inside encode_frame_impl must return Cancelled");
+    assert!(matches!(
+        err_d.error(),
+        EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_eq!(probe_d.0.load(Ordering::Relaxed), post_commit_at + 1);
+    assert!(pipe_d.ra_poisoned);
+    assert!(pipe_d.ra_in_flight.is_none());
+    assert!(pipe_d.ra_pending_out.is_empty());
+    assert!(pipe_d.ra_input.is_empty());
+
+    pipe_d.stop = almost_enough::StopToken::new(enough::Unstoppable);
+    let retry_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must reject subsequent submissions");
+    assert!(matches!(
+        retry_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let flush_err = pipe_d
+        .try_flush()
+        .expect_err("poisoned RA pipeline must reject try_flush");
+    assert!(matches!(
+        flush_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let mut pipe_d = pipe_d.with_pred_structure(PredStructure::LowDelay);
+    let low_delay_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must remain rejected even after switching to LowDelay");
+    assert!(matches!(
+        low_delay_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+}

@@ -108,6 +108,7 @@ const BLOCK_ERROR_INT_MAX: u64 = i32::MAX as u64;
 /// `PA_BORDER >> ss` border like C's `eb_picture_buffer_desc` (the stride is
 /// `(y_stride + ss_x) >> ss_x`, which for ss=1 is the same
 /// `width + 2*border` formula [`PaPlane`] already uses at half dims).
+#[derive(Clone)]
 pub struct TfPicBufs {
     /// The PA reference pyramid (`input_padded_pic` + `quarter` +
     /// `sixteenth`), luma only — `pa.full` is the enhanced luma.

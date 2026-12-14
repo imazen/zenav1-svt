@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "zenav1-svt"
-version = "0.1.0"
+version = "0.1.1"
 description = "Safe Rust AV1 encoder — algorithm-for-algorithm port of SVT-AV1"
 edition.workspace = true
 rust-version.workspace = true
@@ -24,7 +24,7 @@ zenav1-svt-encoder = { workspace = true, features = ["std"] }
 # `almost-enough` (std). Both are workspace-pinned and already in the graph
 # via svtav1-encoder, so this adds no new transitive deps.
 enough = { workspace = true }
-almost-enough = { workspace = true }
+almost-enough = { workspace = true, features = ["std"] }
 how-far = "0.1.0"
 zenpixels = { workspace = true }
 whereat = { workspace = true }

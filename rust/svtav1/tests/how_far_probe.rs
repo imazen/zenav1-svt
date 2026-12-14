@@ -296,3 +296,263 @@ fn packed_pulse_preserves_alpha_and_the_owned_stop() {
         EncodeError::Cancelled(how_far::StopReason::TimedOut)
     ));
 }
+
+#[cfg(feature = "__expert")]
+#[test]
+fn random_access_tpl_screen_detection_cancels_cleanly() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use zenav1_svt::encoder::port_picstruct::PredStructure;
+    use zenav1_svt::types::EncodeError as PipelineEncodeError;
+
+    struct StopAfter(AtomicUsize, usize);
+    impl how_far::Stop for StopAfter {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) >= self.1 {
+                Err(how_far::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    struct ArcStop(std::sync::Arc<StopAfter>);
+    impl how_far::Stop for ArcStop {
+        fn check(&self) -> Result<(), how_far::StopReason> {
+            self.0.check()
+        }
+    }
+
+    let (w, h) = (64usize, 128usize);
+    let make_y = |shift: usize| -> Vec<u8> {
+        (0..w * h)
+            .map(|i| (96 + ((i + shift * 13) * 7 + i / w * 3) % 32) as u8)
+            .collect()
+    };
+    let uv = vec![128u8; (w / 2) * (h / 2)];
+    let mk_rc = || RcConfig {
+        mode: RcMode::Cqp,
+        qp: 35,
+        aq_mode: 2,
+        ..RcConfig::default()
+    };
+
+    // Case A: cancel inside run_tpl_stage during try_flush() and retry to byte-exact parity.
+    let y0 = make_y(0);
+    let y1 = make_y(1);
+    let mut ctrl_a = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        ctrl_a
+            .try_encode_frame_420(&y0, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        ctrl_a
+            .try_encode_frame_420(&y1, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    let ctrl_a_bytes = ctrl_a.try_flush().unwrap();
+    assert!(!ctrl_a_bytes.is_empty());
+
+    let mut pipe_a = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    assert!(
+        pipe_a
+            .try_encode_frame_420(&y0, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        pipe_a
+            .try_encode_frame_420(&y1, &uv, &uv, w)
+            .unwrap()
+            .is_empty()
+    );
+    let stop_a = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), 12));
+    let mut pipe_a = pipe_a.with_stop(ArcStop(std::sync::Arc::clone(&stop_a)));
+    let err_a = pipe_a
+        .try_flush()
+        .expect_err("RA TPL screen detection in try_flush must cancel at grid-row checkpoint");
+    assert!(matches!(
+        err_a.error(),
+        PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+    ));
+    assert_eq!(stop_a.0.load(Ordering::Relaxed), 13);
+
+    let mut pipe_a = pipe_a.with_stop(how_far::Unstoppable);
+    let recovered_a_bytes = pipe_a.try_flush().unwrap();
+    assert_eq!(recovered_a_bytes, ctrl_a_bytes);
+
+    // Case B: mid-stream cancel inside ra_try_release -> run_tpl_stage on try_encode_frame_420 and retry.
+    let frames_y: Vec<Vec<u8>> = (0..12).map(make_y).collect();
+    let mut ctrl_b = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    let mut ctrl_b_bytes = Vec::new();
+    let mut trigger_idx = None;
+    for (idx, fy) in frames_y.iter().enumerate() {
+        let out = ctrl_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap();
+        if !out.is_empty() && trigger_idx.is_none() {
+            trigger_idx = Some(idx);
+        }
+        ctrl_b_bytes.extend_from_slice(&out);
+    }
+    ctrl_b_bytes.extend_from_slice(&ctrl_b.try_flush().unwrap());
+    let trigger_idx = trigger_idx.expect("12 frames at hier=1 must trigger a mid-stream release");
+
+    let mut pipe_b = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    let mut recovered_b_bytes = Vec::new();
+    for fy in &frames_y[..trigger_idx] {
+        let out = pipe_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap();
+        assert!(out.is_empty());
+    }
+    let stop_b = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), 12));
+    let mut pipe_b = pipe_b.with_stop(ArcStop(std::sync::Arc::clone(&stop_b)));
+    let err_b = pipe_b
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("RA TPL screen detection in ra_try_release must cancel cleanly");
+    assert!(matches!(
+        err_b.error(),
+        PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+    ));
+    assert_eq!(stop_b.0.load(Ordering::Relaxed), 13);
+
+    let mut pipe_b = pipe_b.with_stop(how_far::Unstoppable);
+    for fy in &frames_y[trigger_idx..] {
+        recovered_b_bytes.extend_from_slice(&pipe_b.try_encode_frame_420(fy, &uv, &uv, w).unwrap());
+    }
+    recovered_b_bytes.extend_from_slice(&pipe_b.try_flush().unwrap());
+    assert_eq!(recovered_b_bytes, ctrl_b_bytes);
+
+    // Case C: multi-window try_flush cancel across both pre-commit run_tpl_stage
+    // and post-commit mid-window encode_frame_impl recovers byte-exact parity.
+    let mut ctrl_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..4] {
+        assert!(
+            ctrl_c
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_total = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), usize::MAX));
+    let mut ctrl_c = ctrl_c.with_stop(ArcStop(std::sync::Arc::clone(&stop_total)));
+    let ctrl_c_bytes = ctrl_c.try_flush().unwrap();
+    let total_c_checks = stop_total.0.load(Ordering::Relaxed);
+    assert!(
+        total_c_checks > 72,
+        "expected window 2 + window 3 checkpoints (got {total_c_checks})"
+    );
+    assert!(!ctrl_c_bytes.is_empty());
+
+    // Sweep checkpoints covering window 2's encode_frame_impl (past 48 sc_detect checks),
+    // window 3's run_tpl_stage, and window 3's encode_frame_impl: every point must recover
+    // the uninterrupted bitstream byte-for-byte.
+    for cancel_at in 49..total_c_checks {
+        let mut pipe_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+            .with_chroma_420(true)
+            .with_pred_structure(PredStructure::RandomAccess);
+        for fy in &frames_y[..4] {
+            assert!(
+                pipe_c
+                    .try_encode_frame_420(fy, &uv, &uv, w)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let stop_c = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), cancel_at));
+        let mut pipe_c = pipe_c.with_stop(ArcStop(std::sync::Arc::clone(&stop_c)));
+        let err_c = pipe_c
+            .try_flush()
+            .expect_err("cancel_at < total_c_checks must cancel");
+        assert!(matches!(
+            err_c.error(),
+            PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+        ));
+        assert_eq!(stop_c.0.load(Ordering::Relaxed), cancel_at + 1);
+
+        let mut pipe_c = pipe_c.with_stop(how_far::Unstoppable);
+        let recovered = pipe_c.try_flush().unwrap();
+        assert_eq!(
+            recovered, ctrl_c_bytes,
+            "byte-exact recovery failed at cancel_at={cancel_at}/{total_c_checks}"
+        );
+    }
+
+    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl during
+    // try_encode_frame_420 marks the RA pipeline terminal so neither retry nor flush can
+    // accept ambiguous state.
+    let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            ctrl_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_trigger = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), usize::MAX));
+    let mut ctrl_d = ctrl_d.with_stop(ArcStop(std::sync::Arc::clone(&stop_trigger)));
+    let out_d = ctrl_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .unwrap();
+    assert!(!out_d.is_empty());
+    let trigger_checks = stop_trigger.0.load(Ordering::Relaxed);
+    let post_commit_at = trigger_checks - 2;
+    assert!(post_commit_at > 25);
+
+    let mut pipe_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            pipe_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_d = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), post_commit_at));
+    let mut pipe_d = pipe_d.with_stop(ArcStop(std::sync::Arc::clone(&stop_d)));
+    let err_d = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("post-commit cancel inside encode_frame_impl must return Cancelled");
+    assert!(matches!(
+        err_d.error(),
+        PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+    ));
+    assert_eq!(stop_d.0.load(Ordering::Relaxed), post_commit_at + 1);
+
+    let mut pipe_d = pipe_d.with_stop(how_far::Unstoppable);
+    let retry_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must reject subsequent submissions");
+    assert!(matches!(
+        retry_err.error(),
+        PipelineEncodeError::UnsupportedConfig(_)
+    ));
+    let flush_err = pipe_d
+        .try_flush()
+        .expect_err("poisoned RA pipeline must reject try_flush");
+    assert!(matches!(
+        flush_err.error(),
+        PipelineEncodeError::UnsupportedConfig(_)
+    ));
+    let mut pipe_d = pipe_d.with_pred_structure(PredStructure::LowDelay);
+    let low_delay_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must remain rejected even after switching to LowDelay");
+    assert!(matches!(
+        low_delay_err.error(),
+        PipelineEncodeError::UnsupportedConfig(_)
+    ));
+}

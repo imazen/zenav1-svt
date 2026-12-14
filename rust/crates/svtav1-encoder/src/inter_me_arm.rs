@@ -269,6 +269,7 @@ impl PaPicture {
 }
 
 /// The per-b64 open-loop ME results for one frame, in raster b64 order.
+#[derive(Clone)]
 pub struct FrameMe {
     /// One entry per b64, `sb_row * sb_cols + sb_col`.
     pub per_b64: Vec<MeB64Output>,

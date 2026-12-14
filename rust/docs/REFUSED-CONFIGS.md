@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **220
+**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **8** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -180,6 +180,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | 4:2:0 RA planes must cover the true dims (y at y_stride, u/v at u_stride/v_stride over ceil(true_w/2) x ceil(true_h/2)) |
+| `crates/svtav1-encoder/src/pipeline/ra.rs` | random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess is wired on try_encode_frame_420 only; this entry takes the sequential path, which cannot buffer a mini-GOP |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess with film grain is untested: C's show_existing headers would have to re-signal grain state |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess needs a GOP: intra_period == 1 makes every frame a key frame, so there is no mini-GOP to reorder, and intra_period == 0 (single key then low-delay inter) is untested on the RA path |

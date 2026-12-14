@@ -21,7 +21,7 @@ repository = "https://github.com/imazen/zenav1-svt"
 # stay stable across the rename.
 zenav1-svt-types = { version = "=0.1.0", path = "crates/svtav1-types", default-features = false }
 zenav1-svt-dsp = { version = "=0.1.0", path = "crates/svtav1-dsp", default-features = false }
-zenav1-svt-encoder = { version = "=0.1.0", path = "crates/svtav1-encoder", default-features = false }
+zenav1-svt-encoder = { version = "=0.1.1", path = "crates/svtav1-encoder", default-features = false }
 
 zenpixels = { version = ">=0.6.0, <0.7.0", default-features = false }
 
@@ -31,9 +31,10 @@ magetypes = "0.9.33"
 # Production-hardening deps (additive; success/default path is byte-inert):
 # cooperative cancellation (`enough`/`almost-enough`) + error-location
 # tracing (`whereat`). `enough`/`whereat` stay no_std (default-features off);
-# `almost-enough` keeps its default `std` feature to expose `StopToken`.
+# `almost-enough` uses `alloc` by default so core crates remain no_std + alloc,
+# while `std` enables `almost-enough/std` (e.g. `WithTimeout`).
 enough = { version = "0.4.5", default-features = false }
-almost-enough = "0.4.5"
+almost-enough = { version = "0.4.5", default-features = false, features = ["alloc"] }
 whereat = { version = "0.1.5", default-features = false }
 # Stack-backed temporaries for the mode-decision hot path. heaptrack on the
 # canonical cell: 84.9 % of the port's 6,851,798 allocations are <= 128 B,

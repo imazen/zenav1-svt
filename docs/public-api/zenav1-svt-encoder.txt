@@ -6,28 +6,28 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-encoder.txt 2389 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 145 lines (131 hidden + 28 excluded-feature)
+# files: zenav1-svt-encoder.txt 2397 lines (supported surface) | zenav1-svt-encoder.features.txt 0 added (features: avx512,fallible-alloc,std,symtrace) | zenav1-svt-encoder.internal.txt 146 lines (132 hidden + 28 excluded-feature)
 # arch-unique surface: aarch64 5 | x86_64 5
 
 ## summary
 #
 #   pub modules                                40
-#   pub types (struct/enum/trait/alias)       152
-#   pub consts/statics                        386
+#   pub types (struct/enum/trait/alias)       153
+#   pub consts/statics                        387
 #   free functions                            383
-#   inherent methods                          164
+#   inherent methods                          165
 #   struct fields                            1049
-#   enum variants                              68
+#   enum variants                              71
 #   re-exports                                 31
-#   trait roster entries (type × trait)       523
-#   auto-trait-complete types                 139
+#   trait roster entries (type × trait)       530
+#   auto-trait-complete types                 140
 #   auto-trait exceptions                       8
 #
 # per-module pub lines:
-#   (root)                           24
-#   svtav1_encoder                 2249
+#   (root)                           25
+#   svtav1_encoder                 2254
 
-## items (2253 lines)
+## items (2259 lines)
 
 pub mod svtav1_encoder
 pub use svtav1_encoder::EncodeError
@@ -1183,6 +1183,11 @@ pub fn svtav1_encoder::partition::partition_search_frame_edges(&[u8], usize, &mu
 pub fn svtav1_encoder::partition::partition_search_with_config(&[u8], usize, &mut [u8], usize, usize, usize, u8, u64, u32, &svtav1_encoder::partition::PartitionSearchConfig, usize, usize, core::option::Option<&svtav1_encoder::partition::RefFrameCtx<'_>>) -> svtav1_encoder::partition::PartitionResult
 pub mod svtav1_encoder::pipeline
 pub use svtav1_encoder::pipeline::MetadataType
+#[non_exhaustive] pub enum svtav1_encoder::pipeline::FastDecode
+pub svtav1_encoder::pipeline::FastDecode::Fast
+pub svtav1_encoder::pipeline::FastDecode::Fastest
+pub svtav1_encoder::pipeline::FastDecode::Normal
+pub const fn svtav1_encoder::pipeline::FastDecode::level(self) -> u8
 pub struct svtav1_encoder::pipeline::EncodePipeline<'stop>
 pub svtav1_encoder::pipeline::EncodePipeline::bit_depth: u8
 pub svtav1_encoder::pipeline::EncodePipeline::chroma_420: bool
@@ -1255,6 +1260,7 @@ pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_format(self,
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_sample_position(self, u8) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_color_description(self, svtav1_encoder::entropy::obu::ColorDescription) -> Self
+pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_fast_decode(self, svtav1_encoder::pipeline::FastDecode) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_image_sequence(self) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_pred_structure(self, svtav1_types::frame::PredStructure) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_recon_output(self, bool) -> Self
@@ -2283,7 +2289,7 @@ pub fn svtav1_encoder::tune::ssim_scale_for_block(&[f64], usize, usize, usize, u
 pub fn svtav1_encoder::tune::tune_chroma_boost(u8, i32) -> i32
 pub fn svtav1_encoder::tune::tune_uses_ssim_rdmult(u8) -> bool
 
-## trait impls (127 types)
+## trait impls (129 types)
 
 svtav1_encoder::cdef::CdefFrameParams: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_encoder::cdef::CdefPick: Clone, Debug, Eq, PartialEq
@@ -2337,6 +2343,7 @@ svtav1_encoder::partition::PartitionResult: Clone, Debug
 svtav1_encoder::partition::PartitionSearchConfig: Clone, Debug
 svtav1_encoder::partition::PartitionTree: Clone, Debug
 svtav1_encoder::partition::RefFrameCtx<'a>: Clone, Copy
+svtav1_encoder::pipeline::FastDecode: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_encoder::pipeline::OwnedMetadata: Clone, Debug, Eq, PartialEq
 svtav1_encoder::port_picstruct::Av1RpsNode: Clone, Copy, Debug, Default, Eq, PartialEq
 svtav1_encoder::port_picstruct::DgDetectorMetrics: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -2380,6 +2387,7 @@ svtav1_encoder::port_preanalysis::HmeEnables: Clone, Copy, Debug, Default
 svtav1_encoder::port_preanalysis::PictureStatistics: Clone, Default
 svtav1_encoder::port_preanalysis::PreProcessingArm: Clone, Copy, Debug, Eq, PartialEq
 svtav1_encoder::port_tpl::CodedBlockStats: Clone, Copy, Debug
+svtav1_encoder::port_tpl::FrameTplIn: Clone
 svtav1_encoder::port_tpl::TplData: Clone, Debug, Default
 svtav1_encoder::port_tpl::TplPic<'a>: Clone, Copy, Debug
 svtav1_encoder::port_tpl::TplPicMut<'a>: Debug
@@ -2415,7 +2423,7 @@ zenpixels::cicp::Cicp: From<svtav1_encoder::entropy::obu::ColorDescription>
 
 ## auto traits
 
-139 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+140 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1_encoder::deblock::DlfSearchInput<'a, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 svtav1_encoder::pipeline::EncodePipeline<'stop>: !RefUnwindSafe !UnwindSafe
 svtav1_encoder::port_picstruct::SFrameHooks<'cfg, 'ctx>: !UnwindSafe

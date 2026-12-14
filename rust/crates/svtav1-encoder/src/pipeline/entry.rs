@@ -305,6 +305,7 @@ impl EncodePipeline<'_> {
     /// untouched. Internally this calls the same fallible `encode_frame_impl`;
     /// its configuration, allocation and cancellation errors propagate.
     pub fn try_encode_frame(&mut self, y_plane: &[u8], y_stride: usize) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if let Some(e) = self.ra_entry_error("try_encode_frame") {
             return Err(e);
         }
@@ -332,6 +333,13 @@ impl EncodePipeline<'_> {
     /// Fallible twin of [`Self::encode_frame_420`] (Feature 1 + 2), with tightly
     /// packed chroma planes (`u_stride == v_stride == ceil(true_w / 2)`).
     ///
+    /// Under [`crate::port_picstruct::PredStructure::RandomAccess`], a
+    /// pre-commit failure (such as cancellation during lookahead/TPL before a
+    /// window commits) rolls back the submitted frame so retrying the same call
+    /// produces an identical bitstream; a post-commit failure during frame
+    /// submission marks the pipeline terminal so subsequent submissions or
+    /// [`Self::try_flush`] return [`EncodeError::UnsupportedConfig`].
+    ///
     /// For strided chroma planes, use [`Self::try_encode_frame_420_strided`].
     pub fn try_encode_frame_420(
         &mut self,
@@ -351,6 +359,9 @@ impl EncodePipeline<'_> {
 
     /// Encode a single 8-bit 4:2:0 frame where each plane carries its own row
     /// stride in samples. Slack padding beyond the active width is never read.
+    ///
+    /// See [`Self::try_encode_frame_420`] for random-access rollback and
+    /// post-commit failure guarantees on cancellation.
     pub fn try_encode_frame_420_strided(
         &mut self,
         y: &[u8],
@@ -360,6 +371,7 @@ impl EncodePipeline<'_> {
         v: &[u8],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if !self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "encode_frame_420 requires the pipeline to be built with with_chroma_420(true)",
@@ -434,6 +446,7 @@ impl EncodePipeline<'_> {
         v: &[u16],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if !self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "try_encode_frame_420_hbd requires the pipeline to be built with \
@@ -606,6 +619,7 @@ impl EncodePipeline<'_> {
         v: &[u8],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "try_encode_frame_444 requires the pipeline to be built with \
@@ -667,6 +681,7 @@ impl EncodePipeline<'_> {
         v: &[u16],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "try_encode_frame_444_hbd requires the pipeline to be built with \
@@ -739,6 +754,7 @@ impl EncodePipeline<'_> {
         v: &[u8],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv422) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "try_encode_frame_422 requires the pipeline to be built with \
@@ -790,6 +806,7 @@ impl EncodePipeline<'_> {
     /// As [`Self::try_encode_frame_420_hbd`], plus the monochrome dimension
     /// rules of [`Self::try_encode_frame`].
     pub fn try_encode_frame_hbd(&mut self, y: &[u16], y_stride: usize) -> EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         if self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "try_encode_frame_hbd is the monochrome entry point; use \

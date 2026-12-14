@@ -108,6 +108,9 @@ impl<'stop> EncodePipeline<'stop> {
             hier_auto,
             pred_structure: crate::port_picstruct::PredStructure::LowDelay,
             ra_input: alloc::vec::Vec::new(),
+            ra_pending_out: alloc::vec::Vec::new(),
+            ra_in_flight: None,
+            ra_poisoned: false,
             ra_stats: alloc::vec::Vec::new(),
             delayed_intra: None,
             delayed_intra_out: None,
@@ -566,6 +569,7 @@ impl<'stop> EncodePipeline<'stop> {
     /// caller's explicit `Cancelled`, which is what makes an encode wedged
     /// on adversarial input (or an encoder-side infinite loop) *detectable*
     /// rather than merely killed by an outer `timeout(1)`.
+    #[cfg(feature = "std")]
     pub fn with_timeout(self, budget: core::time::Duration) -> Self {
         let existing = self.stop.clone();
         self.with_stop(almost_enough::OrStop::new(

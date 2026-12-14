@@ -11,16 +11,16 @@
 #
 #   pub modules                                 1
 #   inherent methods                            5
-#   re-exports                                 34
+#   re-exports                                 35
 #   trait roster entries (type × trait)        11
 #
 # per-module pub lines:
 #   (root)                            6
 #   avif                              5
-#   pipeline                         28
+#   pipeline                         29
 #   policy                            1
 
-## items (40 lines)
+## items (41 lines)
 
 pub fn avif::AvifEncoder::with_chroma_q_override(self, i8, i8) -> Self
 pub fn avif::SvtEncodeParams::assert_fields_are_eq(&self)
@@ -40,6 +40,7 @@ pub use pipeline::ColorDescription
 pub use pipeline::EncodeError
 pub use pipeline::EncodePipeline
 pub use pipeline::EncodeResult
+pub use pipeline::FastDecode
 pub use pipeline::FilmGrainConfig
 pub use pipeline::FilmGrainParams
 pub use pipeline::ForkConfig

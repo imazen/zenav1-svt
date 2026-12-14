@@ -290,8 +290,8 @@ portability acceptance remains tracked in issue #4.
 The workspace's product crates handle encoding and pixel interchange with
 `zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`, and `zenpixels`.
 `archmage` and `magetypes` provide safe SIMD dispatch. `enough`,
-`almost-enough`, and `whereat` provide cooperative cancellation and error
-locations. The optional `zencodec` and `zenavif-serialize` dependencies provide
+`almost-enough`, `how-far`, and `whereat` provide cooperative cancellation,
+progress pulses, and error locations. The optional `zencodec` and `zenavif-serialize` dependencies provide
 shared still parameters and AVIF animation muxing.
 
 The encoder also uses `bytemuck` for checked byte conversion and `smallvec`

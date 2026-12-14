@@ -6,10 +6,30 @@ All notable changes for `zenav1-svt`, `zenav1-svt-types`, `zenav1-svt-dsp`, and
 The pre-v0.1 development diary is archived verbatim at
 [rust/docs/history/CHANGELOG-DEV-DIARY-2026.md](rust/docs/history/CHANGELOG-DEV-DIARY-2026.md).
 
+## [Unreleased]
+
+## [0.1.1] - 2026-12-14
+
+Version `0.1.1` bumps `zenav1-svt` and `zenav1-svt-encoder` (`zenav1-svt-types`
+and `zenav1-svt-dsp` are unchanged since `0.1.0` and remain at `0.1.0`).
+
+### Added
+- **Fast decode filter policy (`FastDecode`):**
+  - Added `FastDecode` (`Normal`, `Fast`, `Fastest`) to `zenav1_svt::avif` (always available) and `zenav1_svt::pipeline` (requires `__expert`), along with `AvifEncoder::{with_fast_decode, fast_decode}`, `EncodePipeline::with_fast_decode` (requires `__expert`), `SvtEncodeParams::{with_fast_decode, fast_decode}` (requires `zencodec`), and `AvifEncoder::supported_decode_complexities()` (requires `zencodec`).
+  - `FastDecode::Fast` disables loop restoration; `FastDecode::Fastest` disables loop restoration, CDEF, and deblocking. Coded-lossless frames continue to bypass in-loop filters independently.
+  - Wired `zencodec` `DecodeComplexity` requests in `AvifEncoder::try_with_params` (requires `zencodec`) to resolve directly to `FastDecode` tiers.
+- **Borrowed `how-far` pulse progress & screen-detection cancellation:**
+  - Re-exported `how_far` at crate root (`zenav1_svt::how_far`) and added `AvifEncoder::encode_planar_with_pulse` (always available) and `AvifEncoder::encode_pixels_with_pulse` (requires `avif-container`) for call-scoped cancellation and progress reporting.
+  - Added grid-row stop polling inside screen-content detection (`sc_detect::derive_sc_with_stop` and `sc_detect::sc_aa_collect_counts_with_stop`), and forwarded the active stop token through random-access TPL screen detection (`run_tpl_stage`).
+
+### Changed
+- Set `default-features = false, features = ["alloc"]` on `almost-enough` in `rust/Cargo.toml` (`[workspace.dependencies]`, overriding its upstream `std` default), while `zenav1-svt-encoder/std` (and `zenav1-svt`) enable `almost-enough/std` and gate `EncodePipeline::with_timeout`.
+- Rebalanced `.github/workflows/rust-gates.yml` across 8 shards with PR run cancellation and hardened `rust/tools/ci_shard_check.py`.
+
 ## [0.1.0] - 2026-12-10
 
 ### Highlights & Architecture
-- Pure safe Rust (`#![forbid(unsafe_code)]`) port of **SVT-AV1 v4.3.1** (`mainline-4.3.1`, default) with opt-in **SVT-AV1-HDR v4.3.1 ("Ratchet")** (`SvtReference::Ratchet`), MSRV 1.98, `no_std + alloc` core crates (`zenav1-svt-types`, `zenav1-svt-dsp`, `zenav1-svt-encoder`), and no C dependency in any shipped library crate.
+- Pure safe Rust (`#![forbid(unsafe_code)]`) port of **SVT-AV1 v4.3.1** (`mainline-4.3.1`, default) with opt-in **SVT-AV1-HDR v4.3.1 ("Ratchet")** (`SvtReference::Ratchet`), MSRV 1.98, `no_std + alloc` types crate (`zenav1-svt-types`), with `std`-gated threading/timeout APIs in `zenav1-svt-encoder` (`archmage`/`magetypes` and float math still pull `std` in `zenav1-svt-dsp` and `zenav1-svt-encoder`), and no C dependency in any shipped library crate.
 - Error propagation with source-location tracing via `whereat`, fallible large-buffer allocation behind `fallible-alloc`, and cooperative cancellation via `enough`. A shared `how-far` pulse can drive the encoder's stop token.
 - SIMD dispatch powered by `archmage` / `magetypes` `0.9.33` with **0** scalar fallback gaps in `INCANT-TIER-GAPS.tsv` and zero `archmage`/`magetypes` exposure in public crate APIs (`me_sad::with_block_sad` / `BlockSadVisitor` visitor abstraction).
 

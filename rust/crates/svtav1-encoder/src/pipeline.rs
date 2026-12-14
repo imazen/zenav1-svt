@@ -72,6 +72,7 @@ impl<'stop> EncodePipeline<'stop> {
         chroma: Option<StridedChroma<'_>>,
         mut decided: Option<FrameDecision>,
     ) -> crate::EncodeResult<Vec<u8>> {
+        self.check_not_ra_poisoned()?;
         // An AUTO `hierarchical_levels` that survived to encode time (no
         // `with_pred_structure` call — the low-delay default) resolves here,
         // the last point before `self.gop` is first read. A no-op after

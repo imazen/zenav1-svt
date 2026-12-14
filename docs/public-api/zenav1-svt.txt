@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt.txt 159 lines (supported surface) | zenav1-svt.features.txt 103 added (features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec) | zenav1-svt.internal.txt 51 lines (15 hidden + 36 excluded-feature)
+# files: zenav1-svt.txt 164 lines (supported surface) | zenav1-svt.features.txt 107 added (features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec) | zenav1-svt.internal.txt 52 lines (15 hidden + 37 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
@@ -14,26 +14,28 @@
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        15
 #   pub consts/statics                         24
-#   inherent methods                           73
+#   inherent methods                           76
 #   struct fields                               5
 #   enum variants                              25
-#   re-exports                                 11
+#   re-exports                                 13
 #   trait roster entries (type × trait)        46
 #   auto-trait-complete types                   9
 #   auto-trait exceptions                       1
 #
 # per-module pub lines:
-#   (root)                           20
-#   avif                            107
+#   (root)                           21
+#   avif                            111
 #   policy                           29
 
-## items (146 lines)
+## items (151 lines)
 
 pub mod zenav1_svt
 pub use At
 pub use enough
+pub use how_far
 pub use zenpixels
 pub mod avif
+pub use avif::FastDecode
 pub use avif::FilmGrainConfig
 pub use avif::ForkConfig
 pub use avif::MetadataType
@@ -88,6 +90,7 @@ pub const fn avif::AvifEncoder::bit_depth(&self) -> u8
 pub fn avif::AvifEncoder::chroma_subsampling(&self) -> avif::ChromaSubsampling
 pub fn avif::AvifEncoder::cicp(&self) -> zenpixels::cicp::Cicp
 pub fn avif::AvifEncoder::encode_planar(&self, &zenpixels::planar::PlanarView<'_>) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_planar_with_pulse(&self, &zenpixels::planar::PlanarView<'_>, &dyn how_far::pulse::Pulse) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_planar_with_stop(&self, &zenpixels::planar::PlanarView<'_>, &dyn enough::Stop) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_to_av1_obu(&self, &[u8], u32, u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_y8(&self, &[u8], u32, u32, u32) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
@@ -95,6 +98,7 @@ pub fn avif::AvifEncoder::encode_yuv420(&self, &[u8], &[u8], &[u8], u32, u32, u3
 pub fn avif::AvifEncoder::encode_yuv420_strided(&self, &[u8], u32, &[u8], u32, &[u8], u32, u32, u32) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_yuv444(&self, [&[u8]; 3], u32, u32, [u32; 3]) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::enhancements(&self) -> svtav1_encoder::enhancements::ZenEnhancements
+pub fn avif::AvifEncoder::fast_decode(&self) -> svtav1_encoder::pipeline::state::FastDecode
 pub fn avif::AvifEncoder::fork(&self) -> svtav1_encoder::fork_config::ForkConfig
 pub const fn avif::AvifEncoder::lossless(&self) -> bool
 pub fn avif::AvifEncoder::new() -> Self
@@ -116,6 +120,7 @@ pub fn avif::AvifEncoder::with_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn avif::AvifEncoder::with_color_space(self, u8, u8, u8, bool) -> Self
 pub fn avif::AvifEncoder::with_display_p3(self) -> Self
 pub fn avif::AvifEncoder::with_enhancement(self, svtav1_encoder::enhancements::ZenEnhancement) -> Self
+pub fn avif::AvifEncoder::with_fast_decode(self, svtav1_encoder::pipeline::state::FastDecode) -> Self
 pub fn avif::AvifEncoder::with_film_grain(self, svtav1_encoder::film_grain_config::FilmGrainConfig) -> Self
 pub fn avif::AvifEncoder::with_fork(self, svtav1_encoder::fork_config::ForkConfig) -> Self
 pub fn avif::AvifEncoder::with_lossless(self, bool) -> Self
