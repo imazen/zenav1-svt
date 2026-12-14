@@ -11,8 +11,8 @@
 #
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)         9
-#   pub consts/statics                         11
-#   inherent methods                           36
+#   pub consts/statics                         14
+#   inherent methods                           37
 #   struct fields                              17
 #   enum variants                               5
 #   re-exports                                  8
@@ -21,11 +21,11 @@
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
-#   (root)                           13
-#   avif                             69
+#   (root)                           16
+#   avif                             70
 #   rgba                              6
 
-## items (88 lines)
+## items (92 lines)
 
 pub use zencodec
 pub mod avif::animation
@@ -92,19 +92,23 @@ pub fn avif::AvifEncoder::encode_animation_yuv420_hbd_with_options(&self, &[avif
 pub fn avif::AvifEncoder::encode_animation_yuv420_with_options(&self, &[avif::animation::AnimationFrame<'_>], u32, u32, avif::animation::AnimationTiming, &avif::animation::AnimationOptions) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_pixels(&self, &zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_pixels_animation(&self, &[rgba::PixelAnimationFrame<'_>]) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_pixels_with_pulse(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_pixels_with_stop(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_rgba(&self, &[u8], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_rgba_animation(&self, &[rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
+pub const fn avif::AvifEncoder::supported_decode_complexities() -> &'static [zencodec::decode_complexity::DecodeComplexityOption]
 pub fn avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), whereat::at::At<avif::EncodeError>>
 #[non_exhaustive] pub struct avif::SvtEncodeParams
 pub const fn avif::SvtEncodeParams::bit_depth(&self) -> core::option::Option<u8>
 pub const fn avif::SvtEncodeParams::chroma_subsampling(&self) -> core::option::Option<avif::ChromaSubsampling>
+pub const fn avif::SvtEncodeParams::fast_decode(&self) -> core::option::Option<svtav1_encoder::pipeline::state::FastDecode>
 pub const fn avif::SvtEncodeParams::new() -> Self
 pub const fn avif::SvtEncodeParams::preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
 pub const fn avif::SvtEncodeParams::reference(&self) -> core::option::Option<svtav1_encoder::reference::SvtReference>
 pub const fn avif::SvtEncodeParams::tune(&self) -> core::option::Option<svtav1_encoder::tune::SvtTune>
 pub const fn avif::SvtEncodeParams::with_bit_depth(self, u8) -> Self
 pub const fn avif::SvtEncodeParams::with_chroma_subsampling(self, avif::ChromaSubsampling) -> Self
+pub const fn avif::SvtEncodeParams::with_fast_decode(self, svtav1_encoder::pipeline::state::FastDecode) -> Self
 pub const fn avif::SvtEncodeParams::with_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
 pub const fn avif::SvtEncodeParams::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
 pub const fn avif::SvtEncodeParams::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
