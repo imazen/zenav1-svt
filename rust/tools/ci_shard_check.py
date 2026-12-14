@@ -42,6 +42,12 @@ EXPECTED_BD10_GRID: set[tuple[str, int]] = (
 )
 DEFAULT_VSG_SIZE = "256x256"
 DEFAULT_VSG_PRESETS = "-1 0 1 2 3 4 5 6 7 8 9 10 11 12 13"
+SHARD_GUARD_RE = re.compile(
+    r"^\$\{\{\s*!cancelled\(\)\s*&&\s*matrix\.shard\s*==\s*(\d+)\s*\}\}$"
+)
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+BD10_GATE_CMD = "./tools/bd10_video_selfcheck_gate.sh"
+BD10_GATE_NAME = "bd10_video_selfcheck_gate.sh"
 
 
 def _join_shell_continuations(script: str) -> list[str]:
@@ -68,7 +74,7 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
     step_env = {str(k): str(v) for k, v in (step.get("env") or {}).items()}
     name = step.get("name") or step.get("uses") or "<unnamed>"
     out: list[tuple[str, list[int]]] = []
-    mentioned = False
+    bare_vsg_frames: str | None = None
     for line in _join_shell_continuations(run_script):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -76,8 +82,6 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         tokens = list(lexer)
-        if any("bd10_video_selfcheck_gate.sh" in t for t in tokens):
-            mentioned = True
         seg_start = 0
         for idx, tok in enumerate([*tokens, ";"]):
             if tok not in (";", "&&", "||", "|"):
@@ -88,24 +92,46 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
                 continue
             if seg[0] == "export":
                 for assign in seg[1:]:
-                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", assign):
+                    if BD10_GATE_NAME in assign:
+                        raise ValueError(
+                            f"step {name!r}: unexpected {BD10_GATE_NAME} in export {assign!r}"
+                        )
+                    if ENV_ASSIGN_RE.match(assign):
                         k, _, v = assign.partition("=")
                         step_env[k] = v
                 continue
             cmd_idx = next(
-                (i for i, t in enumerate(seg) if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)),
+                (i for i, t in enumerate(seg) if not ENV_ASSIGN_RE.match(t)),
                 None,
             )
             if cmd_idx is None:
+                for assign in seg:
+                    if BD10_GATE_NAME in assign:
+                        raise ValueError(
+                            f"step {name!r}: unexpected {BD10_GATE_NAME} in assignment {assign!r}"
+                        )
+                    k, _, v = assign.partition("=")
+                    if k == "VSG_FRAMES":
+                        bare_vsg_frames = v
                 continue
-            if any(
-                t == "bd10_video_selfcheck_gate.sh" or t.endswith("/bd10_video_selfcheck_gate.sh")
-                for t in seg[cmd_idx:]
-            ):
+            cmd = seg[cmd_idx]
+            if cmd == BD10_GATE_CMD:
+                if any(
+                    BD10_GATE_NAME in t for i, t in enumerate(seg) if i != cmd_idx
+                ):
+                    raise ValueError(
+                        f"step {name!r}: {BD10_GATE_NAME} appears in non-leading position in {seg!r}"
+                    )
                 env = dict(step_env)
                 for assign in seg[:cmd_idx]:
                     k, _, v = assign.partition("=")
                     env[k] = v
+                frames = env.get("VSG_FRAMES")
+                for label, val in (("VSG_FRAMES", frames), ("VSG_FRAMES", bare_vsg_frames)):
+                    if val is not None and val != "8":
+                        raise ValueError(
+                            f"step {name!r}: {label}={val!r} is not allowed (must be unset or '8')"
+                        )
                 size = env.get("VSG_SIZE", DEFAULT_VSG_SIZE)
                 presets_raw = env.get("VSG_PRESETS", DEFAULT_VSG_PRESETS)
                 try:
@@ -117,10 +143,10 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
                 if not presets:
                     raise ValueError(f"step {name!r}: empty VSG_PRESETS")
                 out.append((size, presets))
-    if mentioned and not out:
-        raise ValueError(
-            f"step {name!r} references bd10_video_selfcheck_gate.sh but no invocation was parsed"
-        )
+            elif any(BD10_GATE_NAME in t for t in seg):
+                raise ValueError(
+                    f"step {name!r}: {BD10_GATE_NAME} must be leading command {BD10_GATE_CMD!r} (got {seg!r})"
+                )
     return out
 
 
@@ -196,11 +222,11 @@ def main() -> int:
     for s in gates:
         name = s.get("name") or s.get("uses") or "<unnamed>"
         cond = s.get("if")
-        m = re.findall(r"matrix\.shard\s*==\s*'?(\d+)'?", cond) if isinstance(cond, str) else []
-        if len(m) != 1:
+        m = SHARD_GUARD_RE.match(cond) if isinstance(cond, str) else None
+        if m is None:
             unguarded.append((name, cond))
             continue
-        n = int(m[0])
+        n = int(m.group(1))
         if n not in owned:
             print(f"ci_shard_check: step {name!r} is guarded for shard {n}, which "
                   f"is NOT in the matrix {shards}. It would never run.", file=sys.stderr)
@@ -208,9 +234,9 @@ def main() -> int:
         owned[n].append(name)
 
     if unguarded:
-        print("ci_shard_check: these gate steps have no single shard guard, so "
-              "they would run in EVERY shard (duplicated work) or, with a "
-              "malformed condition, in none:", file=sys.stderr)
+        print("ci_shard_check: these gate steps do not match canonical shard guard "
+              "`${{ !cancelled() && matrix.shard == N }}`, so they would run in "
+              "EVERY shard or, with a malformed condition, in none:", file=sys.stderr)
         for name, cond in unguarded:
             print(f"    {name!r}  if={cond!r}", file=sys.stderr)
         return 1
