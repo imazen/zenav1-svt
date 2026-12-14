@@ -15,13 +15,15 @@ on:
   pull_request:
     paths: ["rust/**", "reference/**", ".gitmodules", ".github/workflows/rust-gates.yml"]
 
-# One run in flight and one pending per ref: for pushes/nightly/dispatch a newer
-# push replaces the PENDING run and the running one finishes (a steady stream
-# of pushes to main still lets runs complete, and the tip carries every earlier
-# change). Superseded pull_request runs cancel immediately so PR feedback stays
-# fast and does not burn runner minutes on outdated commits.
+# Concurrency groups:
+# - schedule / workflow_dispatch: one running + one pending per event type.
+# - push to main: unique per run_id with cancel-in-progress: false so no main
+#   commit's CI run is ever canceled or dropped.
+# - pull_request (isolated per PR via refs/pull/<N>/merge, including forks)
+#   and other branch pushes: grouped by github.ref; superseded PR runs cancel
+#   immediately so PR feedback stays fast without burning runner minutes.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event_name || github.ref }}
+  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.workflow, github.event_name) || (github.event_name == 'push' && github.ref == 'refs/heads/main') && format('{0}-main-{1}', github.workflow, github.run_id) || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

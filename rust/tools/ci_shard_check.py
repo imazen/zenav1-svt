@@ -16,13 +16,16 @@ This check makes that impossible to land silently. It asserts:
      the gates after it (a step's default `if` is `success()`; from
      2026-09-25 to 2026-09-26 a red obmc_gate silently switched off the
      rest of shard 3, 24 steps);
-  5. the guarded steps partition the gate set -- union == all, no overlap.
+  6. the guarded steps partition the gate set -- union == all, no overlap;
+  7. `bd10_video_selfcheck_gate.sh` invocations partition the full
+     `(256x256, -1..13) | (128x128, -1..5)` grid with zero duplicates and
+     zero missing pairs.
 
 Run: python3 rust/tools/ci_shard_check.py [--check]
 Exits non-zero with a specific diagnosis on any violation.
 """
 from __future__ import annotations
-import re, sys, pathlib
+import re, shlex, sys, pathlib
 
 try:
     import yaml
@@ -33,6 +36,127 @@ WF = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ru
 # Steps before this index are shared setup (checkout, toolchain, caches, oracles)
 # and MUST run in every shard, so they carry no shard guard.
 GATE_START = 13  # -3 2026-11-26: dropped redundant oracles-cache steps (in-tree live oracles)
+EXPECTED_BD10_GRID: set[tuple[str, int]] = (
+    {("256x256", p) for p in range(-1, 14)}
+    | {("128x128", p) for p in range(-1, 6)}
+)
+DEFAULT_VSG_SIZE = "256x256"
+DEFAULT_VSG_PRESETS = "-1 0 1 2 3 4 5 6 7 8 9 10 11 12 13"
+
+
+def _join_shell_continuations(script: str) -> list[str]:
+    lines: list[str] = []
+    buf: list[str] = []
+    for raw in script.splitlines():
+        stripped = raw.rstrip()
+        if stripped.endswith("\\"):
+            buf.append(stripped[:-1])
+        else:
+            buf.append(raw)
+            lines.append(" ".join(buf))
+            buf = []
+    if buf:
+        lines.append(" ".join(buf))
+    return lines
+
+
+def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
+    """Return [(VSG_SIZE, [presets...])] for each bd10_video_selfcheck_gate.sh call in step."""
+    run_script = step.get("run")
+    if not isinstance(run_script, str):
+        return []
+    step_env = {str(k): str(v) for k, v in (step.get("env") or {}).items()}
+    name = step.get("name") or step.get("uses") or "<unnamed>"
+    out: list[tuple[str, list[int]]] = []
+    mentioned = False
+    for line in _join_shell_continuations(run_script):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        if any("bd10_video_selfcheck_gate.sh" in t for t in tokens):
+            mentioned = True
+        seg_start = 0
+        for idx, tok in enumerate([*tokens, ";"]):
+            if tok not in (";", "&&", "||", "|"):
+                continue
+            seg = tokens[seg_start:idx]
+            seg_start = idx + 1
+            if not seg:
+                continue
+            if seg[0] == "export":
+                for assign in seg[1:]:
+                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", assign):
+                        k, _, v = assign.partition("=")
+                        step_env[k] = v
+                continue
+            cmd_idx = next(
+                (i for i, t in enumerate(seg) if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)),
+                None,
+            )
+            if cmd_idx is None:
+                continue
+            if any(
+                t == "bd10_video_selfcheck_gate.sh" or t.endswith("/bd10_video_selfcheck_gate.sh")
+                for t in seg[cmd_idx:]
+            ):
+                env = dict(step_env)
+                for assign in seg[:cmd_idx]:
+                    k, _, v = assign.partition("=")
+                    env[k] = v
+                size = env.get("VSG_SIZE", DEFAULT_VSG_SIZE)
+                presets_raw = env.get("VSG_PRESETS", DEFAULT_VSG_PRESETS)
+                try:
+                    presets = [int(p) for p in presets_raw.split()]
+                except ValueError as e:
+                    raise ValueError(
+                        f"step {name!r}: invalid VSG_PRESETS={presets_raw!r}: {e}"
+                    ) from e
+                if not presets:
+                    raise ValueError(f"step {name!r}: empty VSG_PRESETS")
+                out.append((size, presets))
+    if mentioned and not out:
+        raise ValueError(
+            f"step {name!r} references bd10_video_selfcheck_gate.sh but no invocation was parsed"
+        )
+    return out
+
+
+def check_bd10_video_selfcheck_split(steps: list[dict]) -> bool:
+    """Assert bd10_video_selfcheck_gate.sh steps form an exact partition of the 22-cell grid."""
+    seen: dict[tuple[str, int], list[str]] = {}
+    invocations = 0
+    for s in steps:
+        name = s.get("name") or s.get("uses") or "<unnamed>"
+        try:
+            calls = _extract_bd10_invocations(s)
+        except ValueError as e:
+            print(f"ci_shard_check: {e}", file=sys.stderr)
+            return False
+        for size, presets in calls:
+            invocations += 1
+            for p in presets:
+                seen.setdefault((size, p), []).append(name)
+
+    if invocations == 0:
+        print("ci_shard_check: no step invokes bd10_video_selfcheck_gate.sh", file=sys.stderr)
+        return False
+
+    dups = {pair: owners for pair, owners in seen.items() if len(owners) > 1}
+    unexpected = sorted(set(seen) - EXPECTED_BD10_GRID)
+    missing = sorted(EXPECTED_BD10_GRID - set(seen))
+    if dups or unexpected or missing:
+        print("ci_shard_check: bd10_video_selfcheck_gate.sh grid mismatch:", file=sys.stderr)
+        if dups:
+            print(f"  duplicate pairs ({len(dups)}): {sorted(dups.items())}", file=sys.stderr)
+        if unexpected:
+            print(f"  unexpected pairs ({len(unexpected)}): {unexpected}", file=sys.stderr)
+        if missing:
+            print(f"  missing pairs ({len(missing)}): {missing}", file=sys.stderr)
+        return False
+    return True
 
 def main() -> int:
     if not WF.is_file():
@@ -109,6 +233,8 @@ def main() -> int:
         print("ci_shard_check: these gate steps lack `!cancelled()` in their `if`, so "
               "an earlier red gate would silently skip them: " + ", ".join(no_cancel),
               file=sys.stderr)
+        return 1
+    if not check_bd10_video_selfcheck_split(steps):
         return 1
     print(f"ci_shard_check: OK — {len(gates)} gate steps partitioned across "
           f"shards {shards}: " + ", ".join(f"{n}:{len(owned[n])}" for n in shards))
