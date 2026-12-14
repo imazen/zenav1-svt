@@ -199,6 +199,10 @@ pub struct EncodePipeline<'stop> {
     /// `pred_structure == RandomAccess`; emptied by
     /// [`Self::encode_ra_window`].
     pub(super) ra_input: alloc::vec::Vec<RaBufferedFrame>,
+    /// Packets already emitted by earlier committed windows of an interrupted
+    /// multi-window [`Self::try_flush`] or [`Self::ra_try_release`] call,
+    /// drained on the next successful call.
+    pub(super) ra_pending_out: alloc::vec::Vec<u8>,
     /// The picture-analysis statistics `svt_aom_gathering_picture_statistics`
     /// produces per buffered input — region histograms and `avg_luma`,
     /// indexed exactly like `ra_input`. `None` per slot while `calc_hist` is

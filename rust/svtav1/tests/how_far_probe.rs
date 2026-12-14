@@ -428,4 +428,70 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     }
     recovered_b_bytes.extend_from_slice(&pipe_b.try_flush().unwrap());
     assert_eq!(recovered_b_bytes, ctrl_b_bytes);
+
+    // Case C: multi-window try_flush cancel in window 3 preserves window 2 bytes cleanly.
+    // Scan backward from total_c_checks in steps of 8 (window 3's run_tpl_stage is 24
+    // checks wide) so we only touch window 3 (post-commit then pre-commit), never retrying
+    // after an aborted window 2.
+    let mut ctrl_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..4] {
+        assert!(
+            ctrl_c
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_total = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), usize::MAX));
+    let mut ctrl_c = ctrl_c.with_stop(ArcStop(std::sync::Arc::clone(&stop_total)));
+    let ctrl_c_bytes = ctrl_c.try_flush().unwrap();
+    let total_c_checks = stop_total.0.load(Ordering::Relaxed);
+    assert!(!ctrl_c_bytes.is_empty());
+
+    let mut saw_window3_post_commit = false;
+    let mut saw_window3_pre_commit = false;
+    let mut cancel_at = total_c_checks.saturating_sub(1);
+    while cancel_at > 48 {
+        let mut pipe_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+            .with_chroma_420(true)
+            .with_pred_structure(PredStructure::RandomAccess);
+        for fy in &frames_y[..4] {
+            assert!(
+                pipe_c
+                    .try_encode_frame_420(fy, &uv, &uv, w)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let stop_c = std::sync::Arc::new(StopAfter(AtomicUsize::new(0), cancel_at));
+        let mut pipe_c = pipe_c.with_stop(ArcStop(std::sync::Arc::clone(&stop_c)));
+        let err_c = pipe_c
+            .try_flush()
+            .expect_err("cancel_at < total_c_checks must cancel");
+        assert!(matches!(
+            err_c.error(),
+            PipelineEncodeError::Cancelled(how_far::StopReason::Cancelled)
+        ));
+        assert_eq!(stop_c.0.load(Ordering::Relaxed), cancel_at + 1);
+
+        let mut pipe_c = pipe_c.with_stop(how_far::Unstoppable);
+        let recovered = pipe_c.try_flush().unwrap();
+        if recovered != ctrl_c_bytes {
+            saw_window3_post_commit = true;
+        } else if saw_window3_post_commit {
+            saw_window3_pre_commit = true;
+            break;
+        }
+        cancel_at -= 8;
+    }
+    assert!(
+        saw_window3_post_commit,
+        "must traverse final window post-commit"
+    );
+    assert!(
+        saw_window3_pre_commit,
+        "final window run_tpl_stage cancel must preserve earlier ra_pending_out bytes"
+    );
 }

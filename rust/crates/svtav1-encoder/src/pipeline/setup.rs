@@ -108,6 +108,7 @@ impl<'stop> EncodePipeline<'stop> {
             hier_auto,
             pred_structure: crate::port_picstruct::PredStructure::LowDelay,
             ra_input: alloc::vec::Vec::new(),
+            ra_pending_out: alloc::vec::Vec::new(),
             ra_stats: alloc::vec::Vec::new(),
             delayed_intra: None,
             delayed_intra_out: None,

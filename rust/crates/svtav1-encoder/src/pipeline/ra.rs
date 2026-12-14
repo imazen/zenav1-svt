@@ -352,10 +352,11 @@ impl EncodePipeline<'_> {
         self.ra_input.push(frame);
         self.ra_stats.push(Some(alloc::boxed::Box::new(stats)));
         let mut emitted_any = false;
-        match self.ra_try_release_tracked(&mut emitted_any) {
+        let mut rolled_back = false;
+        match self.ra_try_release_tracked(&mut emitted_any, &mut rolled_back) {
             Ok(out) => Ok(out),
             Err(e) => {
-                if !emitted_any {
+                if !emitted_any && rolled_back {
                     self.ra_input.pop();
                     self.ra_stats.pop();
                     self.ra_display_next -= 1;
@@ -373,16 +374,20 @@ impl EncodePipeline<'_> {
     /// INTRA's own `scd_delay` future entries are queued, since its
     /// detector turn runs in the same drain.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(super) fn ra_try_release(&mut self) -> EncodeResult<Vec<u8>> {
         let mut emitted_any = false;
-        self.ra_try_release_tracked(&mut emitted_any)
+        let mut rolled_back = false;
+        self.ra_try_release_tracked(&mut emitted_any, &mut rolled_back)
     }
 
     pub(super) fn ra_try_release_tracked(
         &mut self,
         emitted_any: &mut bool,
+        rolled_back: &mut bool,
     ) -> EncodeResult<Vec<u8>> {
-        let mut out = alloc::vec::Vec::new();
+        let mut out = core::mem::take(&mut self.ra_pending_out);
+        *rolled_back = false;
         loop {
             let len = self.ra_input.len();
             let mg = self.gop.mini_gop_size as usize;
@@ -399,8 +404,18 @@ impl EncodePipeline<'_> {
             if !fire {
                 break;
             }
-            out.extend_from_slice(&self.encode_ra_window()?);
-            *emitted_any = true;
+            match self.encode_ra_window_tracked(rolled_back) {
+                Ok(bytes) => {
+                    out.extend_from_slice(&bytes);
+                    *emitted_any = true;
+                }
+                Err(e) => {
+                    if !out.is_empty() {
+                        self.ra_pending_out = out;
+                    }
+                    return Err(e);
+                }
+            }
         }
         Ok(out)
     }
@@ -587,7 +602,7 @@ impl EncodePipeline<'_> {
         if self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
             || (self.ra_input.is_empty() && self.delayed_intra.is_none())
         {
-            return Ok(alloc::vec::Vec::new());
+            return Ok(core::mem::take(&mut self.ra_pending_out));
         }
         // The last input carries `end_of_sequence_flag` — C reads it in
         // `check_window_availability` (window never resolves past it) and
@@ -601,16 +616,21 @@ impl EncodePipeline<'_> {
         // `mini_gop_size` windows, then the cut-short remainder
         // (`pre_assignment_buffer_eos_flag`). Each `encode_ra_window` call
         // commits exactly one release and always makes progress.
-        let mut out = alloc::vec::Vec::new();
+        let mut out = core::mem::take(&mut self.ra_pending_out);
         let mut emitted_any = false;
         while !self.ra_input.is_empty() || self.delayed_intra.is_some() {
-            match self.encode_ra_window() {
+            let mut rolled_back = false;
+            match self.encode_ra_window_tracked(&mut rolled_back) {
                 Ok(bytes) => {
                     out.extend_from_slice(&bytes);
                     emitted_any = true;
                 }
                 Err(e) => {
+                    if !out.is_empty() {
+                        self.ra_pending_out = out;
+                    }
                     if !emitted_any
+                        && rolled_back
                         && let (Some(last), Some(was_eos)) =
                             (self.ra_input.last_mut(), prev_last_eos)
                     {
@@ -630,7 +650,18 @@ impl EncodePipeline<'_> {
     /// `show_existing_frame` OBU_FRAME_HEADER right after any picture whose
     /// decision produced one (`pic.has_show_existing`), which is exactly the
     /// display-order point C emits it at.
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(super) fn encode_ra_window(&mut self) -> EncodeResult<Vec<u8>> {
+        let mut rolled_back = false;
+        self.encode_ra_window_tracked(&mut rolled_back)
+    }
+
+    pub(super) fn encode_ra_window_tracked(
+        &mut self,
+        rolled_back: &mut bool,
+    ) -> EncodeResult<Vec<u8>> {
+        *rolled_back = false;
         let mg = self.gop.mini_gop_size as usize;
         // A held `prev_delayed_intra` with an empty queue still gets its
         // deferred `mctf_frame` + `send_picture_out` — C's `process_pics`
@@ -688,6 +719,7 @@ impl EncodePipeline<'_> {
                 self.delayed_intra = saved_delayed_intra;
                 self.delayed_intra_metadata = saved_delayed_intra_metadata;
                 self.delayed_intra_out = saved_delayed_intra_out;
+                *rolled_back = true;
                 return Err(e);
             }
         };
@@ -737,6 +769,7 @@ impl EncodePipeline<'_> {
                     self.delayed_intra_out = saved_delayed_intra_out;
                     self.ra_input.splice(0..0, frames);
                     self.ra_stats.splice(0..0, stats_drained);
+                    *rolled_back = true;
                     return Err(e);
                 }
             };

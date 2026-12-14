@@ -966,4 +966,117 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     }
     recovered_b_bytes.extend_from_slice(&pipe_b.try_flush().unwrap());
     assert_eq!(recovered_b_bytes, ctrl_b_bytes);
+
+    // Case C: multi-window try_flush cancel in window 2 preserves window 1 bytes and remaining queue.
+    let mut ctrl_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..4] {
+        assert!(
+            ctrl_c
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_total = ArcStopAfter(Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let probe_total = stop_total.clone();
+    ctrl_c.stop = almost_enough::StopToken::new(stop_total);
+    let ctrl_c_bytes = ctrl_c.try_flush().unwrap();
+    let total_c_checks = probe_total.0.load(Ordering::Relaxed);
+    assert!(!ctrl_c_bytes.is_empty());
+
+    let mut saw_window3_pre_commit = false;
+    let mut cancel_at = total_c_checks.saturating_sub(1);
+    while cancel_at > 48 {
+        let mut pipe_c = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+            .with_chroma_420(true)
+            .with_pred_structure(PredStructure::RandomAccess);
+        for fy in &frames_y[..4] {
+            assert!(
+                pipe_c
+                    .try_encode_frame_420(fy, &uv, &uv, w)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let stop_c = ArcStopAfter(Arc::new(AtomicUsize::new(0)), cancel_at);
+        let probe_c = stop_c.clone();
+        pipe_c.stop = almost_enough::StopToken::new(stop_c);
+        let err_c = pipe_c
+            .try_flush()
+            .expect_err("cancel_at < total_c_checks must cancel");
+        assert!(matches!(
+            err_c.error(),
+            EncodeError::Cancelled(enough::StopReason::Cancelled)
+        ));
+        assert_eq!(probe_c.0.load(Ordering::Relaxed), cancel_at + 1);
+        if !pipe_c.ra_pending_out.is_empty()
+            && pipe_c.ra_input.len() == 1
+            && pipe_c.frame_count == 3
+        {
+            pipe_c.stop = almost_enough::StopToken::new(enough::Unstoppable);
+            let recovered_c_bytes = pipe_c.try_flush().unwrap();
+            assert_eq!(recovered_c_bytes, ctrl_c_bytes);
+            assert!(pipe_c.ra_pending_out.is_empty());
+            saw_window3_pre_commit = true;
+            break;
+        }
+        cancel_at -= 8;
+    }
+    assert!(
+        saw_window3_pre_commit,
+        "final window run_tpl_stage cancel must preserve earlier ra_pending_out bytes"
+    );
+
+    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl must NOT pop spillover frames.
+    let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            ctrl_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let stop_trigger = ArcStopAfter(Arc::new(AtomicUsize::new(0)), usize::MAX);
+    let probe_trigger = stop_trigger.clone();
+    ctrl_d.stop = almost_enough::StopToken::new(stop_trigger);
+    let out_d = ctrl_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .unwrap();
+    assert!(!out_d.is_empty());
+    let trigger_checks = probe_trigger.0.load(Ordering::Relaxed);
+    let expected_spillover: Vec<u64> = ctrl_d.ra_input.iter().map(|f| f.display_order).collect();
+    assert!(!expected_spillover.is_empty());
+
+    let mut pipe_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
+        .with_chroma_420(true)
+        .with_pred_structure(PredStructure::RandomAccess);
+    for fy in &frames_y[..trigger_idx] {
+        assert!(
+            pipe_d
+                .try_encode_frame_420(fy, &uv, &uv, w)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // Cancel near the end of trigger_idx's release (well past pack_ra_frame + run_tpl_stage commit).
+    let post_commit_at = trigger_checks - 2;
+    assert!(post_commit_at > 25);
+    let stop_d = ArcStopAfter(Arc::new(AtomicUsize::new(0)), post_commit_at);
+    let probe_d = stop_d.clone();
+    pipe_d.stop = almost_enough::StopToken::new(stop_d);
+    let err_d = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("post-commit cancel inside encode_frame_impl must return Cancelled");
+    assert!(matches!(
+        err_d.error(),
+        EncodeError::Cancelled(enough::StopReason::Cancelled)
+    ));
+    assert_eq!(probe_d.0.load(Ordering::Relaxed), post_commit_at + 1);
+    let actual_spillover: Vec<u64> = pipe_d.ra_input.iter().map(|f| f.display_order).collect();
+    assert_eq!(actual_spillover, expected_spillover);
 }
