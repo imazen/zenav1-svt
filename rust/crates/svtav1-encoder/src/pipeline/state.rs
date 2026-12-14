@@ -225,6 +225,10 @@ pub struct EncodePipeline<'stop> {
     pub(super) ra_pending_out: alloc::vec::Vec<u8>,
     /// Committed random-access window whose emission was interrupted mid-window.
     pub(super) ra_in_flight: Option<RaInFlightWindow>,
+    /// Set when a random-access frame submission fails after committing state
+    /// (so frame acceptance cannot be rolled back unambiguously). Subsequent
+    /// RA submissions or `try_flush` return `EncodeError::UnsupportedConfig`.
+    pub(super) ra_poisoned: bool,
     /// The picture-analysis statistics `svt_aom_gathering_picture_statistics`
     /// produces per buffered input — region histograms and `avg_luma`,
     /// indexed exactly like `ra_input`. `None` per slot while `calc_hist` is

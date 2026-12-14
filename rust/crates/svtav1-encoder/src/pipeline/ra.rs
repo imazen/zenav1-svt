@@ -314,6 +314,11 @@ impl EncodePipeline<'_> {
         y_stride: usize,
         chroma: StridedChroma<'_>,
     ) -> EncodeResult<Vec<u8>> {
+        if self.ra_poisoned {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline",
+            )));
+        }
         if let Some(why) = self.ra_config_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
@@ -364,6 +369,16 @@ impl EncodePipeline<'_> {
                     self.ra_input.pop();
                     self.ra_stats.pop();
                     self.ra_display_next -= 1;
+                } else {
+                    self.ra_poisoned = true;
+                    self.ra_in_flight = None;
+                    self.ra_pending_out.clear();
+                    self.ra_input.clear();
+                    self.ra_stats.clear();
+                    self.delayed_intra = None;
+                    self.delayed_intra_out = None;
+                    self.delayed_intra_metadata.clear();
+                    self.delayed_intra_tpl = None;
                 }
                 Err(e)
             }
@@ -595,7 +610,18 @@ impl EncodePipeline<'_> {
     /// default low-delay structure there is never pending output and this is
     /// a no-op. Must be called after the last input, or the tail of an RA
     /// stream is silently un-emitted.
+    ///
+    /// Both pre-commit and post-commit cancellation during `try_flush` preserve
+    /// any pending windows/packets so retrying `try_flush` after clearing the
+    /// stop token completes the exact same bitstream. If an earlier frame
+    /// submission failed post-commit, `try_flush` returns
+    /// [`EncodeError::UnsupportedConfig`].
     pub fn try_flush(&mut self) -> EncodeResult<Vec<u8>> {
+        if self.ra_poisoned {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline",
+            )));
+        }
         if self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
             || (self.ra_in_flight.is_none()
                 && self.ra_input.is_empty()

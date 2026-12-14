@@ -110,6 +110,7 @@ impl<'stop> EncodePipeline<'stop> {
             ra_input: alloc::vec::Vec::new(),
             ra_pending_out: alloc::vec::Vec::new(),
             ra_in_flight: None,
+            ra_poisoned: false,
             ra_stats: alloc::vec::Vec::new(),
             delayed_intra: None,
             delayed_intra_out: None,

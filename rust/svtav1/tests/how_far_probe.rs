@@ -486,8 +486,9 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
         );
     }
 
-    // Case D: post-commit mid-window cancel inside ra_try_release -> encode_frame_impl
-    // during try_encode_frame_420 recovers byte-exact parity when resumed with remaining frames.
+    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl during
+    // try_encode_frame_420 marks the RA pipeline terminal so neither retry nor flush can
+    // accept ambiguous state.
     let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
         .with_chroma_420(true)
         .with_pred_structure(PredStructure::RandomAccess);
@@ -532,10 +533,18 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
     assert_eq!(stop_d.0.load(Ordering::Relaxed), post_commit_at + 1);
 
     let mut pipe_d = pipe_d.with_stop(how_far::Unstoppable);
-    let mut recovered_d_bytes = Vec::new();
-    for fy in &frames_y[trigger_idx + 1..] {
-        recovered_d_bytes.extend_from_slice(&pipe_d.try_encode_frame_420(fy, &uv, &uv, w).unwrap());
-    }
-    recovered_d_bytes.extend_from_slice(&pipe_d.try_flush().unwrap());
-    assert_eq!(recovered_d_bytes, ctrl_b_bytes);
+    let retry_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must reject subsequent submissions");
+    assert!(matches!(
+        retry_err.error(),
+        PipelineEncodeError::UnsupportedConfig(_)
+    ));
+    let flush_err = pipe_d
+        .try_flush()
+        .expect_err("poisoned RA pipeline must reject try_flush");
+    assert!(matches!(
+        flush_err.error(),
+        PipelineEncodeError::UnsupportedConfig(_)
+    ));
 }

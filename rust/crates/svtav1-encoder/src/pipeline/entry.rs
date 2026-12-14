@@ -332,6 +332,13 @@ impl EncodePipeline<'_> {
     /// Fallible twin of [`Self::encode_frame_420`] (Feature 1 + 2), with tightly
     /// packed chroma planes (`u_stride == v_stride == ceil(true_w / 2)`).
     ///
+    /// Under [`crate::port_picstruct::PredStructure::RandomAccess`], a
+    /// pre-commit failure (such as cancellation during lookahead/TPL before a
+    /// window commits) rolls back the submitted frame so retrying the same call
+    /// produces an identical bitstream; a post-commit failure during frame
+    /// submission marks the pipeline terminal so subsequent submissions or
+    /// [`Self::try_flush`] return [`EncodeError::UnsupportedConfig`].
+    ///
     /// For strided chroma planes, use [`Self::try_encode_frame_420_strided`].
     pub fn try_encode_frame_420(
         &mut self,
@@ -351,6 +358,9 @@ impl EncodePipeline<'_> {
 
     /// Encode a single 8-bit 4:2:0 frame where each plane carries its own row
     /// stride in samples. Slack padding beyond the active width is never read.
+    ///
+    /// See [`Self::try_encode_frame_420`] for random-access rollback and
+    /// post-commit failure guarantees on cancellation.
     pub fn try_encode_frame_420_strided(
         &mut self,
         y: &[u8],

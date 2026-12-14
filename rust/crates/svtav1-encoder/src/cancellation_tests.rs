@@ -1056,8 +1056,9 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
         "mid-window encode_frame_impl cancel after partial emit must recover byte-exact output"
     );
 
-    // Case D: post-commit mid-window cancel inside ra_try_release -> encode_frame_impl
-    // must preserve spillover ra_input AND ra_in_flight, recovering byte-exact parity.
+    // Case D: post-commit cancel inside ra_try_release -> encode_frame_impl during
+    // try_encode_frame_420 marks the RA pipeline terminal so neither retry nor flush can
+    // accept ambiguous state.
     let mut ctrl_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
         .with_chroma_420(true)
         .with_pred_structure(PredStructure::RandomAccess);
@@ -1077,8 +1078,6 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
         .unwrap();
     assert!(!out_d.is_empty());
     let trigger_checks = probe_trigger.0.load(Ordering::Relaxed);
-    let expected_spillover: Vec<u64> = ctrl_d.ra_input.iter().map(|f| f.display_order).collect();
-    assert!(!expected_spillover.is_empty());
 
     let mut pipe_d = EncodePipeline::new(w as u32, h as u32, 6, mk_rc(), 1, 16)
         .with_chroma_420(true)
@@ -1091,7 +1090,7 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
                 .is_empty()
         );
     }
-    // Cancel near the end of trigger_idx's release (after >= 1 member emitted into ra_pending_out).
+    // Cancel near the end of trigger_idx's release (well past pre-commit rollback).
     let post_commit_at = trigger_checks - 2;
     assert!(post_commit_at > 25);
     let stop_d = ArcStopAfter(Arc::new(AtomicUsize::new(0)), post_commit_at);
@@ -1105,16 +1104,24 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
         EncodeError::Cancelled(enough::StopReason::Cancelled)
     ));
     assert_eq!(probe_d.0.load(Ordering::Relaxed), post_commit_at + 1);
-    let actual_spillover: Vec<u64> = pipe_d.ra_input.iter().map(|f| f.display_order).collect();
-    assert_eq!(actual_spillover, expected_spillover);
-    assert!(pipe_d.ra_in_flight.is_some());
-    assert!(!pipe_d.ra_pending_out.is_empty());
+    assert!(pipe_d.ra_poisoned);
+    assert!(pipe_d.ra_in_flight.is_none());
+    assert!(pipe_d.ra_pending_out.is_empty());
+    assert!(pipe_d.ra_input.is_empty());
 
     pipe_d.stop = almost_enough::StopToken::new(enough::Unstoppable);
-    let mut recovered_d_bytes = Vec::new();
-    for fy in &frames_y[trigger_idx + 1..] {
-        recovered_d_bytes.extend_from_slice(&pipe_d.try_encode_frame_420(fy, &uv, &uv, w).unwrap());
-    }
-    recovered_d_bytes.extend_from_slice(&pipe_d.try_flush().unwrap());
-    assert_eq!(recovered_d_bytes, ctrl_b_bytes);
+    let retry_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must reject subsequent submissions");
+    assert!(matches!(
+        retry_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
+    let flush_err = pipe_d
+        .try_flush()
+        .expect_err("poisoned RA pipeline must reject try_flush");
+    assert!(matches!(
+        flush_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
 }
