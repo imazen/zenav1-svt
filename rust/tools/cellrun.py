@@ -12,9 +12,10 @@ its `check` column names:
   dav1d     dav1d's output == aomdec's (implies a decode);
   decodes   aomdec accepts the port's stream (no pixel comparison; implied
             by lossless/recon/dav1d);
-  inter     the port coded a frame past the key frame (`rs.obu.f1` is
-            non-empty): a video cell whose every frame is intra passes a
-            recon comparison trivially;
+  inter     the port coded frame 1 (`rs.obu.f1` is non-empty and its AV1
+            frame header parses as an inter frame with `show_existing_frame == 0`
+            and `frame_type` in `{INTER_FRAME, SWITCH_FRAME}`): a video cell
+            whose every frame is intra passes a recon comparison trivially;
   sb128     C's sequence header says use_128x128_superblock = 1 (the cell
   sb64      really is an SB128 cell), or = 0; needs `c`
             (tools/sb128_seqhdr.py reads the bit);
@@ -238,6 +239,68 @@ def run_c(row, d, timeout, bytes_only):
     return "DIFFERS", "-", "-"
 
 
+def _iter_obus_safe(data):
+    """Yield (obu_type, payload) for a raw OBU stream; stop cleanly on malformed input."""
+    i = 0
+    n = len(data)
+    while i < n:
+        h = data[i]
+        if h & 0x80:  # obu_forbidden_bit must be 0
+            return
+        obu_type = (h >> 3) & 0xF
+        has_ext = (h >> 2) & 1
+        has_size = (h >> 1) & 1
+        j = i + 1 + has_ext
+        if j > n:
+            return
+        if has_size:
+            size = 0
+            shift = 0
+            while True:
+                if j >= n or shift >= 56:
+                    return
+                b = data[j]
+                j += 1
+                size |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+        else:
+            size = n - j
+        if j + size > n:
+            return
+        yield obu_type, data[j:j + size]
+        i = j + size
+
+
+def is_inter_frame(f1_path, stream_path):
+    """Verify rs.obu.f1 exists, is non-empty, and parses as an AV1 inter frame."""
+    if not f1_path.exists() or f1_path.stat().st_size == 0:
+        return False
+    f1_data = f1_path.read_bytes()
+    # Read reduced_still_picture_header (seq_profile:3, still_picture:1, reduced:1)
+    # from the sequence header in f1 or the full stream; reduced=1 implies all KEY_FRAMEs.
+    reduced = None
+    for candidate in (f1_data, stream_path.read_bytes() if stream_path.exists() else b""):
+        for obu_type, payload in _iter_obus_safe(candidate):
+            if obu_type == 1 and len(payload) >= 1:  # OBU_SEQUENCE_HEADER
+                reduced = (payload[0] >> 3) & 1
+                break
+        if reduced is not None:
+            break
+    if reduced != 0:
+        return False
+    for obu_type, payload in _iter_obus_safe(f1_data):
+        if obu_type in (3, 6):  # OBU_FRAME_HEADER or OBU_FRAME
+            if len(payload) < 1:
+                return False
+            show_existing_frame = (payload[0] >> 7) & 1
+            frame_type = (payload[0] >> 5) & 0x3
+            # 0=KEY_FRAME, 1=INTER_FRAME, 2=INTRA_ONLY_FRAME, 3=SWITCH_FRAME
+            return show_existing_frame == 0 and frame_type in (1, 3)
+    return False
+
+
 def run_cell(row, root, timeout, bytes_only):
     """Returns (verdict, stage, detail, checks)."""
     d = root / row["name"]
@@ -258,8 +321,7 @@ def run_cell(row, root, timeout, bytes_only):
                     f"{last_line(d / 'rs.trace')} ({d}/rs.trace)", [])
         checks = run_checks(row, d, env, timeout)
         if "inter" in row["checks"]:
-            f1 = d / "rs.obu.f1"
-            checks.append(("inter", f1.exists() and f1.stat().st_size > 0))
+            checks.append(("inter", is_inter_frame(d / "rs.obu.f1", d / "rs.obu")))
         if "c" in row["checks"]:
             verdict, stage, detail = run_c(row, d, timeout, bytes_only)
             for want in row["checks"] & {"sb128", "sb64"}:

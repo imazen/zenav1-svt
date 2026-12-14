@@ -13,23 +13,22 @@ on:
     paths: ["rust/**", "reference/**", ".gitmodules", ".github/workflows/rust-gates.yml",
             "!rust/docs/**", "!rust/benchmarks/**", "!**/*.md"]
   pull_request:
-    paths: ["rust/**", "reference/**", ".gitmodules"]
+    paths: ["rust/**", "reference/**", ".gitmodules", ".github/workflows/rust-gates.yml"]
 
-# One run in flight and one pending per ref: a newer push replaces the
-# PENDING run, and the running one finishes. Pushes to main land every few
-# minutes and a run takes ~40, so without a group the queue grew without
-# bound (six runs queued on 2026-09-26); cancelling the RUNNING one instead
-# meant a steady stream of pushes never let any run finish. The tip carries
-# every earlier change, so the next run to start tests everything. The
-# nightly and a manual dispatch (both run the coverage floor, which pushes
-# skip) get their own groups: in the push group a dispatch was replaced by
-# the next push before it started (2026-09-26).
+# Concurrency groups:
+# - schedule / workflow_dispatch: one running + one pending per event type.
+# - push to main: unique per run_id with cancel-in-progress: false so no main
+#   commit's CI run is ever canceled or dropped.
+# - pull_request (isolated per PR via refs/pull/<N>/merge, including forks)
+#   and other branch pushes: grouped by github.ref; superseded PR runs cancel
+#   immediately so PR feedback stays fast without burning runner minutes.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event_name || github.ref }}
-  cancel-in-progress: false
+  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.workflow, github.event_name) || (github.event_name == 'push' && github.ref == 'refs/heads/main') && format('{0}-main-{1}', github.workflow, github.run_id) || format('{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   # The ME C-parity and traced tests return early when the cref build could
   # not link motion_estimation.c's hme_level_2 / check_00_center statics
   # (build.rs warns). build.rs compiles motion_estimation.c at -O0 and
@@ -49,33 +48,29 @@ env:
 jobs:
   gates:
     if: github.repository_owner == 'imazen'
-    name: differential + conformance gates (x86-64) ${{ matrix.shard }}/5
+    name: differential + conformance gates (x86-64) ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
-    # SHARDED 2026-09-09. The 32 gate steps ran serially in ONE job: 3005 s of
-    # gate work + 54 s setup = 51 min, while the other three CI jobs finished in
-    # 5-8 min and idled. The steps are independent processes sharing only cached
-    # setup, so they split cleanly.
+    # SHARDED 2026-09-09 (5 shards); rebalanced to 8 shards on 2026-12-14.
+    # Under 5 shards, Shard 5 bottlenecked at 1878s (31m18s, dominated by the
+    # 941s 10-bit video self-consistency gate) and Shard 3 at 1485s, while
+    # Shard 1 finished in 807s. Splitting `bd10_video_selfcheck_gate.sh` along
+    # its exact size/preset axes (`256x256 -1..5`, `128x128 -1..5`, `256x256
+    # 6..13`, disjoint union == the 396-cell grid) and bin-packing all gates
+    # across 8 shards brings each shard to ~730-770s of gate work (~13-14 min
+    # wall clock including ~70s shared setup).
     #
-    # Rebalanced 2026-09-26 on run 36204689040, the first in which every step
-    # ran (a red gate had been skipping the rest of shard 3): gate minutes were
-    # 12 / 14 / 58 / 19 / 9. The 10-bit video self-check alone took 1790 s
-    # serially; it and the 8-bit one now run their cells in parallel on
-    # cellrun (VSG_JOBS=4; locally 351 s -> 91 s for 8-bit), and the 10-bit
-    # step, arbitrary-size and both superres steps moved off shard 3.
-    # Re-measure after the next full run; the previous balance (2026-09-09,
-    # run 34318187912) predates most of today's steps.
+    # fail-fast OFF so one red gate does not hide the other shards' verdicts.
     #
-    # fail-fast OFF so one red gate does not hide the other four shards verdicts.
-    #
-    # EVERY gate step carries `if: matrix.shard == N` for exactly one N, checked
-    # STATICALLY by rust/tools/ci_shard_check.py in the `shard-manifest` job. If a
-    # step is added without a guard, guarded for a shard outside the matrix, or
-    # the matrix is removed (which would make every `if` false and silently skip
-    # all 32 gates while reporting green), that job goes red.
+    # EVERY gate step carries `if: ${{ !cancelled() && matrix.shard == N }}` for
+    # exactly one N, checked STATICALLY by rust/tools/ci_shard_check.py in the
+    # `shard-manifest` job. If a step is added without a guard, guarded for a
+    # shard outside the matrix, or the matrix is removed (which would make every
+    # `if` false and silently skip all gates while reporting green), that job
+    # goes red.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # 120, not 90: the three screen gates wired in 2026-09-05 (IntraBC byte,
     # luma palette, bd10 panic-freedom) add real-corpus encoding to a job that
     # ran 29m10s. MEASURED on run 33957277464 (see
@@ -273,7 +268,7 @@ jobs:
           key: ${{ steps.aom-cache.outputs.cache-primary-key }}
 
       - name: Ratchet (SVT-AV1-HDR v4.3.1) C-parity ratchet (function level)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # Pins any open Ratchet function divergences (oracles/divergent/ratchet.txt).
         # 874/874 at 2026-12-03 on Core Ultra 7 265K (0 divergent; V1 closed the final items).
@@ -281,7 +276,7 @@ jobs:
         run: tools/cparity_ratchet.sh ratchet
 
       - name: still-grid ratchets (Ratchet 288/288, mainline 288/288)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 6 }}
         working-directory: rust
         # The oracle still grid per cell, pinned in tools/pins/still_grid.*.tsv:
         # an IDENTICAL cell that differs fails as regressed, a DIFFERS cell that
@@ -291,21 +286,21 @@ jobs:
           tools/still_grid_gate.sh mainline-4.3.1
 
       - name: Ratchet High Profile 4:4:4 stills (14/14 C-exact + recon)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         run: |
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" DAV1D="$(command -v dav1d)" \
             tools/ratchet_444_still_gate.sh
 
       - name: Ratchet coded-lossless QP 0 stills (40/40 C-exact + decode)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         run: |
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" DAV1D="$(command -v dav1d)" \
             tools/ratchet_lossless_still_gate.sh
 
       - name: Workspace tests (differential parity suites vs C)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # nextest is the standard runner (faster, per-test isolation). It does
         # not run doctests; the workspace has 2 (svtav1/src/lib.rs, svtav1/src/avif.rs),
@@ -337,19 +332,19 @@ jobs:
             ./tools/decode_conformance.sh target/dc-chroma chroma
 
       - name: bd10 identity (uniform, port == real aomenc at bit depth 10)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 3 }}
         working-directory: rust
         run: |
           ./tools/bd10_matrix.sh
 
       - name: bd10 non-flat identity (u16 MD path, DC-family cells)
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         run: |
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/bd10_nonflat_gate.sh
 
       - name: bd10 NATIVE 10-bit source identity (task #6 chunk 2)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 3 }}
         working-directory: rust
         # Real 10-bit samples (low 2 bits SET) through the u16 entry points vs
         # the same .yuv through the C encoder. The other bd10 gates feed both
@@ -358,7 +353,7 @@ jobs:
           ./tools/bd10_hbd_src_gate.sh
 
       - name: bd10 photographic identity (CID22 photos, presets 0-13 except 4)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 6 }}
         working-directory: rust
         # The ledger number rust/CLAUDE.md cites (191/191) came from this gate,
         # which no CI job ran until 2026-09-25; it ran 211 s locally (Core Ultra 7 265K).
@@ -366,7 +361,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/bd10_photo_gate.sh
 
       - name: SIMD tier invariance (encoder bytes must not depend on dispatch tier)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # The IntraBC tier cell needs the gb82-sc corpus. As of 2026-09-05 this
         # job FETCHES it (see "Fetch the gb82-sc screen corpus"), so the cell
@@ -383,7 +378,7 @@ jobs:
         run: cargo test -p zenav1-svt --test tier_invariance
 
       - name: peak-RSS memory sweep (port vs C, tiny -> large)
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # Records peak RSS across sizes so a memory regression is VISIBLE. This
         # project required memory evidence from heaptrack/`time -v` in
@@ -399,7 +394,7 @@ jobs:
         run: ./tools/mem_gate.sh 6 || true
 
       - name: refusal inventory is current (capability debt stays visible)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # Every config the encoder REFUSES, split into CONTRACT (caller misuse,
         # permanent) and CAPABILITY (not implemented -- debt). A refusal makes a
@@ -410,7 +405,7 @@ jobs:
         run: ./tools/refusal_inventory.sh --check
 
       - name: PORT-NOTE index is current (verification-debt ledger cannot drift)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # CLAUDE.md indexes every PORT-NOTE(unverified) marker -- the list of
         # places whose bit-exactness vs C is asserted but not proven. A
@@ -421,7 +416,7 @@ jobs:
         run: ./tools/portnote_index.sh --check
 
       - name: every tests/*.rs file is in exactly one test target
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # With autotests = false, a test file can be compiled into two
         # binaries (run twice) or into none (never run). Both happened: 162
@@ -429,21 +424,21 @@ jobs:
         run: python3 tools/test_targets_check.py
 
       - name: SIMD tier ledger is current (incant! sites without x86 or neon)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # A new scalar-only dispatch site fails, and so does a closed gap still
         # listed; the ledger is docs/INCANT-TIER-GAPS.tsv (plan S8).
         run: python3 tools/review/incant_tiers.py --check docs/INCANT-TIER-GAPS.tsv
 
       - name: every .rs file is at most 3,000 lines
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # The 2-3 kloc target (2026-09-25). pipeline.rs had reached 23,560
         # lines; the check keeps a split from growing back.
         run: python3 tools/file_size_check.py
 
       - name: every SVT*/SVTAV1_* name a script sets has a reader
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # A script that sets a variable nothing reads runs green and reports
         # the default encoder under a feature's name: frontier_sweep's
@@ -451,7 +446,7 @@ jobs:
         run: python3 tools/env_names_check.py
 
       - name: no_std builds (each library crate, --no-default-features)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # Per crate, not per workspace: at workspace level, feature
         # unification through dev-dependencies re-enables `std` and hides the
@@ -478,7 +473,7 @@ jobs:
           RS_AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/regression_spotcheck.sh
 
       - name: INTER byte gate (both frames of a 2-frame low-delay P encode)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # THE GATE THAT WAS NEVER IN CI. `inter_byte_gate.sh`, `fctx_gate.sh`,
         # `inter_decode_gate.sh` and `inter_fh_gate.sh` guard the entire inter
@@ -569,7 +564,7 @@ jobs:
           done
 
       - name: INTER decode census (does the port's stream DECODE, on all 96 cells)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 5 }}
         working-directory: rust
         # `inter_decode_gate.sh` asks that of FIVE named cells. This asks it of
         # all 96 — and 22 of them produce a stream `aomdec` REJECTS, which the
@@ -585,7 +580,7 @@ jobs:
         run: RS_AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/inter_decode_census.sh
 
       - name: INTER ME join gate (the port's full-pel MV against C's, per block)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # THE ASSERTION THAT DID NOT EXIST. docs/INTER-ENCODE-PLAN.md §1z¹⁵
         # recorded that `md_nsq_motion_search` is ported and never called, that
@@ -600,7 +595,7 @@ jobs:
         run: ./tools/inter_me_join_gate.sh
 
       - name: INTER frame-context + header + decode gates
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # The three siblings of the byte gate, same reason. `fctx_gate` diffs
         # C's end-of-frame CDF state against the port's field by field (96
@@ -612,7 +607,7 @@ jobs:
           ./tools/inter_decode_gate.sh "$GITHUB_WORKSPACE/aom-build/aomdec"
 
       - name: REAL-video inter gate (public-domain derf clips, assets from R2)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # THE INTER SURFACE WAS ALL SYNTHETIC UNTIL THIS STEP. Every cell in
         # the three gates above encodes {uniform,gradient,diag,screen}, and the
@@ -653,12 +648,12 @@ jobs:
         run: VCG_PRESETS="-1 0 1 2 3 4 5" ./tools/video_census_gate.sh
 
       - name: real-video byte-parity ratchet vs mainline C (presets 6..13)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         run: VCG_PRESETS="6 7 8 9 10 11 12 13" ./tools/video_census_gate.sh
 
       - name: TPL (random access, aq_mode 2) and low-delay CBR vs C
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         working-directory: rust
         # Both paths are live but had byte claims only in commit messages.
         # 17 pinned cells (IDENTICAL and DIFFERS both pinned), recon == aomdec
@@ -667,7 +662,7 @@ jobs:
         run: ./tools/rc_tpl_gate.sh
 
       - name: warped motion, 10-bit video and global motion
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # THE THREE GATES THAT GUARD THE INTER TOOLS WIRED IN 2026-09-10, none
         # of which any other job asks about:
@@ -696,7 +691,7 @@ jobs:
           ./tools/obmc_gate.sh
 
       - name: video self-consistency — port recon == aomdec, 8 frames, real clips
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         env:
           AOMDEC: ${{ github.workspace }}/aom-build/aomdec
@@ -721,7 +716,7 @@ jobs:
         run: ./tools/video_selfcheck_gate.sh
 
       - name: RA self-consistency — hierarchical GOP, port recon == aomdec
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         env:
           AOMDEC: ${{ github.workspace }}/aom-build/aomdec
@@ -736,23 +731,41 @@ jobs:
         # and its anti-vacuity pin requires hidden frames in every cell.
         run: ./tools/ra_selfcheck_gate.sh
 
-      - name: 10-bit video self-consistency — port recon == aomdec, 8 frames
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+      - name: 10-bit video self-consistency (256x256, presets -1..5) — port recon == aomdec, 8 frames
+        if: ${{ !cancelled() && matrix.shard == 3 }}
         working-directory: rust
         env:
           AOMDEC: ${{ github.workspace }}/aom-build/aomdec
         # The 10-bit twin of the gate above, added 2026-09-18 when the
         # `hbd_md = 2` MDS3 bump mirror closed the recon drift that kept
-        # 10-bit inter refused. Same grid (all presets -1..13 at 256x256)
-        # plus the 128x128 low-preset leg the bd8 gate covers; the pins are
-        # the gate's own anti-vacuity counts.
+        # 10-bit inter refused. Split along exact size/preset axes across
+        # shards 3, 4, and 5 (union == all presets -1..13 at 256x256 plus
+        # -1..5 at 128x128: 396/396 cells, zero overlap, zero dropped cells);
+        # each invocation checks its own anti-vacuity cell/inter counts.
         run: |
-          ./tools/bd10_video_selfcheck_gate.sh
+          VSG_SIZE=256x256 VSG_PRESETS="-1 0 1 2 3 4 5" \
+            ./tools/bd10_video_selfcheck_gate.sh
+
+      - name: 10-bit video self-consistency (128x128, presets -1..5) — port recon == aomdec, 8 frames
+        if: ${{ !cancelled() && matrix.shard == 4 }}
+        working-directory: rust
+        env:
+          AOMDEC: ${{ github.workspace }}/aom-build/aomdec
+        run: |
           VSG_SIZE=128x128 VSG_PRESETS="-1 0 1 2 3 4 5" \
             ./tools/bd10_video_selfcheck_gate.sh
 
+      - name: 10-bit video self-consistency (256x256, presets 6..13) — port recon == aomdec, 8 frames
+        if: ${{ !cancelled() && matrix.shard == 5 }}
+        working-directory: rust
+        env:
+          AOMDEC: ${{ github.workspace }}/aom-build/aomdec
+        run: |
+          VSG_SIZE=256x256 VSG_PRESETS="6 7 8 9 10 11 12 13" \
+            ./tools/bd10_video_selfcheck_gate.sh
+
       - name: mono inter, qp0 inter and film grain — port recon == decoder
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 5 }}
         working-directory: rust
         env:
           AOMDEC: ${{ github.workspace }}/aom-build/aomdec
@@ -768,7 +781,7 @@ jobs:
           python3 tools/film_grain_gate.py target/film_grain_gate
 
       - name: 8-bit identity — EVERY preset 0..13, full qp range, 4 content classes
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+        if: ${{ !cancelled() && matrix.shard == 6 }}
         working-directory: rust
         # THE gate this repo went without. `identity_matrix.sh` is a scoreboard
         # that exits 0 whatever the tally AND was never in this workflow, so
@@ -787,7 +800,7 @@ jobs:
           ./tools/identity_full_8bit.sh target/identity_full_8bit_ci.tsv
 
       - name: screen-content palette identity (bd8 AND bd10)
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # The ONLY gate that reaches the palette path: every other synthetic
         # content is photographic, so the screen-content detector never arms and
@@ -799,7 +812,7 @@ jobs:
           ./tools/screen_palette_bd_gate.sh
 
       - name: screen IntraBC byte gate — gb82-sc x presets 0..4 x qp (152 cells)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # THE GATE THAT GUARDED A BAND NOTHING IN CI TOUCHED. Three real
         # bitstream defects closed the gb82-sc IntraBC band on 2026-09-05
@@ -823,7 +836,7 @@ jobs:
         run: RS_AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/screen_ibc_byte_gate.sh
 
       - name: screen-content luma palette byte gate — gb82-sc x preset 6 (50 cells)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # The real-screenshot twin of `screen_palette_bd_gate.sh` above: that
         # one is SYNTHETIC and this one is the gb82-sc corpus, which is where
@@ -834,7 +847,7 @@ jobs:
         run: ./tools/screen_palette_gate.sh
 
       - name: bd10 screen panic-freedom + decodability (gb82-sc, 60 cells)
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # PANIC ON THE PUBLIC API, on real screen content at 10 bits: the bd10
         # leaf funnel does not port the luma palette search, and a surviving
@@ -858,7 +871,7 @@ jobs:
           ./tools/partial_sb_gate.sh
 
       - name: bd10 partial-SB identity (10-bit at non-64-aligned dims)
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 3 }}
         working-directory: rust
         # 157 cells across BOTH bd10 level producers (preset <= 8 full-RD
         # funnel, preset >= 9 level-only re-encode post-pass). Until 2026-08-04
@@ -917,7 +930,7 @@ jobs:
             ./tools/imazen26_gate.sh
 
       - name: Alignment / stride gate (true-vs-aligned x stride x bit depth)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # The axis every other gate misses. `recon_parity` (432) and
         # `decode_gate_grid` (120) are entirely 64-ALIGNED SQUARES;
@@ -944,7 +957,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/alignment_gate.sh
 
       - name: tile identity — rows AND columns (8-bit)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 3 }}
         working-directory: rust
         # 29 cells across TileRowsLog2 x TileColsLog2 on divisible and ragged
         # SB grids, each asserting the C oracle's bytes actually CHANGED under
@@ -955,7 +968,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/tile_gate.sh
 
       - name: SB128 identity — allintra M0/M1 above 240p (8-bit)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # 22 cells. Each asserts the oracle really emitted a 128px superblock,
         # so a mis-sized cell fails loudly instead of silently testing SB64.
@@ -967,7 +980,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/sb128_gate.sh
 
       - name: arbitrary-size robustness — panic-free + decodable
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # 128 cells (gradient AND screen) x arbitrary/odd/partial/sub-64 dims.
         # This is the gate that must catch a crash on the public API. It ran
@@ -979,7 +992,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/arbitrary_size_robustness.sh
 
       - name: feature-combination identity — SB128 x tiles, bd10 x tiles (8-bit + 10-bit)
-        if: ${{ !cancelled() && matrix.shard == 4 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # Issue #8 item 7 (the corpus-free gates belong in CI). The gate's
         # third axis (real content x tiles) needs BOTH the CID22 and gb82-sc
@@ -997,7 +1010,7 @@ jobs:
             ./tools/coverage_combos_gate.sh
 
       - name: coded-lossless identity + lossless decode (QP 0, issue #5)
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # Two oracles per cell: byte-identity to C at qp 0 AND the reference
         # decoder's output == the source planes (the property the CodedLossless
@@ -1034,7 +1047,7 @@ jobs:
             ./tools/lossless_gate.sh
 
       - name: IFS join — the port MDS3 interpolation-filter search against C
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         # 96 cells, 26 s measured. This gate had never been wired because it
         # failed 96/96 with PROBE_NOT_INERT: it called tools/ctrace-linux/run.sh
@@ -1062,7 +1075,7 @@ jobs:
         run: VKM_PRESETS="0 2 3 4 5 6 7 8 9 10 11 12 13" ./tools/video_key_matrix.sh
 
       - name: research preset -1 identity (8-bit AND 10-bit, partial-SB + screen)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 7 }}
         working-directory: rust
         # ENCODER-POLICY-GOAL.md section 3 requires proving -1 parity across
         # quality levels, content classes, native 8/10-bit input and boundaries,
@@ -1079,7 +1092,7 @@ jobs:
         run: ./tools/research_matrix.sh
 
       - name: superres identity + conformance (chunk B.3)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 6 }}
         working-directory: rust
         # Byte-parity vs C at SUPERRES_FIXED + decodability at the UPSCALED
         # size under the reference decoder (the upscale is normative).
@@ -1087,7 +1100,7 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/superres_gate.sh
 
       - name: superres bd10 identity + conformance + recon
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 6 }}
         working-directory: rust
         # The 10-bit arm: u16 source downscale (C's pack->highbd_resize->
         # unpack order) + byte-parity + decode + last_recon10_final ==
@@ -1096,13 +1109,13 @@ jobs:
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/superres_bd10_gate.sh
 
       - name: Recon parity (encoder recon == aomdec output, byte-exact)
-        if: ${{ !cancelled() && matrix.shard == 5 }}
+        if: ${{ !cancelled() && matrix.shard == 8 }}
         working-directory: rust
         run: |
           AOMDEC="$GITHUB_WORKSPACE/aom-build/aomdec" ./tools/recon_parity.sh
 
       - name: Variance-boost delta-q recon parity (mainline, tune IQ)
-        if: ${{ !cancelled() && matrix.shard == 3 }}
+        if: ${{ !cancelled() && matrix.shard == 4 }}
         working-directory: rust
         # The default recon-parity matrix never signals per-SB delta-q
         # (tune PSNR => enable_variance_boost false), so it cannot see a
@@ -1276,6 +1289,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          cache-on-failure: true
       - name: Install toolchain deps (the cref dev-dependency builds C)
         run: sudo apt-get update && sudo apt-get install -y cmake nasm
       - name: cargo fmt --check
@@ -1437,6 +1451,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          cache-on-failure: true
       - name: Build every product crate (no C toolchain, cref excluded)
         working-directory: rust
         run: cargo build --workspace --exclude zenav1-svt-cref
@@ -1466,6 +1481,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          cache-on-failure: true
       - uses: taiki-e/install-action@v2
         with:
           tool: cross
