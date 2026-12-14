@@ -54,6 +54,9 @@ def _join_shell_continuations(script: str) -> list[str]:
     lines: list[str] = []
     buf: list[str] = []
     for raw in script.splitlines():
+        if not buf and raw.lstrip().startswith("#"):
+            lines.append(raw)
+            continue
         stripped = raw.rstrip()
         if stripped.endswith("\\"):
             buf.append(stripped[:-1])
@@ -73,7 +76,7 @@ def _extract_bd10_invocations(
 ) -> list[tuple[str, list[int]]]:
     """Return [(VSG_SIZE, [presets...])] for each bd10_video_selfcheck_gate.sh call in step."""
     run_script = step.get("run")
-    if not isinstance(run_script, str):
+    if not isinstance(run_script, str) or BD10_GATE_NAME not in run_script:
         return []
     step_env: dict[str, str] = {}
     for mapping in (workflow_env, job_env, step.get("env")):
@@ -91,77 +94,82 @@ def _extract_bd10_invocations(
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         tokens = list(lexer)
-        if any(BD10_GATE_NAME in t for t in tokens):
-            bad_toks = [t for t in tokens if t and set(t) <= set("();<>|&")]
-            if bad_toks:
-                raise ValueError(
-                    f"step {name!r}: compound shell token(s) {bad_toks!r} not allowed with {BD10_GATE_NAME} in {line!r}"
-                )
-        seg_start = 0
-        for idx, tok in enumerate([*tokens, ";"]):
-            if tok not in (";", "&&", "||", "|"):
-                continue
-            seg = tokens[seg_start:idx]
-            seg_start = idx + 1
-            if not seg:
-                continue
-            if seg[0] == "export":
-                for assign in seg[1:]:
-                    if BD10_GATE_NAME in assign:
-                        raise ValueError(
-                            f"step {name!r}: unexpected {BD10_GATE_NAME} in export {assign!r}"
-                        )
-                    if ENV_ASSIGN_RE.match(assign):
-                        k, _, v = assign.partition("=")
-                        step_env[k] = v
-                continue
-            cmd_idx = next(
-                (i for i, t in enumerate(seg) if not ENV_ASSIGN_RE.match(t)),
-                None,
+        if not tokens:
+            continue
+        bad_toks = [t for t in tokens if t and set(t) <= set("();<>|&")]
+        if bad_toks:
+            raise ValueError(
+                f"step {name!r}: compound shell token(s) {bad_toks!r} not allowed in {BD10_GATE_NAME} step: {line!r}"
             )
-            if cmd_idx is None:
-                for assign in seg:
-                    if BD10_GATE_NAME in assign:
-                        raise ValueError(
-                            f"step {name!r}: unexpected {BD10_GATE_NAME} in assignment {assign!r}"
-                        )
-                    k, _, v = assign.partition("=")
-                    if k == "VSG_FRAMES":
-                        bare_vsg_frames = v
-                continue
-            cmd = seg[cmd_idx]
-            if cmd == BD10_GATE_CMD:
-                if any(
-                    BD10_GATE_NAME in t for i, t in enumerate(seg) if i != cmd_idx
-                ):
-                    raise ValueError(
-                        f"step {name!r}: {BD10_GATE_NAME} appears in non-leading position in {seg!r}"
-                    )
-                env = dict(step_env)
-                for assign in seg[:cmd_idx]:
-                    k, _, v = assign.partition("=")
-                    env[k] = v
-                frames = env.get("VSG_FRAMES")
-                for label, val in (("VSG_FRAMES", frames), ("VSG_FRAMES", bare_vsg_frames)):
-                    if val is not None and val != "8":
-                        raise ValueError(
-                            f"step {name!r}: {label}={val!r} is not allowed (must be unset or '8')"
-                        )
-                size = env.get("VSG_SIZE", DEFAULT_VSG_SIZE)
-                presets_raw = env.get("VSG_PRESETS", DEFAULT_VSG_PRESETS)
-                try:
-                    presets = [int(p) for p in presets_raw.split()]
-                except ValueError as e:
-                    raise ValueError(
-                        f"step {name!r}: invalid VSG_PRESETS={presets_raw!r}: {e}"
-                    ) from e
-                if not presets:
-                    raise ValueError(f"step {name!r}: empty VSG_PRESETS")
-                out.append((size, presets))
-            elif any(BD10_GATE_NAME in t for t in seg):
+        if any("$(" in t or "`" in t for t in tokens):
+            raise ValueError(
+                f"step {name!r}: command substitution not allowed in {BD10_GATE_NAME} step: {line!r}"
+            )
+        if tokens[0] == "export":
+            if len(tokens) < 2 or any(not ENV_ASSIGN_RE.match(t) for t in tokens[1:]):
                 raise ValueError(
-                    f"step {name!r}: {BD10_GATE_NAME} must be leading command {BD10_GATE_CMD!r} (got {seg!r})"
+                    f"step {name!r}: invalid export in {BD10_GATE_NAME} step: {line!r}"
                 )
+            for assign in tokens[1:]:
+                if BD10_GATE_NAME in assign:
+                    raise ValueError(
+                        f"step {name!r}: unexpected {BD10_GATE_NAME} in export {assign!r}"
+                    )
+                k, _, v = assign.partition("=")
+                step_env[k] = v
+                if k == "VSG_FRAMES":
+                    bare_vsg_frames = v
+            continue
+        cmd_idx = next(
+            (i for i, t in enumerate(tokens) if not ENV_ASSIGN_RE.match(t)),
+            None,
+        )
+        if cmd_idx is None:
+            for assign in tokens:
+                if BD10_GATE_NAME in assign:
+                    raise ValueError(
+                        f"step {name!r}: unexpected {BD10_GATE_NAME} in assignment {assign!r}"
+                    )
+                k, _, v = assign.partition("=")
+                if k in step_env:
+                    step_env[k] = v
+                if k == "VSG_FRAMES":
+                    bare_vsg_frames = v
+            continue
+        cmd = tokens[cmd_idx]
+        if cmd != BD10_GATE_CMD or cmd_idx != len(tokens) - 1:
+            raise ValueError(
+                f"step {name!r}: only direct {BD10_GATE_CMD!r} or env assignments allowed in {BD10_GATE_NAME} step (got {tokens!r})"
+            )
+        env = dict(step_env)
+        for assign in tokens[:cmd_idx]:
+            if BD10_GATE_NAME in assign:
+                raise ValueError(
+                    f"step {name!r}: unexpected {BD10_GATE_NAME} in assignment {assign!r}"
+                )
+            k, _, v = assign.partition("=")
+            env[k] = v
+        frames = env.get("VSG_FRAMES")
+        for val in (frames, bare_vsg_frames):
+            if val is not None and val != "8":
+                raise ValueError(
+                    f"step {name!r}: VSG_FRAMES={val!r} is not allowed (must be unset or '8')"
+                )
+        size = env.get("VSG_SIZE", DEFAULT_VSG_SIZE)
+        presets_raw = env.get("VSG_PRESETS", DEFAULT_VSG_PRESETS)
+        try:
+            presets = [int(p) for p in presets_raw.split()]
+        except ValueError as e:
+            raise ValueError(
+                f"step {name!r}: invalid VSG_PRESETS={presets_raw!r}: {e}"
+            ) from e
+        if not presets:
+            raise ValueError(f"step {name!r}: empty VSG_PRESETS")
+        out.append((size, presets))
+    if not out:
+        raise ValueError(
+            f"step {name!r}: mentions {BD10_GATE_NAME} but has no direct invocation"
+        )
     return out
 
 
