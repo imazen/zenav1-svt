@@ -7,7 +7,7 @@ use super::*;
 /// `try_encode_frame_420` hands to `encode_frame_420_prepared`, which pads
 /// per frame at encode time. `u`/`v` are empty on the monochrome arm.
 #[derive(Clone)]
-pub(super) struct RaBufferedFrame {
+pub(crate) struct RaBufferedFrame {
     pub(super) y: Vec<u8>,
     pub(super) u: Vec<u8>,
     pub(super) v: Vec<u8>,
@@ -91,16 +91,16 @@ pub(super) struct FrameDecision {
 /// `encode_frame_impl` returns `Err` mid-window so a subsequent `try_flush` or
 /// `try_encode_frame_420` resumes the remaining pictures in decode order
 /// without dropping drained frames or already-emitted reference packets.
-pub(super) struct RaInFlightWindow {
+pub(crate) struct RaInFlightWindow {
     pub(super) frames: alloc::vec::Vec<RaBufferedFrame>,
     pub(super) pics: alloc::vec::Vec<Option<crate::port_picstruct::PicParams>>,
     pub(super) emit: alloc::vec::Vec<usize>,
-    pub(super) emit_pos: usize,
+    pub(crate) emit_pos: usize,
     pub(super) frames_tf: alloc::vec::Vec<crate::port_tf_driver::TfPicBufs>,
     pub(super) tpl_stage: Option<TplStageOut>,
     pub(super) pending_decision: Option<FrameDecision>,
     pub(super) tu_open: bool,
-    pub(super) emit_delayed_intra_first: bool,
+    pub(crate) emit_delayed_intra_first: bool,
 }
 
 /// In-loop filter policy for faster decoding.
@@ -218,17 +218,17 @@ pub struct EncodePipeline<'stop> {
     /// at TRUE dims (the encode pads per frame). Populated only while
     /// `pred_structure == RandomAccess`; emptied by
     /// [`Self::encode_ra_window`].
-    pub(super) ra_input: alloc::vec::Vec<RaBufferedFrame>,
+    pub(crate) ra_input: alloc::vec::Vec<RaBufferedFrame>,
     /// Packets already emitted by earlier committed windows (or completed
     /// pictures of an interrupted [`Self::ra_in_flight`] window), drained on
     /// the next successful [`Self::try_flush`] or [`Self::ra_try_release`].
-    pub(super) ra_pending_out: alloc::vec::Vec<u8>,
+    pub(crate) ra_pending_out: alloc::vec::Vec<u8>,
     /// Committed random-access window whose emission was interrupted mid-window.
-    pub(super) ra_in_flight: Option<RaInFlightWindow>,
+    pub(crate) ra_in_flight: Option<RaInFlightWindow>,
     /// Set when a random-access frame submission fails after committing state
     /// (so frame acceptance cannot be rolled back unambiguously). Subsequent
     /// RA submissions or `try_flush` return `EncodeError::UnsupportedConfig`.
-    pub(super) ra_poisoned: bool,
+    pub(crate) ra_poisoned: bool,
     /// The picture-analysis statistics `svt_aom_gathering_picture_statistics`
     /// produces per buffered input — region histograms and `avg_luma`,
     /// indexed exactly like `ra_input`. `None` per slot while `calc_hist` is
