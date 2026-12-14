@@ -351,7 +351,18 @@ impl EncodePipeline<'_> {
         self.ra_display_next += 1;
         self.ra_input.push(frame);
         self.ra_stats.push(Some(alloc::boxed::Box::new(stats)));
-        self.ra_try_release()
+        let mut emitted_any = false;
+        match self.ra_try_release_tracked(&mut emitted_any) {
+            Ok(out) => Ok(out),
+            Err(e) => {
+                if !emitted_any {
+                    self.ra_input.pop();
+                    self.ra_stats.pop();
+                    self.ra_display_next -= 1;
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Fire every pending release whose window the newly pushed frame just
@@ -361,7 +372,16 @@ impl EncodePipeline<'_> {
     /// release fires the moment the intra is committed — but only once the
     /// INTRA's own `scd_delay` future entries are queued, since its
     /// detector turn runs in the same drain.
+    #[cfg(test)]
     pub(super) fn ra_try_release(&mut self) -> EncodeResult<Vec<u8>> {
+        let mut emitted_any = false;
+        self.ra_try_release_tracked(&mut emitted_any)
+    }
+
+    pub(super) fn ra_try_release_tracked(
+        &mut self,
+        emitted_any: &mut bool,
+    ) -> EncodeResult<Vec<u8>> {
         let mut out = alloc::vec::Vec::new();
         loop {
             let len = self.ra_input.len();
@@ -380,6 +400,7 @@ impl EncodePipeline<'_> {
                 break;
             }
             out.extend_from_slice(&self.encode_ra_window()?);
+            *emitted_any = true;
         }
         Ok(out)
     }
@@ -571,6 +592,7 @@ impl EncodePipeline<'_> {
         // The last input carries `end_of_sequence_flag` — C reads it in
         // `check_window_availability` (window never resolves past it) and
         // `svt_aom_is_delayed_intra` (a trailing intra is NOT delayed).
+        let prev_last_eos = self.ra_input.last().map(|f| f.is_eos);
         if let Some(last) = self.ra_input.last_mut() {
             last.is_eos = true;
         }
@@ -580,8 +602,23 @@ impl EncodePipeline<'_> {
         // (`pre_assignment_buffer_eos_flag`). Each `encode_ra_window` call
         // commits exactly one release and always makes progress.
         let mut out = alloc::vec::Vec::new();
+        let mut emitted_any = false;
         while !self.ra_input.is_empty() || self.delayed_intra.is_some() {
-            out.extend_from_slice(&self.encode_ra_window()?);
+            match self.encode_ra_window() {
+                Ok(bytes) => {
+                    out.extend_from_slice(&bytes);
+                    emitted_any = true;
+                }
+                Err(e) => {
+                    if !emitted_any
+                        && let (Some(last), Some(was_eos)) =
+                            (self.ra_input.last_mut(), prev_last_eos)
+                    {
+                        last.is_eos = was_eos;
+                    }
+                    return Err(e);
+                }
+            }
         }
         Ok(out)
     }
@@ -628,10 +665,32 @@ impl EncodePipeline<'_> {
             Some(kp) if kp < mg => (kp, true),
             _ => (mg.min(self.ra_input.len()), false),
         };
+        // Snapshot RA state before pre-emit mutations so a cancellation in
+        // `run_ra_picture_decision` or `run_tpl_stage` rolls back cleanly.
+        let saved_pd_ctx = self.pd_ctx.clone();
+        let saved_enc_pic = self.enc_pic;
+        let saved_mg_map = self.mg_map.clone();
+        let saved_mrp_ctrls = self.mrp_ctrls;
+        let saved_delayed_intra = self.delayed_intra.clone();
+        let saved_delayed_intra_metadata = self.delayed_intra_metadata.clone();
+        let saved_delayed_intra_out = self.delayed_intra_out.clone();
+
         // One display-order pass of detection + histogram carry for every
         // committed queue entry (`pd_process.c:5378-5386, 5449-5452`).
         self.ra_pump_release(n + usize::from(key_member));
-        let (mut pics, emit, frames_tf) = self.run_ra_picture_decision(n, key_member)?;
+        let (mut pics, emit, frames_tf) = match self.run_ra_picture_decision(n, key_member) {
+            Ok(res) => res,
+            Err(e) => {
+                self.pd_ctx = saved_pd_ctx;
+                self.enc_pic = saved_enc_pic;
+                self.mg_map = saved_mg_map;
+                self.mrp_ctrls = saved_mrp_ctrls;
+                self.delayed_intra = saved_delayed_intra;
+                self.delayed_intra_metadata = saved_delayed_intra_metadata;
+                self.delayed_intra_out = saved_delayed_intra_out;
+                return Err(e);
+            }
+        };
         #[cfg(feature = "std")]
         if crate::dbgenv::medbg() {
             std::eprintln!(
@@ -652,7 +711,36 @@ impl EncodePipeline<'_> {
         let m = n + usize::from(key_member);
         let mut frames: alloc::vec::Vec<RaBufferedFrame> = self.ra_input.drain(..m).collect();
         let stats_drained: alloc::vec::Vec<_> = self.ra_stats.drain(..m).collect();
-        if key_member && pics[n].as_ref().is_some_and(|p| p.is_delayed_intra) {
+        let pushed_delayed_intra =
+            key_member && pics[n].as_ref().is_some_and(|p| p.is_delayed_intra);
+        let tpl_len = if pushed_delayed_intra {
+            frames.len() - 1
+        } else {
+            frames.len()
+        };
+        // C `initial_rc_process` (src_ops): TPL runs between picture
+        // decision and the encode loop — `tpl_prep_info` + `tpl_mc_flow` +
+        // `generate_r0beta` per group base, producing each picture's `r0`,
+        // `tpl_beta` and `tpl_rdmult_scaling_factors` plus the open-loop ME
+        // results the encode then reuses. `None` on every configuration
+        // where C's `get_tpl` disables TPL.
+        let mut tpl_stage =
+            match self.run_tpl_stage(&frames[..tpl_len], &pics[..tpl_len], &emit, &frames_tf) {
+                Ok(stage) => stage,
+                Err(e) => {
+                    self.pd_ctx = saved_pd_ctx;
+                    self.enc_pic = saved_enc_pic;
+                    self.mg_map = saved_mg_map;
+                    self.mrp_ctrls = saved_mrp_ctrls;
+                    self.delayed_intra = saved_delayed_intra;
+                    self.delayed_intra_metadata = saved_delayed_intra_metadata;
+                    self.delayed_intra_out = saved_delayed_intra_out;
+                    self.ra_input.splice(0..0, frames);
+                    self.ra_stats.splice(0..0, stats_drained);
+                    return Err(e);
+                }
+            };
+        if pushed_delayed_intra {
             // `ctx->prev_delayed_intra = pcs` (`pd_process.c:5151-5154`): the
             // intra member's send is replaced by the hold — its TF window and
             // packet run inside the NEXT release's `process_pics`.
@@ -671,13 +759,6 @@ impl EncodePipeline<'_> {
                     .expect("the intra's decision ran in the release"),
             });
         }
-        // C `initial_rc_process` (src_ops): TPL runs between picture
-        // decision and the encode loop — `tpl_prep_info` + `tpl_mc_flow` +
-        // `generate_r0beta` per group base, producing each picture's `r0`,
-        // `tpl_beta` and `tpl_rdmult_scaling_factors` plus the open-loop ME
-        // results the encode then reuses. `None` on every configuration
-        // where C's `get_tpl` disables TPL.
-        let mut tpl_stage = self.run_tpl_stage(&frames, &pics, &emit, &frames_tf)?;
         self.delayed_intra_tpl = tpl_stage.as_mut().and_then(|s| s.key.take());
         let mut out = alloc::vec::Vec::new();
         // `send_picture_out(ctx->prev_delayed_intra)` (`pd_process.c:5129`):

@@ -6,6 +6,7 @@ use super::*;
 /// chroma `⌈true_width/2⌉ × ⌈true_height/2⌉` for 4:2:0) — the same contract
 /// `try_encode_frame_420` hands to `encode_frame_420_prepared`, which pads
 /// per frame at encode time. `u`/`v` are empty on the monochrome arm.
+#[derive(Clone)]
 pub(super) struct RaBufferedFrame {
     pub(super) y: Vec<u8>,
     pub(super) u: Vec<u8>,
@@ -33,6 +34,7 @@ pub(super) struct RaBufferedFrame {
 /// slots come from the pictures that follow it (`pd_process.c:3979-3995`).
 /// Its packet lands ahead of that next release's — the release ordering C
 /// produces at `pd_process.c:5129-5131`.
+#[derive(Clone)]
 pub(super) struct DelayedIntra {
     pub(super) frame: RaBufferedFrame,
     /// `gather_tf_stats` for this frame — the centre histogram `calc_ahd`

@@ -23,7 +23,7 @@ and `zenav1-svt-dsp` are unchanged since `0.1.0` and remain at `0.1.0`).
   - Added grid-row stop polling inside screen-content detection (`sc_detect::derive_sc_with_stop` and `sc_detect::sc_aa_collect_counts_with_stop`), and forwarded the active stop token through random-access TPL screen detection (`run_tpl_stage`).
 
 ### Changed
-- Moved `almost-enough` `std` support (and `EncodePipeline::with_timeout`) behind the `zenav1-svt-encoder/std` feature (`almost-enough` defaults to `alloc`).
+- Set `default-features = false, features = ["alloc"]` on `almost-enough` in `rust/Cargo.toml` (`[workspace.dependencies]`, overriding its upstream `std` default), while `zenav1-svt-encoder/std` (and `zenav1-svt`) enable `almost-enough/std` and gate `EncodePipeline::with_timeout`.
 - Rebalanced `.github/workflows/rust-gates.yml` across 8 shards with PR run cancellation and hardened `rust/tools/ci_shard_check.py`.
 
 ## [0.1.0] - 2026-12-10
