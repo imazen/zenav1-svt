@@ -1124,4 +1124,12 @@ fn random_access_tpl_screen_detection_cancels_cleanly() {
         flush_err.error(),
         EncodeError::UnsupportedConfig(_)
     ));
+    let mut pipe_d = pipe_d.with_pred_structure(PredStructure::LowDelay);
+    let low_delay_err = pipe_d
+        .try_encode_frame_420(&frames_y[trigger_idx], &uv, &uv, w)
+        .expect_err("poisoned RA pipeline must remain rejected even after switching to LowDelay");
+    assert!(matches!(
+        low_delay_err.error(),
+        EncodeError::UnsupportedConfig(_)
+    ));
 }

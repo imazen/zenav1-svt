@@ -308,17 +308,23 @@ impl EncodePipeline<'_> {
     /// until then. A key frame (intra-period boundary) drains the partial
     /// window FIRST, then codes itself through the ordinary sequential path,
     /// exactly like C's `pre_assignment_buffer_idr_count` release.
+    /// Ensure an earlier post-commit RA submission failure has not poisoned the pipeline.
+    pub(super) fn check_not_ra_poisoned(&self) -> EncodeResult<()> {
+        if self.ra_poisoned {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline",
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) fn try_encode_frame_420_ra(
         &mut self,
         y: &[u8],
         y_stride: usize,
         chroma: StridedChroma<'_>,
     ) -> EncodeResult<Vec<u8>> {
-        if self.ra_poisoned {
-            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline",
-            )));
-        }
+        self.check_not_ra_poisoned()?;
         if let Some(why) = self.ra_config_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
@@ -617,11 +623,7 @@ impl EncodePipeline<'_> {
     /// submission failed post-commit, `try_flush` returns
     /// [`EncodeError::UnsupportedConfig`].
     pub fn try_flush(&mut self) -> EncodeResult<Vec<u8>> {
-        if self.ra_poisoned {
-            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline",
-            )));
-        }
+        self.check_not_ra_poisoned()?;
         if self.pred_structure != crate::port_picstruct::PredStructure::RandomAccess
             || (self.ra_in_flight.is_none()
                 && self.ra_input.is_empty()
