@@ -66,12 +66,21 @@ def _join_shell_continuations(script: str) -> list[str]:
     return lines
 
 
-def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
+def _extract_bd10_invocations(
+    step: dict,
+    workflow_env: dict | None = None,
+    job_env: dict | None = None,
+) -> list[tuple[str, list[int]]]:
     """Return [(VSG_SIZE, [presets...])] for each bd10_video_selfcheck_gate.sh call in step."""
     run_script = step.get("run")
     if not isinstance(run_script, str):
         return []
-    step_env = {str(k): str(v) for k, v in (step.get("env") or {}).items()}
+    step_env: dict[str, str] = {}
+    for mapping in (workflow_env, job_env, step.get("env")):
+        if mapping:
+            step_env.update(
+                {str(k): "" if v is None else str(v) for k, v in mapping.items()}
+            )
     name = step.get("name") or step.get("uses") or "<unnamed>"
     out: list[tuple[str, list[int]]] = []
     bare_vsg_frames: str | None = None
@@ -79,9 +88,15 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         tokens = list(lexer)
+        if any(BD10_GATE_NAME in t for t in tokens):
+            bad_toks = [t for t in tokens if t and set(t) <= set("();<>|&")]
+            if bad_toks:
+                raise ValueError(
+                    f"step {name!r}: compound shell token(s) {bad_toks!r} not allowed with {BD10_GATE_NAME} in {line!r}"
+                )
         seg_start = 0
         for idx, tok in enumerate([*tokens, ";"]):
             if tok not in (";", "&&", "||", "|"):
@@ -150,14 +165,20 @@ def _extract_bd10_invocations(step: dict) -> list[tuple[str, list[int]]]:
     return out
 
 
-def check_bd10_video_selfcheck_split(steps: list[dict]) -> bool:
+def check_bd10_video_selfcheck_split(
+    steps: list[dict],
+    workflow_env: dict | None = None,
+    job_env: dict | None = None,
+) -> bool:
     """Assert bd10_video_selfcheck_gate.sh steps form an exact partition of the 22-cell grid."""
     seen: dict[tuple[str, int], list[str]] = {}
     invocations = 0
     for s in steps:
         name = s.get("name") or s.get("uses") or "<unnamed>"
         try:
-            calls = _extract_bd10_invocations(s)
+            calls = _extract_bd10_invocations(
+                s, workflow_env=workflow_env, job_env=job_env
+            )
         except ValueError as e:
             print(f"ci_shard_check: {e}", file=sys.stderr)
             return False
@@ -260,7 +281,9 @@ def main() -> int:
               "an earlier red gate would silently skip them: " + ", ".join(no_cancel),
               file=sys.stderr)
         return 1
-    if not check_bd10_video_selfcheck_split(steps):
+    if not check_bd10_video_selfcheck_split(
+        steps, workflow_env=doc.get("env"), job_env=job.get("env")
+    ):
         return 1
     print(f"ci_shard_check: OK — {len(gates)} gate steps partitioned across "
           f"shards {shards}: " + ", ".join(f"{n}:{len(owned[n])}" for n in shards))
