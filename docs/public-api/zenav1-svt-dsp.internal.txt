@@ -9,14 +9,26 @@
 
 ## summary
 #
-#   inherent methods                           20
-#   trait roster entries (type × trait)        51
+#   pub modules                                 1
+#   pub types (struct/enum/trait/alias)         1
+#   free functions                              5
+#   inherent methods                           22
+#   struct fields                               5
+#   trait roster entries (type × trait)        53
+#   auto-trait-complete types                   1
 #
 # per-module pub lines:
-#   svtav1_dsp                       20
+#   svtav1_dsp                       34
 
-## items (20 lines)
+## items (34 lines)
 
+pub fn svtav1_dsp::bench::BenchResult::clone(&self) -> Self
+pub fn svtav1_dsp::bench::BenchResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn svtav1_dsp::bench::bench_fwd_txfm_throughput() -> alloc::vec::Vec<svtav1_dsp::bench::BenchResult>
+pub fn svtav1_dsp::bench::bench_sad_throughput() -> alloc::vec::Vec<svtav1_dsp::bench::BenchResult>
+pub fn svtav1_dsp::bench::generate_test_image(usize, usize, u8) -> alloc::vec::Vec<u8>
+pub fn svtav1_dsp::bench::generate_test_image_pair(usize, usize, i32, i32) -> (alloc::vec::Vec<u8>, alloc::vec::Vec<u8>)
+pub fn svtav1_dsp::bench::print_bench_results(&[svtav1_dsp::bench::BenchResult])
 pub fn svtav1_dsp::fwd_txfm_pf::Txfm2dFlipCfg::assert_fields_are_eq(&self)
 pub fn svtav1_dsp::loop_filter::LfThresh::assert_fields_are_eq(&self)
 pub fn svtav1_dsp::pic_operators::FullDistortion::assert_fields_are_eq(&self)
@@ -37,9 +49,17 @@ pub fn svtav1_dsp::restoration::RestUnitParams::assert_fields_are_eq(&self)
 pub fn svtav1_dsp::restoration::WienerInfo::assert_fields_are_eq(&self)
 pub fn svtav1_dsp::superres::TileColPad::assert_fields_are_eq(&self)
 pub fn svtav1_dsp::txfm_dispatch::InvReconError::assert_fields_are_eq(&self)
+pub mod svtav1_dsp::bench
+pub struct svtav1_dsp::bench::BenchResult
+pub svtav1_dsp::bench::BenchResult::iterations: u64
+pub svtav1_dsp::bench::BenchResult::mpix_per_sec: core::option::Option<f64>
+pub svtav1_dsp::bench::BenchResult::name: alloc::string::String
+pub svtav1_dsp::bench::BenchResult::ns_per_iter: u64
+pub svtav1_dsp::bench::BenchResult::total_ns: u64
 
-## trait impls (51 types)
+## trait impls (52 types)
 
+svtav1_dsp::bench::BenchResult: Clone, Debug
 svtav1_dsp::fwd_txfm_pf::HandleTransform: TrivialClone
 svtav1_dsp::fwd_txfm_pf::TxCoeffShape: TrivialClone
 svtav1_dsp::fwd_txfm_pf::Txfm2dFlipCfg: TrivialClone
@@ -91,3 +111,7 @@ svtav1_dsp::restoration::TileLimits: TrivialClone
 svtav1_dsp::restoration::WienerInfo: TrivialClone
 svtav1_dsp::superres::TileColPad: TrivialClone
 svtav1_dsp::txfm_dispatch::InvReconError: TrivialClone
+
+## auto traits
+
+1 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

@@ -66,7 +66,7 @@ fn denoiser_source_replacement_and_reference_grain_are_live() {
             s.clone()
         };
         let mut expected = pipeline(8);
-        expected.film_grain = expected.film_grain.with_table(params.clone());
+        expected.film_grain = expected.film_grain.with_supplied_table(params.clone());
         let expected_bytes = encode(&mut expected, &expected_input);
         assert_eq!(bytes, expected_bytes, "source replacement apply={apply}");
         assert_eq!(actual.last_recon, expected.last_recon);
@@ -85,12 +85,12 @@ fn table_precedence_preserves_seed_and_skips_denoising() {
     supplied.apply_grain = false;
     supplied.random_seed = 444;
     p.film_grain = FilmGrainConfig::denoise(50)
-        .with_table(supplied.clone())
+        .with_supplied_table(supplied.clone())
         .with_denoise_apply(true);
     #[cfg(feature = "__expert")]
     assert_eq!(p.film_grain.table(), Some(&supplied));
     let mut plain = pipeline(8);
-    plain.film_grain = plain.film_grain.with_table(supplied);
+    plain.film_grain = plain.film_grain.with_supplied_table(supplied);
     assert_eq!(encode(&mut p, &s), encode(&mut plain, &s));
     let params = p.grain_references[0].as_ref().unwrap();
     assert!(params.apply_grain);
@@ -149,7 +149,7 @@ fn native_ten_bit_denoising_preserves_low_bits() {
         .try_encode_frame_420_hbd(&s[0], &s[1], &s[2], 64)
         .unwrap();
     let mut expected = pipeline(10);
-    expected.film_grain = expected.film_grain.with_table(params);
+    expected.film_grain = expected.film_grain.with_supplied_table(params);
     let b = expected
         .try_encode_frame_420_hbd(&denoised[0], &denoised[1], &denoised[2], 64)
         .unwrap();
@@ -174,7 +174,7 @@ fn malformed_tables_are_rejected_before_frame_state_changes() {
     let mut p = pipeline(8);
     let mut invalid = table();
     invalid.num_y_points = 15;
-    p.film_grain = p.film_grain.with_table(invalid);
+    p.film_grain = p.film_grain.with_supplied_table(invalid);
     let s = source();
     assert!(p.try_encode_frame_420(&s[0], &s[1], &s[2], 64).is_err());
     assert_eq!(p.frame_count, 0);

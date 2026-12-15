@@ -156,6 +156,7 @@ impl SpeedConfig {
 /// Wiener/SGR level functions zero themselves at 8K and above). The allintra
 /// derivations take no resolution argument at all, so every still cell
 /// ignores it.
+#[doc(hidden)]
 pub fn seq_tools_for_preset(
     preset: i8,
     allintra: bool,
@@ -264,6 +265,7 @@ pub fn seq_tools_for_preset(
 /// So a video-mode KEY frame can carry C's real tool bits today. The
 /// per-block INTER syntax those bits gate is still unported, which is why
 /// `pipeline.rs` continues to refuse an actual inter frame.
+#[doc(hidden)]
 #[must_use]
 pub fn seq_tools_video(preset: i8, luma_pixels: usize) -> crate::entropy::obu::SeqTools {
     let res_class = crate::pd0::input_resolution_class(luma_pixels);

@@ -238,7 +238,7 @@ Add `zenav1-svt` to your `Cargo.toml` (enable `avif-container` for AVIF containe
 
 ```toml
 [dependencies]
-zenav1-svt = "0.1"
+zenav1-svt = "0.2"
 ```
 
 ```rust

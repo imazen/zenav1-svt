@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "zenav1-svt-dsp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Transforms, prediction, filtering — SIMD hot path for SVT-AV1 Rust port"
 edition.workspace = true
 rust-version.workspace = true

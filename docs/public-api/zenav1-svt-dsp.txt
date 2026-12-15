@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt-dsp.txt 1159 lines (supported surface) | zenav1-svt-dsp.features.txt 14 added (features: avx512,std) | zenav1-svt-dsp.internal.txt 71 lines (71 hidden + 0 excluded-feature)
+# files: zenav1-svt-dsp.txt 1153 lines (supported surface) | zenav1-svt-dsp.features.txt 0 added (features: avx512,std) | zenav1-svt-dsp.internal.txt 87 lines (94 hidden + 0 excluded-feature)
 # arch-unique surface: aarch64 7 | x86_64 7
 
 ## summary
@@ -14,7 +14,7 @@
 #   pub modules                                49
 #   pub types (struct/enum/trait/alias)        77
 #   pub consts/statics                        213
-#   free functions                            464
+#   free functions                            458
 #   inherent methods                           24
 #   struct fields                             210
 #   enum variants                              63
@@ -25,9 +25,9 @@
 #
 # per-module pub lines:
 #   (root)                            6
-#   svtav1_dsp                     1098
+#   svtav1_dsp                     1092
 
-## items (1087 lines)
+## items (1081 lines)
 
 pub mod svtav1_dsp
 pub mod svtav1_dsp::ac_bias
@@ -219,18 +219,12 @@ pub fn svtav1_dsp::hadamard::satd_4x4(&[u8], usize, &[u8], usize) -> u32
 pub fn svtav1_dsp::hadamard::satd_8x8(&[u8], usize, &[u8], usize) -> u32
 pub fn svtav1_dsp::hadamard::sum_abs_coeffs_wide(&[i32]) -> i64
 pub mod svtav1_dsp::hbd
-pub fn svtav1_dsp::hbd::ac_qlookup_10(u8) -> i16
-pub fn svtav1_dsp::hbd::ac_qlookup_12(u8) -> i16
-pub fn svtav1_dsp::hbd::ac_quant_qtx(i32, i32, u8) -> i16
 pub fn svtav1_dsp::hbd::cdef_filter_block_hbd(&mut [u16], usize, usize, &[u16], usize, i32, i32, i32, i32, i32, i32, i32, usize)
 pub fn svtav1_dsp::hbd::cfl_luma_subsampling_420_hbd(&[u16], usize, &mut [i16], usize, usize)
 pub fn svtav1_dsp::hbd::cfl_luma_subsampling_444_hbd(&[u16], usize, &mut [i16], usize, usize)
 pub fn svtav1_dsp::hbd::cfl_predict_hbd(&[i16], &[u16], usize, &mut [u16], usize, i32, u8, usize, usize)
 pub fn svtav1_dsp::hbd::check_range(i64, u8) -> i64
 pub fn svtav1_dsp::hbd::clip_pixel_highbd(i32, u8) -> u16
-pub fn svtav1_dsp::hbd::dc_qlookup_10(u8) -> i16
-pub fn svtav1_dsp::hbd::dc_qlookup_12(u8) -> i16
-pub fn svtav1_dsp::hbd::dc_quant_qtx(i32, i32, u8) -> i16
 pub fn svtav1_dsp::hbd::dr_predictor_edged_hbd(&mut [u16], usize, &[u16], &[u16], usize, bool, bool, usize, usize, i32, u8)
 pub fn svtav1_dsp::hbd::filter_intra_edge_corner_high(&mut [u16], &mut [u16], usize)
 pub fn svtav1_dsp::hbd::filter_intra_edge_high(&mut [u16], usize, usize, i32)

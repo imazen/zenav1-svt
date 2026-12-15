@@ -63,8 +63,14 @@ impl FilmGrainConfig {
     }
 
     /// Use a supplied AV1 grain model in place of grain estimation.
-    #[cfg(any(feature = "__expert", test))]
+    #[cfg(feature = "__expert")]
     pub fn with_table(mut self, table: FilmGrainParams) -> Self {
+        self.table = Some(table);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_supplied_table(mut self, table: FilmGrainParams) -> Self {
         self.table = Some(table);
         self
     }
@@ -102,6 +108,7 @@ impl FilmGrainConfig {
 }
 
 /// Validate the internal film-grain settings before encoding.
+#[doc(hidden)]
 pub fn validate_config(config: &FilmGrainConfig) -> Result<(), &'static str> {
     if config.denoise_strength > 50 {
         return Err("film grain denoise strength must be in 0..=50");
@@ -112,7 +119,7 @@ pub fn validate_config(config: &FilmGrainConfig) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn validate_parameters(p: &FilmGrainParams) -> Result<(), &'static str> {
+fn validate_parameters(p: &FilmGrainParams) -> Result<(), &'static str> {
     if p.num_y_points > 14 || p.num_cb_points > 10 || p.num_cr_points > 10 {
         return Err("film grain scaling point count exceeds the AV1 limit");
     }
@@ -146,7 +153,7 @@ pub fn validate_parameters(p: &FilmGrainParams) -> Result<(), &'static str> {
     Ok(())
 }
 /// C compares entire arrays, including inactive entries, and ignores the seed.
-pub fn parameters_equal(a: &FilmGrainParams, b: &FilmGrainParams) -> bool {
+pub(crate) fn parameters_equal(a: &FilmGrainParams, b: &FilmGrainParams) -> bool {
     let mut a = a.clone();
     let mut b = b.clone();
     a.random_seed = 0;

@@ -500,6 +500,7 @@ pub struct EncodePipeline<'stop> {
     pub last_recon10_final: Option<(Vec<u16>, Vec<u16>, Vec<u16>)>,
     /// CDEF evidence counters for the last encoded frame (non-vacuity
     /// reporting: how many pixels the signaled strengths actually touched).
+    #[doc(hidden)]
     pub last_cdef_stats: crate::cdef::CdefStats,
     /// The CDEF strength set 0 actually signaled in the last frame header
     /// (`cdef_damping` / `cdef_y_strength[0]` / `cdef_uv_strength[0]`),
@@ -508,6 +509,7 @@ pub struct EncodePipeline<'stop> {
     /// selected — the packed strengths are fixed-width header fields, so a
     /// wrong arm changes no byte COUNT and is invisible to a length or
     /// "streams differ" check.
+    #[doc(hidden)]
     pub last_cdef_signaled: Option<crate::cdef::CdefFrameParams>,
     /// Loop-restoration evidence for the last encoded frame: per-plane
     /// frame types (0 NONE / 1 WIENER) + the number of RUs that signaled

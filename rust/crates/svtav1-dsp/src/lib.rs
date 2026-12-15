@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod ac_bias;
 #[cfg(feature = "std")]
+#[doc(hidden)]
 pub mod bench;
 pub mod cdef;
 pub(crate) mod cfl_kernel;
