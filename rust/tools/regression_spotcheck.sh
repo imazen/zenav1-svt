@@ -1686,6 +1686,15 @@ bd10ReconEq() {
     failed+=("$label RECON!=DECODE ($(cmp -l "$W/rs.recon.f" "$W/rs.dec.f" | wc -l | tr -d ' ') of $nbytes bytes differ)")
   fi
 }
+# M9 IQ can select a palette leaf on native 10-bit input. The former
+# tree guard refused the frame before the level pass could use the source.
+palette_pass=$pass
+SVT_FORK_TUNE=3 SVTAV1_PACKTREE="$W/m9-palette.tree" \
+  bd10ReconEq "bd10-m9-iq-palette" screen 64 64 8 9
+if [ "$pass" -gt "$palette_pass" ] && ! grep -q ' pal=[1-9]' "$W/m9-palette.tree"; then
+  pass=$((pass-1)); fail=$((fail+1)); failed+=("bd10-m9-iq-palette no selected palette")
+fi
+
 # FORCED multi-tile at requested (0,0) — the product path (AvifEncoder never
 # requests tiles). sb_cols 65 > max_tile_width_sb 64 => 2 tile columns at
 # 0.27 MP.

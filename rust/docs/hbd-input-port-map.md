@@ -70,6 +70,13 @@ it was threaded too):
   turns the post-pass off after the fact, the encode returns
   `UnsupportedConfig` rather than emitting the quietly-truncated stream.
 
+The native re-encode now uses the committed 10-bit palette colors and
+index map for each luma transform. IntraBC still needs the full-RD path.
+A 10-bit 4:2:0 IQ replay recovered 418 distinct previously refused Imazen-26
+train operating points, with 63 additional quality aliases after
+de-duplicating the M9 wrapper speeds. Every recovered reconstruction
+matched libaom 3.15.3's decoded Y, U and V samples exactly.
+
 Gates: `crates/svtav1-encoder/tests/hbd_input_chunk1.rs` 5/5 — EQUIVALENCE
 (`widen(u8)` through the hbd entry == the u8 entry byte-for-byte, presets
 {6,9} × qp {8,32,55}, plus mono) and WITNESS (a source with non-zero low 2

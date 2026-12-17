@@ -485,114 +485,16 @@ pub(super) fn encode_partition_tree(
     }
 }
 
-/// Check the native luma re-encode envelope before mutating the tree.
-/// Lossy monochrome and high-preset color use depth-zero transforms. Lossless
-/// monochrome uses four raster 4x4 WHTs per 8x8 leaf, predicting each unit from
-/// native reconstructed neighbors. Color lossless uses the native full-RD
-/// funnel at every preset and does not need this post-pass.
+/// Check whether the committed tree can run through the native level pass.
 ///
-/// Directional prediction here requires the signaled edge filter to be off;
-/// palette and IntraBC need the full-RD funnel. An unsupported native-input
-/// tree is rejected by the caller's source-consumption check.
-// `coded_lossless` is only forwarded into the recursion today — the allow is
-// on the function because the param-level form does not reach this lint.
-#[allow(clippy::only_used_in_recursion)]
-pub(super) fn bd10_tree_supported(
-    tree: &crate::partition::PartitionTree,
-    edge_filter: bool,
-    // No leaf clause reads this any more: the depth-1 8x8 lossless special
-    // case it used to admit is subsumed by general `tx_depth` support
-    // (`bd10_reencode_leaf_txs`). Kept on the signature because the recursion
-    // passes it down and because a future clause that needs it should not have
-    // to re-thread it.
-    #[allow(unused_variables)] coded_lossless: bool,
-) -> bool {
+/// Palette prediction comes from the committed map. IntraBC still requires
+/// the full-RD funnel.
+pub(super) fn bd10_tree_supported(tree: &crate::partition::PartitionTree) -> bool {
     match tree {
-        crate::partition::PartitionTree::Leaf(d) => {
-            // Filter-intra IS ported (predict_filter_intra_hbd) and directional
-            // intra IS ported (dr_predict_hbd) — but the re-encode passes
-            // filt_type=0, valid only when the SH edge filter is off. So a
-            // directional leaf is in-envelope ONLY when !edge_filter; with
-            // edge_filter on this post-pass cannot encode the leaf (filt_type
-            // would need the live per-block smooth-neighbour derivation).
-            let directional = matches!(d.intra_mode, 3..=8)
-                || (matches!(d.intra_mode, 1 | 2) && d.angle_delta != 0);
-            // Chroma re-encode (task #94): the bd10 chroma pass predicts via
-            // predict_unit_hbd, which supports DC/V/H/SMOOTH/PAETH + directional
-            // (edge_filter off). UV_CFL_PRED (13) is NOT a predict_unit_hbd mode
-            // — it is handled separately in `bd10_reencode_chroma_node`, which
-            // rebuilds the CfL prediction from the 10-bit LUMA recon the luma
-            // pass just produced (`cfl_luma_subsampling_420_hbd` +
-            // `cfl_predict_hbd` on a DC base). That support MUST stay in
-            // lockstep with the search's `cfl_gate`: a leaf the search can pick
-            // but the post-pass rejects silently drops the WHOLE FRAME out of
-            // the re-encode, which is a far worse (invisible) failure than a
-            // visible mode divergence.
-            let uv_directional =
-                matches!(d.uv_mode, 3..=8) || (matches!(d.uv_mode, 1 | 2) && d.uv_angle_delta != 0);
-            let uv_ok = !uv_directional || !edge_filter;
-            // A palette or IntraBC leaf is NOT re-encodable by this post-pass:
-            // `bd10_reencode_node` predicts every leaf with
-            // `predict_unit_hbd(d.intra_mode, d.angle_delta, d.filter_intra)`
-            // and never consults `d.palette` / `d.ibc`, so it would code
-            // DC-based levels under palette syntax — a decoder desync, not a
-            // quality loss.
-            //
-            // The color post-pass runs only at preset >= 9, where `sc_detect`
-            // yields palette_level = 0 and intrabc_level = 0. Monochrome's
-            // legacy search does not inject these tools. Historically palette
-            // was also gated out of the bd10 funnel; that gate is gone now.
-            // Enforce
-            // it structurally instead: a leaf the post-pass cannot code drops
-            // the frame back to the u8 output, which is the same
-            // fall-back-don't-miscode contract every other clause here has.
-            let paletted = d.palette.is_some() || d.use_intrabc;
-            // `tx_depth > 0` IS supported now (`bd10_reencode_leaf_txs`), and
-            // it had to be: the transform-size search is on at preset 6, so a
-            // single depth-1 leaf in one superblock dropped a whole 10-bit
-            // VIDEO frame out of the re-encode.
-            // AN INTER LEAF codes no intra `y_mode` and no `uv_mode` at all
-            // (docs/INTER-ENCODE-PLAN.md §1x defects 2 and 6), so the two
-            // directional clauses above are about a mode it does not carry.
-            // What it needs instead is a motion mode the post-pass can rebuild:
-            // `predict_inter_leaf_hbd` handles SimpleTranslation and
-            // WarpedCausal, and OBMC is never injected.
-            //
-            // `edge_filter` NO LONGER REJECTS A DIRECTIONAL LEAF. The post-pass
-            // now derives `get_filt_type` per block from a neighbour mode grid
-            // (`Bd10ModeNeighbors`) instead of passing 0, so the condition the
-            // two clauses were guarding is gone. `directional` / `uv_directional`
-            // are kept as bindings because the ARGUMENT is what the next reader
-            // needs: it was never that directional prediction is unported, only
-            // that its `filt_type` input was faked.
-            let _ = (directional, uv_ok);
-            #[cfg(feature = "std")]
-            if crate::dbgenv::bd10_postpass() {
-                let ok = !paletted;
-                if !ok {
-                    eprintln!(
-                        "BD10_TREE reject {}x{} tx_depth={} palette={} ibc={} inter={}",
-                        d.width,
-                        d.height,
-                        d.tx_depth,
-                        d.palette.is_some(),
-                        d.use_intrabc,
-                        d.inter.is_some()
-                    );
-                }
-            }
-            // Every committed inter leaf is in-envelope here: a SUB-8 leaf's
-            // chroma covers the parent 8x8 and C stitches it from the covered
-            // cells' own MVs (`inter_chroma_4xn_pred`), which the post-pass
-            // rebuilds via `stamp_inter_mi_grid` +
-            // `predict_inter_chroma_sub8_hbd`; OBMC reads the same grid
-            // through `obmc_nb_spans` and the blend is applied in place over
-            // the leaf's own base translation (`apply_obmc_hbd_postpass`).
-            !paletted
+        crate::partition::PartitionTree::Leaf(decision) => !decision.use_intrabc,
+        crate::partition::PartitionTree::Split { children, .. } => {
+            children.iter().all(bd10_tree_supported)
         }
-        crate::partition::PartitionTree::Split { children, .. } => children
-            .iter()
-            .all(|c| bd10_tree_supported(c, edge_filter, coded_lossless)),
     }
 }
 
