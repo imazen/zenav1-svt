@@ -271,8 +271,8 @@ pub(super) fn eval_intra_chroma(
         // `best_uv_cost[mode]`, which needs the whole independent-uv
         // search at 10 bits, not just the CfL side. So it stays gated on
         // `bd10_rd.is_none()` below — at p0..p5 no bd10 leaf can be CfL,
-        // which keeps `bd10_tree_supported` (widened to admit CfL) in
-        // lockstep with what the search can actually produce.
+        // keeping the post-pass input in lockstep with what the search can
+        // actually produce.
         let cfl_gate = cfg.cfl_enabled && cfl_would_run && w <= 32 && h <= 32;
         if cfl_gate && cfl_uv_follows {
             // ---- cfl_prediction (product_coding_loop.c:3795) ----

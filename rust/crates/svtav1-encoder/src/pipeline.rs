@@ -690,6 +690,22 @@ impl<'stop> EncodePipeline<'stop> {
         let mut sc_derivation =
             self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset, &stop)?;
         crate::stop_check(&stop)?;
+        // AomScreenTools clamps only DETECTION to the preset band where the
+        // AA-aware detector is live. The tool ladders still belong to the
+        // caller's actual preset: using the clamped preset for both gave an
+        // M9 screen frame the M7 palette level, so the enhancement's
+        // `palette_level == 0 && intrabc_level == 0` precondition could never
+        // hold and `allow_intrabc` stayed 0 upstream of any search.
+        if self
+            .enhancements
+            .contains(crate::enhancements::ZenEnhancement::AomScreenTools)
+        {
+            sc_derivation = crate::sc_detect::derive_sc_classes(
+                sc_arm,
+                self.speed_config.preset,
+                sc_derivation.classes,
+            );
+        }
         // ZenEnhancement::AomScreenTools: libaom keeps palette and IntraBC
         // ENABLED whenever the detector says screen — the allintra ladders
         // switch them off by preset (palette at M8+, IntraBC at M5+). When
@@ -728,6 +744,17 @@ impl<'stop> EncodePipeline<'stop> {
         // that this stream still needs to signal.
         if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
             sc_derivation.allow_intrabc = false;
+        }
+        // AV1 does not signal `allow_intrabc` on a superres-scaled frame
+        // (spec 5.9.11: `UpscaledWidth == FrameWidth`; the copy would read
+        // the pre-upscale grid). Suppressing only the FH bit is not enough:
+        // the same flag also gates the tile syntax, the IBC search, and the
+        // LF/CDEF/LR param-block suppression. Drop the level before any of
+        // those consumers while leaving palette and the scaling itself live.
+        if self.superres_denom.is_some() && self.true_width != self.upscaled_width {
+            sc_derivation.intrabc_level = 0;
+            sc_derivation.allow_intrabc = false;
+            sc_derivation.allow_screen_content_tools = sc_derivation.palette_level != 0;
         }
         // Hoisted out of the walk: `&self` is borrowed across the pack loop, and
         // this is a frame-constant. One value for the header writer and the

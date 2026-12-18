@@ -38,8 +38,7 @@ pub(super) fn predict_inter_leaf_hbd_any(
         .and_then(|p| p.hbd.as_ref())
         .expect(
             "an inter leaf reached the bd10 re-encode with no 10-bit reference \
-             in the DPB; `bd10_tree_supported` is supposed to have refused the \
-             frame before this point",
+             in the DPB; the caller is required to supply the DPB's hbd twin",
         );
     if ic.ref_frame[1] > 0 {
         let hbd1 = inter_refs[ic.ref_frame[1].max(0) as usize]

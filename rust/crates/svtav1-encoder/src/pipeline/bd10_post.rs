@@ -169,8 +169,7 @@ impl EncodePipeline<'_> {
                 // the post-pass chroma walker is 4:2:0-shaped.
                 && !coded_lossless
                 && fmt != svtav1_types::chroma::ChromaFormat::Yuv444;
-            let bd10_postpass_runs = (!bd10_full_rd || bd10_allintra_encpass)
-                && all_trees.iter().all(bd10_tree_supported);
+            let bd10_postpass_runs = !bd10_full_rd || bd10_allintra_encpass;
             // `update_skip_ctx_dc_sign_ctx` for THIS arm — C gates the
             // per-TU `get_txb_ctx` derivation (and its RDOQ input) on it
             // (`rate_est_ctrls` at enc_mode_config.c:6428). `for_preset`
@@ -194,10 +193,9 @@ impl EncodePipeline<'_> {
             // has to answer and it is not otherwise observable from outside.
             #[cfg(feature = "std")]
             if crate::dbgenv::bd10_postpass() {
-                let unsupported = all_trees.iter().filter(|t| !bd10_tree_supported(t)).count();
                 eprintln!(
                     "BD10_POSTPASS runs={bd10_postpass_runs} \
-                     unsupported_sbs={unsupported}/{} edge_filter={bd10_edge_filter} reuse_y={encdec_luma_ready}",
+                     sbs={} edge_filter={bd10_edge_filter} reuse_y={encdec_luma_ready}",
                     all_trees.len()
                 );
             }
@@ -375,8 +373,7 @@ impl EncodePipeline<'_> {
                 // bd10 too — the luma pass above leaves chroma at the u8 MD
                 // decision, which diverges on content whose subsampled chroma
                 // carries a coded residual (e.g. `diag`). Gated identically
-                // (complete-SB + bd10_tree_supported, which rejects CfL /
-                // directional-uv-with-edge-filter). Flat-chroma content
+                // (same frame eligibility as the luma pass). Flat-chroma content
                 // (gradient/uniform) re-encodes to the same zero result, so bd8
                 // and the existing bd10 gate cells stay byte-unchanged. Chroma
                 // qindex == base_qindex in mainline (all FH chroma deltas 0),

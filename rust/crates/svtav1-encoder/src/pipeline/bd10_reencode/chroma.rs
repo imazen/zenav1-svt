@@ -82,9 +82,9 @@ pub(super) struct Bd10ChromaFrame<'a> {
 /// on the U and V planes: predict at bd10 (`predict_unit_hbd` on the running
 /// bd10 chroma recon), residual/tx/quant at bd10 (`tx_unit_hbd`, plane 1, the
 /// derived `uv_tx_type` + the bd10 chroma quant table), then OVERWRITE
-/// `chroma_dec` with the bd10 levels/eob. Gated to complete-SB, in-envelope
-/// trees (`bd10_tree_supported`, which now also rejects CfL / directional-uv-
-/// with-edge-filter); flat-chroma content (gradient/uniform) re-encodes to the
+/// `chroma_dec` with the bd10 levels/eob. It runs on the same frame
+/// eligibility as the luma pass; flat-chroma content (gradient/uniform)
+/// re-encodes to the
 /// SAME zero-coefficient result, so bd8 and the existing bd10 gate cells stay
 /// byte-unchanged. The stored u8 recon in `chroma_dec` is inert (the walk only
 /// copies it into the u8 chroma plane, which no `chroma_dec` block reads).
@@ -848,6 +848,23 @@ pub(super) fn bd10_reencode_chroma_node(
                 }
                 None => (None, None),
             };
+            // IntraBC is inter-class for chroma too: C resolves its reference
+            // picture to the CURRENT reconstruction (`coding_loop.c:1159-1168`).
+            // 4:2:0 scales the luma DV and half-pel components bilinear-
+            // interpolate the u16 chroma planes; whole-pel degenerates to copy.
+            let (ibc_u, ibc_v) = if d.use_intrabc {
+                let mut u = svtav1_types::try_vec![0u16; cw * ch]?;
+                let mut v = svtav1_types::try_vec![0u16; cw * ch]?;
+                crate::intrabc_pred::predict_intrabc_chroma(
+                    recon10_u, cstride, cx, cy, cw, ch, cframe_w, cframe_h, d.dv, &mut u,
+                );
+                crate::intrabc_pred::predict_intrabc_chroma(
+                    recon10_v, cstride, cx, cy, cw, ch, cframe_w, cframe_h, d.dv, &mut v,
+                );
+                (Some(u), Some(v))
+            } else {
+                (None, None)
+            };
             // `skip_mode` OR C's `md_skip_blk`: the funnel committed the
             // inter leaf all-zero, so the encode pass zeroes the chroma TUs
             // without quantizing (coding_loop.c:464).
@@ -892,6 +909,8 @@ pub(super) fn bd10_reencode_chroma_node(
                     u_ctx,
                     1,
                     if let Some(p) = inter_u.as_deref() {
+                        ChromaPred::Inter(p)
+                    } else if let Some(p) = ibc_u.as_deref() {
                         ChromaPred::Inter(p)
                     } else if let Some((ac, alpha_q3)) = cfl_u {
                         ChromaPred::Cfl {
@@ -944,6 +963,8 @@ pub(super) fn bd10_reencode_chroma_node(
                     2,
                     if let Some(p) = inter_v.as_deref() {
                         ChromaPred::Inter(p)
+                    } else if let Some(p) = ibc_v.as_deref() {
+                        ChromaPred::Inter(p)
                     } else if let Some((ac, alpha_q3)) = cfl_v {
                         ChromaPred::Cfl {
                             ac_luma_q3: ac,
@@ -966,8 +987,16 @@ pub(super) fn bd10_reencode_chroma_node(
                 y,
                 bw,
                 bh,
-                if d.inter.is_some() { 0 } else { d.intra_mode },
-                if d.inter.is_some() { 0 } else { d.uv_mode },
+                if d.inter.is_some() || d.use_intrabc {
+                    0
+                } else {
+                    d.intra_mode
+                },
+                if d.inter.is_some() || d.use_intrabc {
+                    0
+                } else {
+                    d.uv_mode
+                },
             );
         }
         Tr::Split {
