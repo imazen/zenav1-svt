@@ -378,7 +378,7 @@ pub(in super::super) fn bd10_reencode_chroma(
 /// walk's chroma coding (`write_chroma_txb`, `uv_tx_type`). The u8 recon is a
 /// sane truncation (`>> (bd-8)`) — it is inert (see `bd10_reencode_chroma`).
 #[allow(clippy::too_many_arguments)]
-/// How a chroma leaf's prediction is produced — the three arms are
+/// How a chroma leaf's prediction is produced — the arms are
 /// EXCLUSIVE in C, and the old `(uv_mode, uv_angle_delta, cfl, inter_pred)`
 /// parameter set let a caller silently pass both an intra mode and an
 /// `inter_pred`/`cfl` payload (the mode fields were then ignored).
@@ -396,6 +396,9 @@ enum ChromaPred<'a> {
     /// an inter block, so running one would price a mode the stream does
     /// not describe).
     Inter(&'a [u16]),
+    /// Current-frame copy. Its prediction is supplied like inter, but
+    /// coefficient RDO uses the intra class because the coded mode is DC.
+    IntraBc(&'a [u16]),
 }
 
 fn bd10_reencode_chroma_plane(
@@ -437,10 +440,8 @@ fn bd10_reencode_chroma_plane(
     crate::stop_check(cfg.stop)?;
     let mut pred = svtav1_types::try_vec![0u16; cw * ch]?;
     match pred_sel {
-        ChromaPred::Inter(p) => {
-            // An INTER leaf: the caller already motion-compensated this
-            // plane from the 10-bit reference. Everything below the
-            // prediction is shared.
+        ChromaPred::Inter(p) | ChromaPred::IntraBc(p) => {
+            // The caller already predicted this plane from a 10-bit reference.
             pred.copy_from_slice(&p[..cw * ch]);
         }
         ChromaPred::Intra { .. } | ChromaPred::Cfl { .. } => {
@@ -451,7 +452,7 @@ fn bd10_reencode_chroma_plane(
                 } => (uv_mode, uv_angle_delta),
                 // CFL: the DC base is predicted at UV_DC_PRED.
                 ChromaPred::Cfl { .. } => (0, 0),
-                ChromaPred::Inter(_) => unreachable!(),
+                ChromaPred::Inter(_) | ChromaPred::IntraBc(_) => unreachable!(),
             };
             crate::leaf_funnel::predict_unit_hbd(
                 recon10,
@@ -911,7 +912,7 @@ pub(super) fn bd10_reencode_chroma_node(
                     if let Some(p) = inter_u.as_deref() {
                         ChromaPred::Inter(p)
                     } else if let Some(p) = ibc_u.as_deref() {
-                        ChromaPred::Inter(p)
+                        ChromaPred::IntraBc(p)
                     } else if let Some((ac, alpha_q3)) = cfl_u {
                         ChromaPred::Cfl {
                             ac_luma_q3: ac,
@@ -964,7 +965,7 @@ pub(super) fn bd10_reencode_chroma_node(
                     if let Some(p) = inter_v.as_deref() {
                         ChromaPred::Inter(p)
                     } else if let Some(p) = ibc_v.as_deref() {
-                        ChromaPred::Inter(p)
+                        ChromaPred::IntraBc(p)
                     } else if let Some((ac, alpha_q3)) = cfl_v {
                         ChromaPred::Cfl {
                             ac_luma_q3: ac,

@@ -737,21 +737,16 @@ impl<'stop> EncodePipeline<'stop> {
             sc_derivation.allow_screen_content_tools =
                 sc_derivation.palette_level != 0 || sc_derivation.allow_intrabc;
         }
-        // 4:4:4 staged bring-up: IntraBC chroma prediction is not ported
-        // (the IBC search is funnel-only and the funnel is 4:2:0-gated), so
-        // the frame must NOT advertise the tool — `allow_intrabc=1` would
-        // also suppress the LF/CDEF/LR FH param blocks (spec 5.9.11/19/20)
-        // that this stream still needs to signal.
-        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
-            sc_derivation.allow_intrabc = false;
-        }
+        // The current IntraBC search is 4:2:0-only.
+        let intrabc_chroma_unavailable = fmt == svtav1_types::chroma::ChromaFormat::Yuv444;
         // AV1 does not signal `allow_intrabc` on a superres-scaled frame
         // (spec 5.9.11: `UpscaledWidth == FrameWidth`; the copy would read
         // the pre-upscale grid). Suppressing only the FH bit is not enough:
         // the same flag also gates the tile syntax, the IBC search, and the
         // LF/CDEF/LR param-block suppression. Drop the level before any of
         // those consumers while leaving palette and the scaling itself live.
-        if self.superres_denom.is_some() && self.true_width != self.upscaled_width {
+        let scaled = self.superres_denom.is_some() && self.true_width != self.upscaled_width;
+        if intrabc_chroma_unavailable || scaled {
             sc_derivation.intrabc_level = 0;
             sc_derivation.allow_intrabc = false;
             sc_derivation.allow_screen_content_tools = sc_derivation.palette_level != 0;
