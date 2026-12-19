@@ -2,9 +2,9 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
+**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
-refusals, **9** name a configuration C v4.3.1 actually encodes — the
+refusals, **8** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
 `[C: ...]` marker at all.
 
@@ -42,7 +42,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 |---|---|---|
 | `crates/svtav1-encoder/src/pipeline.rs` | Mainline rejects; Ratchet accepts 4:4:4 at sb_size 64 | ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames and native 10-bit Ratchet stills (hbd_mds != 0, preset <= 8 or coded-lossless) at sb_size 64 without superres: unported 10-bit 444 routes and chroma superres remain refused (IntraBC is disabled by derivation on 4:4:4; Ratchet C forces sb_size 64 for 4:4:4 at enc_handle.c:4220-4222) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) inter frames are not implemented outside 8-bit 4:2:0: the 10-bit path mis-predicts intra per-block vs the decoder's per-TXB rule and the monochrome / 4:4:4 arms have no inter WHT residual path — use QP >= 1 |
-| `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) with 10-bit 4:2:0 and hbd_mds=0 is not implemented; use native mode decision (hbd_mds=-1, 1, or 2) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) with superres is not implemented (the frame is not AllLossless at the upscaled size) — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | global motion is not implemented for this frame: C's svt_aom_global_motion_estimation would search (global_me.c:190), and this port could not run the search — the picture-analysis reference for a (list, ref) slot the search needs is missing, or the derived downsample level is not GM_FULL (crate::port_global_me::GmSearchError) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | tune 5 (VMAF) on 10-bit random-access inputs is not implemented (unsharp preprocessing targets 8-bit luma only) |

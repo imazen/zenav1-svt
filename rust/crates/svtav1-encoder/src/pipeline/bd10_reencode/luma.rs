@@ -360,6 +360,26 @@ pub(in super::super) fn bd10_reencode_node(
                     tile: tile_mi,
                 };
                 let mut local = [0u16; 64];
+                // Inter-class and palette predictors are block-wide: unlike
+                // ordinary intra, neither reads the reconstructed low-numbered
+                // txbs inside this leaf. Build the whole 8x8 predictor once,
+                // then slice each 4x4 WHT unit out of it. IntraBC is the
+                // current-reconstruction copy; palette is the committed color
+                // substitution map. Ordinary intra keeps the decoder's per-TXB
+                // feedback through `local` below.
+                let block_pred: Option<[u16; 64]> = if d.use_intrabc {
+                    let mut pred = [0u16; 64];
+                    crate::intrabc_pred::predict_intrabc_luma(
+                        recon10, stride, x, y, bw, bh, d.dv, &mut pred,
+                    );
+                    Some(pred)
+                } else if let Some((colors, indices)) = d.palette.as_ref() {
+                    let mut pred = [0u16; 64];
+                    palette_prediction(&mut pred, bw, bw, 0, colors, indices);
+                    Some(pred)
+                } else {
+                    None
+                };
                 d.eob = 0;
                 d.qcoeffs.clear();
                 d.txb_qcoeffs.clear();
@@ -372,27 +392,35 @@ pub(in super::super) fn bd10_reencode_node(
                     crate::stop_check(stop)?;
                     let (dx, dy) = ((tx & 1) * 4, (tx >> 1) * 4);
                     let mut pred = [0u16; 16];
-                    crate::leaf_funnel::predict_unit_overlay_hbd(
-                        recon10,
-                        stride,
-                        x,
-                        y,
-                        &local,
-                        bw,
-                        bh,
-                        dx,
-                        dy,
-                        4,
-                        4,
-                        d.intra_mode,
-                        d.angle_delta,
-                        d.filter_intra_mode,
-                        &geom,
-                        edge_filter,
-                        mode_neighbors.filt_type_y(x, y),
-                        &mut pred,
-                        bd,
-                    );
+                    if let Some(block_pred) = block_pred.as_ref() {
+                        for r in 0..4 {
+                            pred[r * 4..(r + 1) * 4].copy_from_slice(
+                                &block_pred[(dy + r) * 8 + dx..(dy + r) * 8 + dx + 4],
+                            );
+                        }
+                    } else {
+                        crate::leaf_funnel::predict_unit_overlay_hbd(
+                            recon10,
+                            stride,
+                            x,
+                            y,
+                            &local,
+                            bw,
+                            bh,
+                            dx,
+                            dy,
+                            4,
+                            4,
+                            d.intra_mode,
+                            d.angle_delta,
+                            d.filter_intra_mode,
+                            &geom,
+                            edge_filter,
+                            mode_neighbors.filt_type_y(x, y),
+                            &mut pred,
+                            bd,
+                        );
+                    }
                     let (tsc, dsc) = if real_coeff_ctx {
                         coeff_neighbors.contexts(x + dx, y + dy, 4, 4, bw, bh, 0)
                     } else {
@@ -444,7 +472,17 @@ pub(in super::super) fn bd10_reencode_node(
                     recon10[(y + r) * stride + x..(y + r) * stride + x + 8]
                         .copy_from_slice(&local[r * 8..r * 8 + 8]);
                 }
-                mode_neighbors.record(x, y, bw, bh, d.intra_mode, d.uv_mode);
+                // IntraBC is inter-class in the decoder's neighbor inference.
+                // As in the lossy arm below, stamp non-smooth DC rather than
+                // the search-time intra mode carried by the selected block.
+                mode_neighbors.record(
+                    x,
+                    y,
+                    bw,
+                    bh,
+                    if d.use_intrabc { 0 } else { d.intra_mode },
+                    if d.use_intrabc { 0 } else { d.uv_mode },
+                );
                 return Ok(());
             }
             if d.tx_depth > 0 {

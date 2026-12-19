@@ -958,6 +958,9 @@ losslessIbc "qp0-screen-copy-p4" screencopy 512 128 0 4
 # produced wrong pixels (2699 B vs C 4527 B). Native lossless now uses four
 # 4x4 WHTs with per-transform prediction at all presets.
 nativeLossless "native-qp0-gradient-p9" gradient 64 64 0 9
+# hbd_mds=0 uses the same 8-bit mode-decision path in C and Rust; the
+# re-encode must stay byte-identical as well as decoder/source-exact.
+SVT_FORK_HBD_MDS=0 nativeLossless "native-qp0-forced-mds0-p9" gradient 64 64 0 9
 # Palette MDS0 accidentally used the u8 lambda, admitting the wrong candidates:
 # screen64 p4 was 1285 B vs C 1318 B despite decoding source-exactly.
 nativeLossless "native-qp0-screen-p4" screen 64 64 0 4

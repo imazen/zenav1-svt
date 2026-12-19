@@ -562,8 +562,9 @@ fn bd10_config_error_third_arm_is_unreachable_over_the_whole_product() {
 /// 4:2:0 still path, and the encoder's own reconstruction equals the
 /// source exactly — the property the frame header promises a decoder.
 /// (Byte-identity to the C oracle is `tests/lossless_fh_c_capture.rs`;
-/// this is the in-crate no-decoder witness.) Every arm outside the
-/// verified envelope stays a typed refusal, never a wrong stream.
+/// this is the in-crate no-decoder witness.) The forced 8-bit mode-decision
+/// override must reconstruct the same native 10-bit input through the
+/// encode-pass WHT rather than quantizing at mode-decision precision.
 #[test]
 fn qp0_420_encodes_losslessly_and_out_of_envelope_arms_refuse() {
     let mk = |qp: u8| {
@@ -618,15 +619,18 @@ fn qp0_420_encodes_losslessly_and_out_of_envelope_arms_refuse() {
             .collect()
     };
     let (y10, u10, v10) = (native(&y), native(&u), native(&v));
-    let mut forced_8 = mk(0).with_bit_depth(10);
+    let mut forced_8 = mk(0).with_bit_depth(10).with_recon_output(true);
     forced_8.hdr.hbd_mds = 0;
-    let error = forced_8
-        .try_encode_frame_420_hbd(&y10, &u10, &v10, 64)
-        .expect_err("forced 8-bit mode decision cannot produce exact 10-bit lossless");
-    assert!(matches!(
-        error.error(),
-        EncodeError::UnsupportedConfig(reason) if reason.contains("hbd_mds=0")
-    ));
+    assert!(
+        !forced_8
+            .try_encode_frame_420_hbd(&y10, &u10, &v10, 64)
+            .expect("forced 8-bit mode decision re-encodes exact 10-bit lossless")
+            .is_empty()
+    );
+    assert_eq!(
+        forced_8.last_recon10_final.as_ref().unwrap(),
+        &(y10.clone(), u10.clone(), v10.clone())
+    );
 
     let mut p10 = mk(0).with_bit_depth(10).with_recon_output(true);
     assert!(

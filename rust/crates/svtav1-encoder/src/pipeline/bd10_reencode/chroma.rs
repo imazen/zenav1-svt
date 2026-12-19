@@ -484,8 +484,11 @@ fn bd10_reencode_chroma_plane(
         }
     }
     let src_off = cy * cstride + cx;
+    // At coded-lossless the decoder inverse-transforms the 4x4 residuals as
+    // WHT. Passing false here emitted DCT coefficients that the encoder's own
+    // inverse path reconstructed exactly while independent decoders did not.
     let out = crate::leaf_funnel::try_tx_unit_hbd_gated(
-        false, // This level-only post-pass currently accepts only lossy depth-0 trees.
+        cfg.lossless,
         src10,
         cstride,
         src_off,
