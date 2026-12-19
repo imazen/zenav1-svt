@@ -690,15 +690,16 @@ impl<'stop> EncodePipeline<'stop> {
         let mut sc_derivation =
             self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset, &stop)?;
         crate::stop_check(&stop)?;
-        // AomScreenTools clamps only DETECTION to the preset band where the
-        // AA-aware detector is live. The tool ladders still belong to the
-        // caller's actual preset: using the clamped preset for both gave an
-        // M9 screen frame the M7 palette level, so the enhancement's
-        // `palette_level == 0 && intrabc_level == 0` precondition could never
-        // hold and `allow_intrabc` stayed 0 upstream of any search.
-        if self
-            .enhancements
-            .contains(crate::enhancements::ZenEnhancement::AomScreenTools)
+        // The 10-bit 4:2:0 still path can now reconstruct IntraBC in its
+        // encode pass. Derive its tool levels at the requested preset so a
+        // clamped M7 detection pass cannot mask the enhancement at M8+.
+        // Other paths retain their existing screen-tool derivation.
+        if self.bit_depth == 10
+            && fmt == svtav1_types::chroma::ChromaFormat::Yuv420
+            && sc_arm == crate::sc_detect::ScArm::Allintra
+            && self
+                .enhancements
+                .contains(crate::enhancements::ZenEnhancement::AomScreenTools)
         {
             sc_derivation = crate::sc_detect::derive_sc_classes(
                 sc_arm,
