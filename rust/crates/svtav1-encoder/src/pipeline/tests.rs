@@ -618,6 +618,16 @@ fn qp0_420_encodes_losslessly_and_out_of_envelope_arms_refuse() {
             .collect()
     };
     let (y10, u10, v10) = (native(&y), native(&u), native(&v));
+    let mut forced_8 = mk(0).with_bit_depth(10);
+    forced_8.hdr.hbd_mds = 0;
+    let error = forced_8
+        .try_encode_frame_420_hbd(&y10, &u10, &v10, 64)
+        .expect_err("forced 8-bit mode decision cannot produce exact 10-bit lossless");
+    assert!(matches!(
+        error.error(),
+        EncodeError::UnsupportedConfig(reason) if reason.contains("hbd_mds=0")
+    ));
+
     let mut p10 = mk(0).with_bit_depth(10).with_recon_output(true);
     assert!(
         !p10.try_encode_frame_420_hbd(&y10, &u10, &v10, 64)

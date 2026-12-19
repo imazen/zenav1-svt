@@ -118,6 +118,15 @@ fn run_decoder(program: &str, args: &[String], what: &str) {
 }
 
 fn assert_decodes_cleanly(tag: &str, stream: &[u8], expected_yuv_bytes: usize) {
+    assert_decodes_to(tag, stream, expected_yuv_bytes, None);
+}
+
+fn assert_decodes_to(
+    tag: &str,
+    stream: &[u8],
+    expected_yuv_bytes: usize,
+    expected_recon: Option<&[u8]>,
+) {
     if std::env::var_os("ZENAV1_SKIP_DECODER_TESTS").is_some() {
         eprintln!("hbd_mds {tag} decode test skipped by ZENAV1_SKIP_DECODER_TESTS");
         return;
@@ -160,6 +169,9 @@ fn assert_decodes_cleanly(tag: &str, stream: &[u8], expected_yuv_bytes: usize) {
         dav1d_bytes, aom_bytes,
         "{tag}: dav1d != aomdec reconstruction"
     );
+    if let Some(recon) = expected_recon {
+        assert_eq!(aom_bytes, recon, "{tag}: decoder != encoder reconstruction");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -213,7 +225,7 @@ fn hbd_mds_validation_and_8bit_cross_check() {
 }
 
 #[test]
-fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode_and_guard_screen() {
+fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode() {
     let (y10, u10, v10) = photo_10bit_planes();
     let frame10_bytes = 2 * (W * H + 2 * (W / 2) * (H / 2));
 
@@ -270,8 +282,8 @@ fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode_and_guard_screen
         "explicit hbd_mds=0 must differ from full 10-bit mode decision on native 10-bit input at qp=16"
     );
 
-    // Explicit hbd_mds=0 on native 10-bit screen content must never silently
-    // drop to 8-bit coded levels when palette/IntraBC disables bd10_post_pass.
+    // The level pass handles palette decisions at hbd_mds=0. Require native
+    // reconstruction in the portable suite, even without external decoders.
     let (sw, sh) = (128usize, 128usize);
     let (sy10, su10, sv10) = screen_palette_10bit_planes(sw, sh);
     let mut sc = EncodePipeline::new_with_preset(
@@ -286,17 +298,30 @@ fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode_and_guard_screen
         0,
         1,
     )
-    .with_chroma_420(true);
+    .with_chroma_420(true)
+    .with_recon_output(true);
     sc.bit_depth = 10;
     sc.reference = SvtReference::Ratchet;
     sc.hdr = HdrForkConfig::ratchet();
     sc.hdr.hbd_mds = 0;
     sc.hdr.screen_content_mode = Some(3);
-    let res = sc.try_encode_frame_420_hbd(&sy10, &su10, &sv10, sw);
-    assert!(
-        res.is_err(),
-        "screen palette/IntraBC native 10-bit key with hbd_mds=0 has no native residual pass and must refuse"
-    );
+    let obu = sc
+        .try_encode_frame_420_hbd(&sy10, &su10, &sv10, sw)
+        .expect("native 10-bit palette still at hbd_mds=0");
+    let (y, u, v) = sc
+        .last_recon10_final
+        .as_ref()
+        .expect("native 10-bit reconstruction");
+    let recon: Vec<_> = y
+        .iter()
+        .chain(u)
+        .chain(v)
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let expected_bytes = 2 * (sw * sh + 2 * (sw / 2) * (sh / 2));
+    assert_eq!(recon.len(), expected_bytes);
+    assert!(recon.as_chunks::<2>().0.iter().any(|v| v[0] & 3 != 0));
+    assert_decodes_to("still_hd_mds0_palette", &obu, expected_bytes, Some(&recon));
 }
 
 #[test]

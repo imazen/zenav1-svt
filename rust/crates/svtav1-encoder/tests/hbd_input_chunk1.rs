@@ -218,3 +218,35 @@ fn hbd_mono_equivalence_and_witness() {
         "mono: the low 2 bits must reach the coded levels"
     );
 }
+
+/// IQ keeps palette search live at M9. A committed palette leaf must
+/// reach the native 10-bit post-pass, including the source's low bits.
+#[test]
+fn hbd_m9_iq_screen_content_keeps_palette_prediction_and_low_bits() {
+    let base: Vec<u8> = (0..W * H)
+        .map(|i| [26, 82, 156, 228][(i % W / 2 + i / W / 3) % 4])
+        .collect();
+    let u = vec![512u16; CW * CH];
+    let v = vec![512u16; CW * CH];
+    let encode = |source: &[u16]| {
+        let mut enc = pipeline(9, 8).with_recon_output(true);
+        enc.hdr.tune = 3;
+        enc.hdr.screen_content_mode = Some(3);
+        let stream = enc
+            .try_encode_frame_420_hbd(source, &u, &v, W)
+            .expect("native 10-bit palette still must encode");
+        let recon = enc.last_recon10_final.expect("native 10-bit recon");
+        assert_eq!(recon.0.len(), W * H);
+        (stream, recon.0)
+    };
+    let native = encode(&with_low_bits(&base, W));
+    let truncated = encode(&widen(&base));
+    assert!(
+        native.0 != truncated.0,
+        "low bits must affect the AV1 stream"
+    );
+    assert!(
+        native.1 != truncated.1,
+        "low bits must affect the 10-bit reconstruction"
+    );
+}

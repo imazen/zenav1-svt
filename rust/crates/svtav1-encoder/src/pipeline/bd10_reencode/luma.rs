@@ -472,10 +472,8 @@ pub(in super::super) fn bd10_reencode_node(
             }
             // Predict luma at 10-bit from the running 10-bit recon plane.
             let mut pred = prediction_buffer(bw * bh)?;
-            // Luma geom for directional prediction (ss=0; tx_depth 0 ⇒ tx==block,
-            // row_off=col_off=0). filt_type is consulted only when edge_filter is
-            // set, and the gate (`bd10_tree_supported`) admits directional leaves
-            // ONLY when edge_filter is false — so 0 is inert here.
+            // Luma geometry for directional prediction. At depth zero the
+            // transform covers the block and uses its tile boundaries.
             let geom = crate::leaf_funnel::UnitGeom {
                 partition: parent_partition,
                 mi_row: y >> 2,
@@ -515,8 +513,8 @@ pub(in super::super) fn bd10_reencode_node(
             // DC-based levels under inter syntax: a decoder desync, which is
             // why the gate used to reject the whole frame rather than let that
             // happen.
-            match d.inter.as_deref() {
-                Some(ic) => {
+            match (d.inter.as_deref(), d.palette.as_ref()) {
+                (Some(ic), _) => {
                     predict_inter_leaf_hbd_any(
                         inter_refs.expect(
                             "an inter leaf reached the bd10 re-encode on a frame with no DPB",
@@ -564,7 +562,10 @@ pub(in super::super) fn bd10_reencode_node(
                         0,
                     );
                 }
-                None => crate::leaf_funnel::predict_unit_hbd(
+                (None, Some((colors, indices))) => {
+                    palette_prediction(&mut pred, bw, bw, 0, colors, indices);
+                }
+                (None, None) => crate::leaf_funnel::predict_unit_hbd(
                     recon10,
                     stride,
                     x,
@@ -1048,14 +1049,17 @@ fn bd10_reencode_leaf_txs(
             crate::stop_check(stop)?;
             let (tx_x, tx_y) = ((txb % cols) * txw, (txb / cols) * txh);
             let mut pred = prediction_buffer(txw * txh)?;
-            match inter_pred.as_ref() {
-                Some(p) => {
+            match (inter_pred.as_ref(), d.palette.as_ref()) {
+                (Some(p), _) => {
                     for r in 0..txh {
                         let src0 = (tx_y + r) * bw + tx_x;
                         pred[r * txw..(r + 1) * txw].copy_from_slice(&p[src0..src0 + txw]);
                     }
                 }
-                None => crate::leaf_funnel::predict_unit_overlay_hbd(
+                (None, Some((colors, indices))) => {
+                    palette_prediction(&mut pred, txw, bw, tx_y * bw + tx_x, colors, indices);
+                }
+                (None, None) => crate::leaf_funnel::predict_unit_overlay_hbd(
                     recon10,
                     stride,
                     x,
@@ -1233,4 +1237,21 @@ fn prediction_buffer(len: usize) -> Result<Vec<u16>, crate::EncodeError> {
         });
     }
     svtav1_types::try_vec![0u16; len]
+}
+
+/// Build the luma predictor for a transform from the block-wide palette map.
+fn palette_prediction(
+    pred: &mut [u16],
+    tx_width: usize,
+    block_width: usize,
+    offset: usize,
+    colors: &[u16],
+    indices: &[u8],
+) {
+    for (y, row) in pred.chunks_exact_mut(tx_width).enumerate() {
+        let start = offset + y * block_width;
+        for (sample, &index) in row.iter_mut().zip(&indices[start..start + tx_width]) {
+            *sample = colors[usize::from(index)];
+        }
+    }
 }

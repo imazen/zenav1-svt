@@ -68,10 +68,8 @@ impl EncodePipeline<'_> {
         all_trees: &mut [crate::partition::PartitionTree],
     ) -> Result<(), whereat::prelude::At<EncodeError>> {
         if bit_depth == 10 {
-            // The native level pass accepts depth-zero transforms, including
-            // filter-intra and directional prediction without edge filtering.
-            // Use the actual sequence-header tool value. Monochrome disables
-            // edge filtering; color's full-RD funnel handles lower presets.
+            // Match the directional edge filtering signaled in the sequence
+            // header when rebuilding native predictors.
             let bd10_edge_filter = seq_tools.enable_intra_edge_filter;
             // PARTIAL SB (2026-08-04): this used to be gated on
             // `w % 64 == 0 && h % 64 == 0` with the rationale that
@@ -172,9 +170,7 @@ impl EncodePipeline<'_> {
                 && !coded_lossless
                 && fmt != svtav1_types::chroma::ChromaFormat::Yuv444;
             let bd10_postpass_runs = (!bd10_full_rd || bd10_allintra_encpass)
-                && all_trees
-                    .iter()
-                    .all(|t| bd10_tree_supported(t, bd10_edge_filter, coded_lossless));
+                && all_trees.iter().all(bd10_tree_supported);
             // `update_skip_ctx_dc_sign_ctx` for THIS arm — C gates the
             // per-TU `get_txb_ctx` derivation (and its RDOQ input) on it
             // (`rate_est_ctrls` at enc_mode_config.c:6428). `for_preset`
@@ -198,10 +194,7 @@ impl EncodePipeline<'_> {
             // has to answer and it is not otherwise observable from outside.
             #[cfg(feature = "std")]
             if crate::dbgenv::bd10_postpass() {
-                let unsupported = all_trees
-                    .iter()
-                    .filter(|t| !bd10_tree_supported(t, bd10_edge_filter, coded_lossless))
-                    .count();
+                let unsupported = all_trees.iter().filter(|t| !bd10_tree_supported(t)).count();
                 eprintln!(
                     "BD10_POSTPASS runs={bd10_postpass_runs} \
                      unsupported_sbs={unsupported}/{} edge_filter={bd10_edge_filter} reuse_y={encdec_luma_ready}",
@@ -512,7 +505,7 @@ impl EncodePipeline<'_> {
             // frames where truncation is the C-faithful behavior.
             //
             // An explicit `hbd_mds == 0` KEY frame is intentionally NOT
-            // exempted when `!bd10_postpass_runs`: if a palette/IntraBC tree
+            // exempted when `!bd10_postpass_runs`: if an IntraBC tree
             // prevented `bd10_post_pass` from writing native 10-bit residuals,
             // leave `hbd_used == false` so `pack_phase` refuses instead of
             // silently shipping 8-bit levels under a 10-bit sequence header.
