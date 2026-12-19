@@ -360,6 +360,26 @@ pub(in super::super) fn bd10_reencode_node(
                     tile: tile_mi,
                 };
                 let mut local = [0u16; 64];
+                // Inter-class and palette predictors are block-wide: unlike
+                // ordinary intra, neither reads the reconstructed low-numbered
+                // txbs inside this leaf. Build the whole 8x8 predictor once,
+                // then slice each 4x4 WHT unit out of it. IntraBC is the
+                // current-reconstruction copy; palette is the committed color
+                // substitution map. Ordinary intra keeps the decoder's per-TXB
+                // feedback through `local` below.
+                let block_pred: Option<[u16; 64]> = if d.use_intrabc {
+                    let mut pred = [0u16; 64];
+                    crate::intrabc_pred::predict_intrabc_luma(
+                        recon10, stride, x, y, bw, bh, d.dv, &mut pred,
+                    );
+                    Some(pred)
+                } else if let Some((colors, indices)) = d.palette.as_ref() {
+                    let mut pred = [0u16; 64];
+                    palette_prediction(&mut pred, bw, bw, 0, colors, indices);
+                    Some(pred)
+                } else {
+                    None
+                };
                 d.eob = 0;
                 d.qcoeffs.clear();
                 d.txb_qcoeffs.clear();
@@ -372,27 +392,35 @@ pub(in super::super) fn bd10_reencode_node(
                     crate::stop_check(stop)?;
                     let (dx, dy) = ((tx & 1) * 4, (tx >> 1) * 4);
                     let mut pred = [0u16; 16];
-                    crate::leaf_funnel::predict_unit_overlay_hbd(
-                        recon10,
-                        stride,
-                        x,
-                        y,
-                        &local,
-                        bw,
-                        bh,
-                        dx,
-                        dy,
-                        4,
-                        4,
-                        d.intra_mode,
-                        d.angle_delta,
-                        d.filter_intra_mode,
-                        &geom,
-                        edge_filter,
-                        mode_neighbors.filt_type_y(x, y),
-                        &mut pred,
-                        bd,
-                    );
+                    if let Some(block_pred) = block_pred.as_ref() {
+                        for r in 0..4 {
+                            pred[r * 4..(r + 1) * 4].copy_from_slice(
+                                &block_pred[(dy + r) * 8 + dx..(dy + r) * 8 + dx + 4],
+                            );
+                        }
+                    } else {
+                        crate::leaf_funnel::predict_unit_overlay_hbd(
+                            recon10,
+                            stride,
+                            x,
+                            y,
+                            &local,
+                            bw,
+                            bh,
+                            dx,
+                            dy,
+                            4,
+                            4,
+                            d.intra_mode,
+                            d.angle_delta,
+                            d.filter_intra_mode,
+                            &geom,
+                            edge_filter,
+                            mode_neighbors.filt_type_y(x, y),
+                            &mut pred,
+                            bd,
+                        );
+                    }
                     let (tsc, dsc) = if real_coeff_ctx {
                         coeff_neighbors.contexts(x + dx, y + dy, 4, 4, bw, bh, 0)
                     } else {
@@ -444,7 +472,17 @@ pub(in super::super) fn bd10_reencode_node(
                     recon10[(y + r) * stride + x..(y + r) * stride + x + 8]
                         .copy_from_slice(&local[r * 8..r * 8 + 8]);
                 }
-                mode_neighbors.record(x, y, bw, bh, d.intra_mode, d.uv_mode);
+                // IntraBC is inter-class in the decoder's neighbor inference.
+                // As in the lossy arm below, stamp non-smooth DC rather than
+                // the search-time intra mode carried by the selected block.
+                mode_neighbors.record(
+                    x,
+                    y,
+                    bw,
+                    bh,
+                    if d.use_intrabc { 0 } else { d.intra_mode },
+                    if d.use_intrabc { 0 } else { d.uv_mode },
+                );
                 return Ok(());
             }
             if d.tx_depth > 0 {
@@ -465,8 +503,16 @@ pub(in super::super) fn bd10_reencode_node(
                     y,
                     bw,
                     bh,
-                    if d.inter.is_some() { 0 } else { d.intra_mode },
-                    if d.inter.is_some() { 0 } else { d.uv_mode },
+                    if d.inter.is_some() || d.use_intrabc {
+                        0
+                    } else {
+                        d.intra_mode
+                    },
+                    if d.inter.is_some() || d.use_intrabc {
+                        0
+                    } else {
+                        d.uv_mode
+                    },
                 );
                 return Ok(());
             }
@@ -513,78 +559,88 @@ pub(in super::super) fn bd10_reencode_node(
             // DC-based levels under inter syntax: a decoder desync, which is
             // why the gate used to reject the whole frame rather than let that
             // happen.
-            match (d.inter.as_deref(), d.palette.as_ref()) {
-                (Some(ic), _) => {
-                    predict_inter_leaf_hbd_any(
-                        inter_refs.expect(
-                            "an inter leaf reached the bd10 re-encode on a frame with no DPB",
-                        ),
-                        ic,
+            if d.use_intrabc {
+                // C's inter prediction resolves an IntraBC reference to the
+                // CURRENT reconstruction picture (coding_loop.c:1159-1168).
+                // At luma this is the whole-pel copy; the u16 generic copy is
+                // bit-depth-independent by construction.
+                crate::intrabc_pred::predict_intrabc_luma(
+                    recon10, stride, x, y, bw, bh, d.dv, &mut pred,
+                );
+            } else {
+                match (d.inter.as_deref(), d.palette.as_ref()) {
+                    (Some(ic), _) => {
+                        predict_inter_leaf_hbd_any(
+                            inter_refs.expect(
+                                "an inter leaf reached the bd10 re-encode on a frame with no DPB",
+                            ),
+                            ic,
+                            x,
+                            y,
+                            bw,
+                            bh,
+                            sb_mi_size * 4,
+                            frame_w,
+                            frame_h,
+                            bd,
+                            false,
+                            &mut pred,
+                            bw,
+                            &mut [],
+                            &mut [],
+                            0,
+                        );
+                        // An OBMC leaf's committed prediction is the base
+                        // translation with the neighbours' predictions blended
+                        // into the edges — the funnel applies
+                        // `predict_obmc_in_place_hbd` after the base call, and
+                        // this pass does the same from the reconstructed mi grid.
+                        apply_obmc_hbd_postpass(
+                            inter_refs.expect(
+                                "an inter leaf reached the bd10 re-encode on a frame with no DPB",
+                            ),
+                            mi_grid,
+                            mi_stride,
+                            ic,
+                            x,
+                            y,
+                            bw,
+                            bh,
+                            sb_mi_size * 4,
+                            frame_w,
+                            frame_h,
+                            bd,
+                            &mut pred,
+                            bw,
+                            &mut [],
+                            &mut [],
+                            0,
+                        );
+                    }
+                    (None, Some((colors, indices))) => {
+                        palette_prediction(&mut pred, bw, bw, 0, colors, indices);
+                    }
+                    (None, None) => crate::leaf_funnel::predict_unit_hbd(
+                        recon10,
+                        stride,
                         x,
                         y,
                         bw,
                         bh,
-                        sb_mi_size * 4,
-                        frame_w,
-                        frame_h,
-                        bd,
-                        false,
+                        d.intra_mode,
+                        d.angle_delta,
+                        d.filter_intra_mode,
+                        &geom,
+                        edge_filter,
+                        // C `get_filt_type(xd, 0)`. Was a hardcoded 0, which is
+                        // only right with the edge filter off -- and that is
+                        // exactly why the frame gate had to reject every
+                        // directional leaf when it is on.
+                        mode_neighbors.filt_type_y(x, y),
                         &mut pred,
-                        bw,
-                        &mut [],
-                        &mut [],
-                        0,
-                    );
-                    // An OBMC leaf's committed prediction is the base
-                    // translation with the neighbours' predictions blended
-                    // into the edges — the funnel applies
-                    // `predict_obmc_in_place_hbd` after the base call, and
-                    // this pass does the same from the reconstructed mi grid.
-                    apply_obmc_hbd_postpass(
-                        inter_refs.expect(
-                            "an inter leaf reached the bd10 re-encode on a frame with no DPB",
-                        ),
-                        mi_grid,
-                        mi_stride,
-                        ic,
-                        x,
-                        y,
-                        bw,
-                        bh,
-                        sb_mi_size * 4,
-                        frame_w,
-                        frame_h,
                         bd,
-                        &mut pred,
-                        bw,
-                        &mut [],
-                        &mut [],
-                        0,
-                    );
+                    ),
                 }
-                (None, Some((colors, indices))) => {
-                    palette_prediction(&mut pred, bw, bw, 0, colors, indices);
-                }
-                (None, None) => crate::leaf_funnel::predict_unit_hbd(
-                    recon10,
-                    stride,
-                    x,
-                    y,
-                    bw,
-                    bh,
-                    d.intra_mode,
-                    d.angle_delta,
-                    d.filter_intra_mode,
-                    &geom,
-                    edge_filter,
-                    // C `get_filt_type(xd, 0)`. Was a hardcoded 0, which is
-                    // only right with the edge filter off -- and that is
-                    // exactly why the frame gate had to reject every
-                    // directional leaf when it is on.
-                    mode_neighbors.filt_type_y(x, y),
-                    &mut pred,
-                    bd,
-                ),
             }
             // Stamp this leaf into the neighbour grid, in decode order, so the
             // NEXT block's `get_filt_type` reads what a decoder reads. An inter
@@ -596,8 +652,16 @@ pub(in super::super) fn bd10_reencode_node(
                 y,
                 bw,
                 bh,
-                if d.inter.is_some() { 0 } else { d.intra_mode },
-                if d.inter.is_some() { 0 } else { d.uv_mode },
+                if d.inter.is_some() || d.use_intrabc {
+                    0
+                } else {
+                    d.intra_mode
+                },
+                if d.inter.is_some() || d.use_intrabc {
+                    0
+                } else {
+                    d.uv_mode
+                },
             );
             // A `skip_mode` leaf is COMMITTED SYNTAX for a zero residual: the
             // decoder reads `skip_mode` = `skip_txfm`, no txbs, and
@@ -1012,6 +1076,13 @@ fn bd10_reencode_leaf_txs(
             0,
         );
         Some(p)
+    } else if d.use_intrabc {
+        // Same current-reconstruction reference as the depth-0 arm. C
+        // predicts the whole block once for inter-class TX partitioning;
+        // there is no intra-style per-TXB feedback inside the block.
+        let mut p = svtav1_types::try_vec![0u16; bw * bh]?;
+        crate::intrabc_pred::predict_intrabc_luma(recon10, stride, x, y, bw, bh, d.dv, &mut p);
+        Some(p)
     } else {
         None
     };
@@ -1047,7 +1118,11 @@ fn bd10_reencode_leaf_txs(
         crate::vecpool::try_reserve_vec(&mut d.txb_eobs, txbs)?;
         for txb in 0..txbs {
             crate::stop_check(stop)?;
-            let (tx_x, tx_y) = ((txb % cols) * txw, (txb / cols) * txh);
+            let (tx_x, tx_y) = if d.use_intrabc {
+                crate::leaf_funnel::txb_org_inter(bw, bh, d.tx_depth, txb)
+            } else {
+                ((txb % cols) * txw, (txb / cols) * txh)
+            };
             let mut pred = prediction_buffer(txw * txh)?;
             match (inter_pred.as_ref(), d.palette.as_ref()) {
                 (Some(p), _) => {

@@ -1852,17 +1852,15 @@ pub fn predict_inter_leaf_hbd(
     uv_stride: usize,
 ) {
     use crate::port_entropy_inter::modes::MotionMode;
-    // OBMC has an 8-bit arm (`obmc_pred_arm`) but no 10-bit one yet: the
-    // neighbour predictions would have to be built from the 10-bit DPB twin
-    // into a u16 scratch, which is C's `hbd_md` sizing of `obmc_buff_*`.
-    // REFUSING is the only honest answer until that lands — predicting an OBMC
-    // leaf as a plain translation is wrong pixels a decoder will not
-    // reproduce. `bd10_tree_supported` drops such a frame back to the u8
-    // output before it can reach here.
+    // This leaf predictor itself has no OBMC arm: predicting an OBMC leaf as
+    // a plain translation is wrong pixels a decoder will not reproduce.
+    // Callers that implement OBMC (the bd10 post-pass does, as a separate
+    // neighbour blend) first downgrade the motion mode to its simple-
+    // translation base before entering here.
     assert!(
         motion_mode != MotionMode::ObmcCausal,
-        "the bd10 re-encode has no OBMC arm; `bd10_tree_supported` is supposed \
-         to have refused this frame"
+        "this hbd leaf predictor has no OBMC arm; downgrade to the simple base \
+         prediction and apply the neighbour blend separately"
     );
     if is_wm {
         let mut wm = wm_params;

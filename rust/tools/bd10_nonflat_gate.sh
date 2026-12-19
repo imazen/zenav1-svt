@@ -10,9 +10,8 @@
 #   - intra_edge::dr_predict_hbd     (directional intra, edge_filter off)
 #   - hbd::predict_filter_intra_hbd  (filter-intra)
 #   - 64-dim qcoeff re-expansion     (TX_64X64 at high qindex)
-# Cells STILL outside the envelope fall back to the non-panicking u8 output
-# (bd10_tree_supported gate): tx_depth>0, directional WITH the SH edge filter on
-# (M5), and the u16 chroma path. Separately, cells whose u8 partition/mode tree
+# The post-pass now walks every committed tree; there is no separate tree-shape
+# refusal gate. Separately, cells whose u8 partition/mode tree
 # is NOT bit-depth-scale-invariant (low-qindex / 128px: the u8 tree diverges from
 # C's bd10 tree — a partition-symbol divergence, not a level bug) and cells with
 # a bd10 CDEF-search / Wiener-LR post-filter divergence (M0..M6 at mid qindex)

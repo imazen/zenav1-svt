@@ -485,19 +485,6 @@ pub(super) fn encode_partition_tree(
     }
 }
 
-/// Check whether the committed tree can run through the native level pass.
-///
-/// Palette prediction comes from the committed map. IntraBC still requires
-/// the full-RD funnel.
-pub(super) fn bd10_tree_supported(tree: &crate::partition::PartitionTree) -> bool {
-    match tree {
-        crate::partition::PartitionTree::Leaf(decision) => !decision.use_intrabc,
-        crate::partition::PartitionTree::Split { children, .. } => {
-            children.iter().all(bd10_tree_supported)
-        }
-    }
-}
-
 /// Coefficient neighbors for the native level pass. Keep the bytes produced
 /// by the 10-bit quantizer, never the provisional 8-bit mode-search levels.
 /// SB raster order preserves in-tile neighbors; each tile boundary clears only

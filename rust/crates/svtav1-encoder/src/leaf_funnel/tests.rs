@@ -316,8 +316,8 @@ fn pristine_chroma_variance_matches_sized_c_at_both_depths() {
 /// block (exactly the post-pass's situation, since `bd10_reencode_luma`
 /// walks the whole frame before chroma starts) they must be identical.
 /// This pins that invariant, which is what lets the post-pass reproduce
-/// the search's CfL prediction and hence lets `bd10_tree_supported` admit
-/// UV_CFL_PRED leaves at all.
+/// the search's CfL prediction — the condition for re-encoding UV_CFL_PRED
+/// leaves correctly.
 #[test]
 fn cfl_ac_producers_agree_once_block_is_committed() {
     use svtav1_dsp::intra_pred::CFL_BUF_LINE;

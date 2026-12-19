@@ -690,6 +690,23 @@ impl<'stop> EncodePipeline<'stop> {
         let mut sc_derivation =
             self.derive_screen_content(sc_arm, w, h, &encode_input, sc_preset, &stop)?;
         crate::stop_check(&stop)?;
+        // The 10-bit 4:2:0 still path can now reconstruct IntraBC in its
+        // encode pass. Derive its tool levels at the requested preset so a
+        // clamped M7 detection pass cannot mask the enhancement at M8+.
+        // Other paths retain their existing screen-tool derivation.
+        if self.bit_depth == 10
+            && fmt == svtav1_types::chroma::ChromaFormat::Yuv420
+            && sc_arm == crate::sc_detect::ScArm::Allintra
+            && self
+                .enhancements
+                .contains(crate::enhancements::ZenEnhancement::AomScreenTools)
+        {
+            sc_derivation = crate::sc_detect::derive_sc_classes(
+                sc_arm,
+                self.speed_config.preset,
+                sc_derivation.classes,
+            );
+        }
         // ZenEnhancement::AomScreenTools: libaom keeps palette and IntraBC
         // ENABLED whenever the detector says screen — the allintra ladders
         // switch them off by preset (palette at M8+, IntraBC at M5+). When
@@ -721,13 +738,19 @@ impl<'stop> EncodePipeline<'stop> {
             sc_derivation.allow_screen_content_tools =
                 sc_derivation.palette_level != 0 || sc_derivation.allow_intrabc;
         }
-        // 4:4:4 staged bring-up: IntraBC chroma prediction is not ported
-        // (the IBC search is funnel-only and the funnel is 4:2:0-gated), so
-        // the frame must NOT advertise the tool — `allow_intrabc=1` would
-        // also suppress the LF/CDEF/LR FH param blocks (spec 5.9.11/19/20)
-        // that this stream still needs to signal.
-        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444 {
+        // The current IntraBC search is 4:2:0-only.
+        let intrabc_chroma_unavailable = fmt == svtav1_types::chroma::ChromaFormat::Yuv444;
+        // AV1 does not signal `allow_intrabc` on a superres-scaled frame
+        // (spec 5.9.11: `UpscaledWidth == FrameWidth`; the copy would read
+        // the pre-upscale grid). Suppressing only the FH bit is not enough:
+        // the same flag also gates the tile syntax, the IBC search, and the
+        // LF/CDEF/LR param-block suppression. Drop the level before any of
+        // those consumers while leaving palette and the scaling itself live.
+        let scaled = self.superres_denom.is_some() && self.true_width != self.upscaled_width;
+        if intrabc_chroma_unavailable || scaled {
+            sc_derivation.intrabc_level = 0;
             sc_derivation.allow_intrabc = false;
+            sc_derivation.allow_screen_content_tools = sc_derivation.palette_level != 0;
         }
         // Hoisted out of the walk: `&self` is borrowed across the pack loop, and
         // this is a frame-constant. One value for the header writer and the
