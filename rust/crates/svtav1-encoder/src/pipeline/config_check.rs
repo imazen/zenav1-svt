@@ -492,6 +492,15 @@ impl EncodePipeline<'_> {
                  AllLossless at the upscaled size) — use QP >= 1 [C: accepts]",
             );
         }
+        if self.bit_depth == 10 && self.chroma_420 && self.hdr.hbd_mds == 0 {
+            // At M9 QP 0 the forced 8-bit MD path's final reconstruction
+            // matches the source, but libaom decodes different samples.
+            // Mainline 4.3.1 encodes the same control exactly.
+            return Some(
+                "QP 0 (coded-lossless) with 10-bit 4:2:0 and hbd_mds=0 is not implemented; \
+                 use native mode decision (hbd_mds=-1, 1, or 2) [C: accepts]",
+            );
+        }
         None
     }
 

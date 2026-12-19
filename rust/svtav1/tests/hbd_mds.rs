@@ -320,7 +320,7 @@ fn hbd_mds_explicit_zero_and_nonzero_native_10bit_stills_decode() {
         .collect();
     let expected_bytes = 2 * (sw * sh + 2 * (sw / 2) * (sh / 2));
     assert_eq!(recon.len(), expected_bytes);
-    assert!(recon.chunks_exact(2).any(|v| v[0] & 3 != 0));
+    assert!(recon.as_chunks::<2>().0.iter().any(|v| v[0] & 3 != 0));
     assert_decodes_to("still_hd_mds0_palette", &obu, expected_bytes, Some(&recon));
 }
 
