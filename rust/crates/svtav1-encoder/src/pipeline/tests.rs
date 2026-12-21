@@ -1739,15 +1739,19 @@ fn yuv444_10bit_refuses_outside_proven_ratchet_still_route() {
         hm0.try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
         "ratchet bd10 444 hbd_mds=0",
     );
-    // Ratchet 10-bit 4:4:4 lossy preset >= 9 stays refused even with hbd_mds=2.
     for hm in [-1i8, 2] {
         let mut p9 = mk(SvtReference::Ratchet, 10, 9u8, 1);
         p9.hdr.hbd_mds = hm;
-        expect_unsupported(
-            p9.try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
-            "ratchet bd10 444 lossy preset 9",
+        assert!(
+            !p9.try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE)
+                .expect("Ratchet native 10-bit 4:4:4 at M9")
+                .is_empty()
         );
     }
+    expect_unsupported(
+        mk(SvtReference::Ratchet, 10, 10u8, 1).try_encode_frame_444_hbd(&y10, &uv10, &uv10, SIDE),
+        "ratchet bd10 444 lossy preset 10",
+    );
     // 10-bit 4:4:4 via u8 fallback entry stays refused.
     expect_unsupported(
         mk(SvtReference::Ratchet, 10, 6, 1).try_encode_frame_444(&y8, &uv8, &uv8, SIDE),

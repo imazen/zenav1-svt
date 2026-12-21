@@ -778,7 +778,7 @@ pub(super) fn dump_tree_leaves(tree: &crate::partition::PartitionTree, x: usize,
 /// coded ones, so the level-only re-encode post-pass is skipped.
 ///
 /// Scope, deliberately narrow:
-/// - **presets 0..=8**. p6..=8 was the MODE axis (landed first). p0..=5 take the
+/// - **4:2:0 presets 0..=8**. p6..=8 was the MODE axis (landed first). p0..=5 take the
 ///   PD1 depth-refine + NSQ walk (`decide_sb_refined`), which is the **PART**
 ///   axis: C's PD1 runs at `hbd_md = 2`, so `test_depth` /
 ///   `test_split_partition` sum 10-bit MDS3 leaf costs when choosing the shape
@@ -793,6 +793,7 @@ pub(super) fn dump_tree_leaves(tree: &crate::partition::PartitionTree, x: usize,
 ///   Lossy eff-M9 (p9..p13) uses the MDS0 funnel + level post-pass.
 ///   Coded-lossless uses this native full-RD path at every preset, so each
 ///   4x4 WHT prediction consumes the preceding unit's native reconstruction.
+/// - **Native 4:4:4 Ratchet stills** keep this path at every preset.
 /// - **any SB geometry, complete or partial** (2026-08-04). This used to be
 ///   complete-SB-only on the stated grounds that `tx_unit_hbd` is not
 ///   partial-SB-aware; that was MEASURED WRONG. `tx_unit_hbd` takes explicit
@@ -809,98 +810,56 @@ pub(super) fn bd10_full_rd_supported(
     bit_depth: u8,
     preset: i8,
     hbd_mds: i8,
-    chroma_420: bool,
-    // C `pcs->slice_type == I_SLICE`. It is the term this gate was MISSING,
-    // and the reason 10-bit VIDEO diverged while 10-bit stills did not.
+    funnel_chroma: Option<svtav1_types::chroma::ChromaFormat>,
     is_islice: bool,
-    _w: usize,
-    _h: usize,
 ) -> bool {
-    // `chroma_420` is load-bearing, not decoration: the funnel this gate
-    // enables is only ever constructed when `use_funnel` holds, and that
-    // requires 4:2:0. Without this term the gate returned TRUE for a
-    // monochrome bd10 frame at preset <= 8 — which then suppressed the level
-    // post-pass (`bd10_postpass_runs = !bd10_full_rd`) while the funnel it
-    // claimed to be deferring to never ran, leaving the whole encode in the
-    // 8-bit domain under a 10-bit sequence header.
-    //
-    // The former `FunnelCfg::for_preset(preset).palette_level == 0` term is
-    // gone: `for_preset` returns the constant 0 (leaf_funnel.rs), the real
-    // per-frame level being stamped later from `sc_detect`, so the clause was
-    // a compile-time tautology that read like a screen-content precondition.
-    // Palette at bd10 is now handled inside the funnel (see
-    // `search_palette_luma_hbd`), so no such precondition is needed.
-    //
-    // THE FRAME-TYPE TERM. C derives `pcs->hbd_md` in
-    // `svt_aom_sig_deriv_multi_processes_default` (enc_mode_config.c:2151-2164):
-    //
-    //     enc_mode <= ENC_MR  ->  1
-    //     enc_mode <= ENC_M5  ->  is_base ? 2 : 0
-    //     else                ->  is_islice ? 2 : 0
-    //
-    // so at preset 6 and above C's mode decision is **8-BIT on every non-I
-    // frame**. This gate had no frame-type term at all, so a 10-bit INTER
-    // frame ran the port's 10-bit full-RD funnel where C runs 8-bit MD — which
-    // is why bd10 STILLS on real content are 16/16 byte-identical while every
-    // one of the 24 bd10 VIDEO cells diverged
-    // (benchmarks/bd10_video_2026-09-10.meta).
-    //
-    // `is_base` does not appear because it is ALWAYS TRUE on this port: a
-    // hierarchical GOP is refused (`gop_config_error`), so every picture is
-    // temporal layer 0. When that refusal lifts, this line needs the real
-    // `is_base` for the `<= ENC_M5` arm.
-    //
-    // The `preset <= 8` bound is the PORT's, not C's: C's `hbd_md` is non-zero
-    // for an I-slice at every preset, and the port serves presets >= 9 with the
-    // MDS0 funnel plus the level re-encode post-pass instead of full RD.
-    // `is_base` does not appear because it is ALWAYS TRUE on this port: a
-    // hierarchical GOP is refused (`gop_config_error`), so every picture is
-    // temporal layer 0. When that refusal lifts, the `<= ENC_M5` arm needs the
-    // real `is_base`.
-    // C checks the user override before every preset/frame ladder
-    // (`enc_mode_config.c:2248-2252` / `:2448-2454`): `0` forces the whole mode
-    // decision into the MSB-truncated 8-bit domain (never full-RD10), while
-    // explicit `1` or `2` forces nonzero `hbd_md` at every preset (`M-3..M13`).
-    // Light-PD1 is disabled whenever `pic_hbd_md != 0` (`inter_hdr_arm`), so
-    // forced `1 | 2` at `preset >= 9` safely enters the full regular 10-bit
-    // funnel (`TileCanvas10`) instead of falling back to the M9+ MDS3 bump.
-    // The automatic default `-1` preserves the `preset <= 8 || coded_lossless`
-    // and `preset <= 5 || is_islice` envelope.
+    use svtav1_types::chroma::ChromaFormat;
+
+    // The 4:2:0 fast path can rebuild levels after mode decision. Ratchet
+    // 4:4:4 keeps the native tile path at every preset because the level
+    // pass's chroma walk uses 4:2:0 geometry.
+    let native_444 = funnel_chroma == Some(ChromaFormat::Yuv444);
     let derived_nonzero = preset <= 5 || is_islice;
     bit_depth == 10
-        && chroma_420
+        && matches!(
+            funnel_chroma,
+            Some(ChromaFormat::Yuv420 | ChromaFormat::Yuv444)
+        )
         && match hbd_mds {
+            // C checks the user override before its preset/frame ladder
+            // (Ratchet enc_mode_config.c, svt_aom_sig_deriv_multi_processes_allintra).
             0 => false,
             1 | 2 => true,
-            _ => (preset <= 8 || coded_lossless) && derived_nonzero,
+            _ => (native_444 || preset <= 8 || coded_lossless) && derived_nonzero,
         }
 }
 
 #[cfg(test)]
 mod hbd_mds_tests {
     use super::bd10_full_rd_supported;
+    use svtav1_types::chroma::ChromaFormat;
 
     #[test]
     fn explicit_nonzero_hbd_mds_enables_full_rd10_above_preset_8() {
+        let yuv420 = Some(ChromaFormat::Yuv420);
         for is_islice in [false, true] {
             assert!(!bd10_full_rd_supported(
-                false, 10, 10, -1, true, is_islice, 64, 64
+                false, 10, 10, -1, yuv420, is_islice
             ));
-            assert!(!bd10_full_rd_supported(
-                false, 10, 10, 0, true, is_islice, 64, 64
-            ));
-            assert!(bd10_full_rd_supported(
-                false, 10, 10, 1, true, is_islice, 64, 64
-            ));
-            assert!(bd10_full_rd_supported(
-                false, 10, 10, 2, true, is_islice, 64, 64
-            ));
+            assert!(!bd10_full_rd_supported(false, 10, 10, 0, yuv420, is_islice));
+            assert!(bd10_full_rd_supported(false, 10, 10, 1, yuv420, is_islice));
+            assert!(bd10_full_rd_supported(false, 10, 10, 2, yuv420, is_islice));
         }
-        assert!(!bd10_full_rd_supported(
-            false, 8, 10, 1, true, false, 64, 64
-        ));
-        assert!(!bd10_full_rd_supported(
-            false, 10, 10, 1, false, false, 64, 64
-        ));
+        assert!(!bd10_full_rd_supported(false, 8, 10, 1, yuv420, false));
+        assert!(!bd10_full_rd_supported(false, 10, 10, 1, None, false));
+    }
+
+    #[test]
+    fn native_444_stills_use_the_full_rd_path_at_fast_presets() {
+        let yuv444 = Some(ChromaFormat::Yuv444);
+        for preset in 9..=13 {
+            assert!(bd10_full_rd_supported(false, 10, preset, -1, yuv444, true));
+            assert!(!bd10_full_rd_supported(false, 10, preset, 0, yuv444, true));
+        }
     }
 }

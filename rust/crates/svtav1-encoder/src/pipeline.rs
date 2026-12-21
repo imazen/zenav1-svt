@@ -563,8 +563,8 @@ impl<'stop> EncodePipeline<'stop> {
         let (acw, ach) = (fmt.chroma_width(w), fmt.chroma_height(h));
         // Non-4:2:0 formats ship only where the generalized path is proven.
         // 4:4:4 is decoder-verified on the Ratchet still arm (8-bit and
-        // native 10-bit via `try_encode_frame_444_hbd` at `hbd_mds != 0` and
-        // `preset <= 8` or coded-lossless) at `sb_size 64` without superres,
+        // native 10-bit via `try_encode_frame_444_hbd` at `hbd_mds != 0` through M9 or lossless)
+        // at `sb_size 64` without superres,
         // plus `541f07ed`'s legacy 8-bit Mainline still and non-funnel inter
         // routes. sb128's interleaved multi-cell chroma walk, unported 10-bit
         // 4:4:4 routes, IntraBC-on-444 and chroma superres take the honest
@@ -585,7 +585,7 @@ impl<'stop> EncodePipeline<'stop> {
         {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames and \
-                 native 10-bit Ratchet stills (hbd_mds != 0, preset <= 8 or coded-lossless) \
+                 native 10-bit Ratchet stills (hbd_mds != 0) \
                  at sb_size 64 without superres: unported 10-bit 444 routes and chroma \
                  superres remain refused (IntraBC is disabled by derivation on 4:4:4; \
                  Ratchet C forces sb_size 64 for 4:4:4 at enc_handle.c:4220-4222) \
@@ -1217,18 +1217,6 @@ impl<'stop> EncodePipeline<'stop> {
         if coded_lossless && self.chroma_q_override.is_some_and(|q| q.u != 0 || q.v != 0) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "coded-lossless frames require zero chroma quantizer deltas",
-            )));
-        }
-        if fmt == svtav1_types::chroma::ChromaFormat::Yuv444
-            && self.bit_depth == 10
-            && !(self.speed_config.preset <= 8 || coded_lossless)
-        {
-            return Err(whereat::at!(crate::EncodeError::UnsupportedConfig(
-                "ChromaFormat::Yuv444 native 10-bit Ratchet stills are decoder-verified \
-                 only for preset <= 8 or coded-lossless (QP 0): the preset >= 9 lossy \
-                 10-bit post-pass is 4:2:0-only (Mainline C refuses non-4:2:0 at \
-                 verify_settings, enc_settings.c:542; Ratchet C accepts 4:4:4 at \
-                 enc_settings.c:548-558)",
             )));
         }
         if coded_lossless && let Some(why) = self.lossless_config_error(is_key) {

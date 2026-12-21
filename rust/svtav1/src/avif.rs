@@ -1611,13 +1611,19 @@ impl AvifEncoder {
                     "SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen",
                 )));
             }
-            if self.bit_depth == 10
-                && (self.reference != SvtReference::Ratchet
-                    || hdr.hbd_mds == 0
-                    || (self.resolved_native_preset().value() > 8 && self.resolved_qp() != 0))
+            if self.bit_depth == 10 && (self.reference != SvtReference::Ratchet || hdr.hbd_mds == 0)
             {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                    "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless",
+                    "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0",
+                )));
+            }
+            if self.bit_depth == 10
+                && self.resolved_qp() != 0
+                && self.resolved_native_preset().value() == 9
+                && matches!(self.policy, Some(EncodingPolicy::SvtParity(_)))
+            {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "SvtParity: native 10-bit 4:4:4 lossy M9 differs from Ratchet C on some inputs even though decoded pixels match encoder reconstruction",
                 )));
             }
             if self.film_grain.enabled() || hdr.noise_strength > 0 {

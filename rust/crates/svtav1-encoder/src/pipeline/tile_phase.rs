@@ -184,8 +184,7 @@ impl EncodePipeline<'_> {
             primary_ref_cdfs.as_deref(),
             &mv_map,
             mv_map_stride,
-            // "chroma present AND the C-parity surface" — `filter_chroma`,
-            // so the 4:2:0-only funnel never arms at 4:4:4.
+            // Enables the color funnel on 4:2:0 and Ratchet 4:4:4 stills.
             filter_chroma,
             chroma_format.unwrap_or(svtav1_types::chroma::ChromaFormat::Yuv420),
             c_quant.clone(),

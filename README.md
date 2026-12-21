@@ -50,7 +50,7 @@ cell by cell against C (`tools/video_census_gate.sh`, 298 of 540 real-video
 cells identical through 8 frames on `Core Ultra 7 265K` on 2026-11-26, 0 TU0), and
 **Ratchet** is at full still & function-level C parity (**function-level
 suite 874/874 with 0 divergent**, **still grid 288/288**, **High Profile
-4:4:4 stills 14/14**, **QP 0 coded-lossless stills 40/40**, HDR bd10
+4:4:4 stills 18/18**, **QP 0 coded-lossless stills 40/40**, HDR bd10
 64/64; [ORACLES.md](rust/docs/ORACLES.md) has the full table).
 
 ## References, policy and coverage
@@ -73,13 +73,14 @@ suite 874/874 with 0 divergent**, **still grid 288/288**, **High Profile
 - 4:4:4 chroma ships on a measured decoder-verified envelope: 8-bit key and
   inter frames (`sb_size 64`, no superres; legacy Mainline chroma loop
   filters off) and native 10-bit Ratchet High Profile stills (`hbd_mds != 0`,
-  `preset <= 8` or coded-lossless QP 0, `sb_size 64`, no superres;
-  `tools/ratchet_444_still_gate.sh` 14/14 C-exact + three-way decoder parity).
+  `sb_size 64`, no superres, lossy through M9 or lossless;
+  `tools/ratchet_444_still_gate.sh` 18/18 C-exact with reconstruction parity).
   Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts
   4:4:4 at `enc_settings.c:548-558` (forcing `sb_size 64` at `enc_handle.c:4220-4222`,
   with IntraBC disabled by derivation). 4:2:2, 12-bit, explicit `with_sb_size(128)` on
   4:4:4, 4:4:4 superres, Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video,
-  `hbd_mds = 0` on 10-bit 4:4:4, and lossy 10-bit 4:4:4 at `preset >= 9` remain rejected.
+  and `hbd_mds = 0` on 10-bit 4:4:4 remain rejected. With explicit
+  `SvtParity`, lossy native 10-bit 4:4:4 remains limited to M8.
 
 Measured 2026-12-03 on `Core Ultra 7 265K`: the workspace nextest suite passed
 **2,855/2,855, zero skips** (+ **3/3** doctests, with
@@ -211,7 +212,7 @@ content. Both claims are measured below; neither is inferred from the other.
 | QP 0 (coded-lossless) on inter | **Validated, 8-bit 4:2:0** | Real inter-coded blocks + WHT residuals; `tools/qp0_inter_gate.sh` 7/7 — every frame byte-identical to source in `aomdec`, presets {0,6,13}, sb64+sb128, with an inter-usage anti-vacuity leg. 10-bit and 4:4:4 qp0 inter still refuse |
 | 10-bit OBMC | **Not supported** | `bd10_tree_supported` drops such a frame back to the 8-bit output rather than miscoding it |
 | Monochrome inter | **Validated** | `tools/mono_inter_gate.sh` — encoder recon == `aomdec` == `dav1d`, all frames byte-identical across {diag,screen,gradient} content x {64x64..256x128} x presets {0,6,8,13} under a 13-px-per-frame shift, plus the unaligned defect table (65x64, 64x67, 65x67, 66x66, 70x64, 64x70, 96x100, 100x96, a 64x65 control and a 6-frame unaligned chain), sb64+sb128, bd10 legs and a real-clip leg (fourpeople), with anti-vacuity legs requiring real inter blocks and nonzero MVs. The earlier mono streams both decoders rejected were produced before the format-agnostic inter correctness landings (write-time `overlappable_neighbors`/`num_proj_ref`, recon-only eob preservation, OBMC on `SimpleTranslation`). Mono qp0 inter refuses (no inter WHT residual arm); a mono animation that hits that refusal is coded all-intra |
-| **4:4:4 chroma, 8-bit key/inter & native 10-bit Ratchet stills** | **Validated** | Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts 4:4:4 (`enc_settings.c:548-558`, forcing `sb_size 64` at `enc_handle.c:4220-4222`) with IntraBC disabled by derivation. Envelope: `sb_size 64` (derived `sb_size` clamps to 64; explicit `with_sb_size(128)` overrides refuse), no superres, 8-bit key/inter (legacy Mainline 4:4:4 keeps chroma loop filters off) plus native 10-bit Ratchet stills (`hbd_mds != 0`, `preset <= 8` or coded-lossless QP 0); Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video, `hbd_mds = 0`, lossy `preset >= 9`, explicit SB128, and superres refuse. Ratchet High Profile 8/10-bit stills: `tools/ratchet_444_still_gate.sh` (14/14 C byte-identical and `recon == aomdec == dav1d`, run in CI shard 1; monotonic `zenmetrics` scores validated locally via `--iqa`). Legacy 8-bit stills: byte-identical to `aomdec` AND `dav1d` on 10/10 cells (36..200 px, qp 0/20/30/35/45, incl. coded-lossless). 8-bit inter (non-funnel arm: luma-ME MV + motion-compensated chroma prediction, no `uv_mode`): byte-identical to `aomdec` on 45/45 matrix cells (dup/rand/shift × 64x64..256x128 × p{0,6,13}) + 4/4 moving-content + 6/6 inter-chain frames, all planes — `tools/chroma_444_inter_gate.sh` (local gate) over `examples/probe_444*.rs`. RD quality measured locally (`tools/rd_ext_sweep.sh`, local RD sweep, SSIMULACRA2 + per-plane PSNR vs `aomenc --i444 --profile=1`) — 396 cells, 0 failures, monotonic RD everywhere; chroma earns its bits (U/V PSNR +1.3..+15.3 dB vs own 4:2:0 at matched qp); frontier x1.74 vs libaom vs the 4:2:0 baseline's x1.46 |
+| **4:4:4 chroma, 8-bit key/inter & native 10-bit Ratchet stills** | **Validated** | Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts 4:4:4 (`enc_settings.c:548-558`, forcing `sb_size 64` at `enc_handle.c:4220-4222`) with IntraBC disabled by derivation. Envelope: `sb_size 64` (derived `sb_size` clamps to 64; explicit `with_sb_size(128)` overrides refuse), no superres, 8-bit key/inter (legacy Mainline 4:4:4 keeps chroma loop filters off) plus native 10-bit Ratchet stills (`hbd_mds != 0`, `preset <= 9` or coded-lossless QP 0); Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video, `hbd_mds = 0`, raw lossy `preset > 9`, explicit SB128, and superres refuse. Explicit `SvtParity` limits lossy native 10-bit 4:4:4 to M8 because some M9 inputs differ in bytes from Ratchet C. Ratchet High Profile 8/10-bit stills: `tools/ratchet_444_still_gate.sh` (18/18 C byte-identical and `recon == aomdec == dav1d`, run in CI shard 1; monotonic `zenmetrics` scores validated locally via `--iqa`). Legacy 8-bit stills: byte-identical to `aomdec` AND `dav1d` on 10/10 cells (36..200 px, qp 0/20/30/35/45, incl. coded-lossless). 8-bit inter (non-funnel arm: luma-ME MV + motion-compensated chroma prediction, no `uv_mode`): byte-identical to `aomdec` on 45/45 matrix cells (dup/rand/shift × 64x64..256x128 × p{0,6,13}) + 4/4 moving-content + 6/6 inter-chain frames, all planes — `tools/chroma_444_inter_gate.sh` (local gate) over `examples/probe_444*.rs`. RD quality measured locally (`tools/rd_ext_sweep.sh`, local RD sweep, SSIMULACRA2 + per-plane PSNR vs `aomenc --i444 --profile=1`) — 396 cells, 0 failures, monotonic RD everywhere; chroma earns its bits (U/V PSNR +1.3..+15.3 dB vs own 4:2:0 at matched qp); frontier x1.74 vs libaom vs the 4:2:0 baseline's x1.46 |
 
 ### Outside the envelope by design
 

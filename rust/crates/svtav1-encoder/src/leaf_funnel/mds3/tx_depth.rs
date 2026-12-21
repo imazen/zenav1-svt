@@ -534,8 +534,10 @@ pub(super) fn search_tx_depths(
             // cost, drop the depth. `svt_aom_get_tx_size_bits` for intra
             // == the tx_size rate at (cat, ctx, depth) (skip/has-coeff
             // only gate the inter path).
-            if cfg.txs_quadrant_sf != 0 && depth > 0 {
-                let normlized = ((txb as u64 + 1) * best_cost) / txbs as u64;
+            // A forced starting depth (4:4:4 multi-UV or 8x8 lossless)
+            // has no preceding candidate to prune against.
+            if cfg.txs_quadrant_sf != 0 && depth > start_depth {
+                let normalized = ((txb as u64 + 1) * best_cost) / txbs as u64;
                 let tsb = if cands[ci].is_inter() {
                     // Inert at the IBC presets (quadrant_sf == 0 at
                     // txs_level 2/3) — kept faithful to
@@ -568,7 +570,7 @@ pub(super) fn search_tx_depths(
                     rates.tx_size[tsz_cat][tsz_ctx][depth as usize] as u64
                 };
                 let cost_tmp = rdcost(lambda3, dep_bits + tsb, dep_dist);
-                if cost_tmp * 100 > normlized * cfg.txs_quadrant_sf {
+                if cost_tmp * 100 > normalized * cfg.txs_quadrant_sf {
                     aborted = true;
                     break;
                 }

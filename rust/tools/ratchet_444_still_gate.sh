@@ -125,7 +125,8 @@ PY
     fi
     if ! "$DAV1D" -i "$d/rs.obu" -o "$d/dav.yuv" >"$d/dav.log" 2>&1 \
         || ! cmp -s "$d/enc.yuv" "$d/aom.yuv" \
-        || ! cmp -s "$d/aom.yuv" "$d/dav.yuv"; then
+        || ! cmp -s "$d/aom.yuv" "$d/dav.yuv" \
+        || { [[ "$qp" -eq 0 ]] && ! cmp -s "$d/rs.yuv" "$d/aom.yuv"; }; then
         printf '  RECON_MISMATCH %-26s\n' "$label"
         decfail=$((decfail + 1))
         return
@@ -145,6 +146,13 @@ for bd in 8 10; do
     run_cell "photo_256_b${bd}_q35_p0_t3" "crop:$PHOTO" 256 256 "$bd" 35 0 3
     run_cell "photo_512x384_b${bd}_q55_p1_t1_vb0" "crop:$PHOTO" 512 384 "$bd" 55 1 1 0
 done
+
+# Native 10-bit color keeps its own reconstruction at the fast presets,
+# including when the last superblock is clipped to odd frame dimensions.
+run_cell "grad_64_b10_q35_p9_t1" "gradient" 64 64 10 35 9 1
+run_cell "grad_65x51_b10_q35_p9_t1" "gradient" 65 51 10 35 9 1
+run_cell "grad_65x51_b10_q0_p9_t1" "gradient" 65 51 10 0 9 1
+run_cell "photo_192x191_b10_q35_p9_t1" "crop:$PHOTO" 192 191 10 35 9 1
 
 iqa_fail=0
 if [[ "$RUN_IQA" -eq 1 ]]; then
