@@ -1673,38 +1673,7 @@ pub fn fwd_txfm2d_c_exact(
     ud_flip: bool,
     lr_flip: bool,
 ) -> bool {
-    // SIMD fast path: square DCT-DCT with no flips (byte-exact, additive).
-    if col_1d == 0
-        && row_1d == 0
-        && w == h
-        && !ud_flip
-        && !lr_flip
-        && crate::txfm_simd::try_fwd_dct_square(input, output, input_stride, w)
-    {
-        return true;
-    }
-    // SIMD fast path: non-square (rectangular) DCT-DCT, no flips.
-    if col_1d == 0
-        && row_1d == 0
-        && w != h
-        && !ud_flip
-        && !lr_flip
-        && crate::txfm_simd::try_fwd_dct_rect(input, output, input_stride, w, h)
-    {
-        return true;
-    }
-    // SIMD fast path: ADST_DCT / DCT_ADST / ADST_ADST (8x8/16x16/8x16/16x8),
-    // no flips.
-    if !ud_flip
-        && !lr_flip
-        && crate::txfm_simd::try_fwd_adst(input, output, input_stride, w, h, col_1d, row_1d)
-    {
-        return true;
-    }
-    // SIMD fast path: extended types — FLIPADST (all combos, with the block
-    // edge flip), IDENTITY (IDTX), and the mixed V_/H_ types. Gated internally
-    // by `simd_ext_supported`.
-    if crate::txfm_simd::try_fwd_ext(
+    fwd_txfm2d_c_exact_bd(
         input,
         output,
         input_stride,
@@ -1714,22 +1683,87 @@ pub fn fwd_txfm2d_c_exact(
         row_1d,
         ud_flip,
         lr_flip,
-    ) {
-        return true;
-    }
-    // SIMD fast path: 4-dim sizes (4x4/4x8/8x4/4x16/16x4), any tx type.
-    if crate::txfm_simd::try_fwd_4dim(
-        input,
-        output,
-        input_stride,
-        w,
-        h,
-        col_1d,
-        row_1d,
-        ud_flip,
-        lr_flip,
-    ) {
-        return true;
+        8,
+    )
+}
+
+/// Bit-depth-aware [`fwd_txfm2d_c_exact`]: SIMD fast paths use 32-bit
+/// `mullo_epi32` butterflies that rely on `bd <= 10` residual bounds, so
+/// `bd > 10` (12-bit Profile 2) bypasses forward SIMD and runs scalar
+/// `fwd_txfm2d_core` whose `half_btf` uses `i64`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn fwd_txfm2d_c_exact_bd(
+    input: &[i16],
+    output: &mut [TranLow],
+    input_stride: usize,
+    w: usize,
+    h: usize,
+    col_1d: u8,
+    row_1d: u8,
+    ud_flip: bool,
+    lr_flip: bool,
+    bd: u8,
+) -> bool {
+    if bd <= 10 {
+        // SIMD fast path: square DCT-DCT with no flips (byte-exact, additive).
+        if col_1d == 0
+            && row_1d == 0
+            && w == h
+            && !ud_flip
+            && !lr_flip
+            && crate::txfm_simd::try_fwd_dct_square(input, output, input_stride, w)
+        {
+            return true;
+        }
+        // SIMD fast path: non-square (rectangular) DCT-DCT, no flips.
+        if col_1d == 0
+            && row_1d == 0
+            && w != h
+            && !ud_flip
+            && !lr_flip
+            && crate::txfm_simd::try_fwd_dct_rect(input, output, input_stride, w, h)
+        {
+            return true;
+        }
+        // SIMD fast path: ADST_DCT / DCT_ADST / ADST_ADST (8x8/16x16/8x16/16x8),
+        // no flips.
+        if !ud_flip
+            && !lr_flip
+            && crate::txfm_simd::try_fwd_adst(input, output, input_stride, w, h, col_1d, row_1d)
+        {
+            return true;
+        }
+        // SIMD fast path: extended types — FLIPADST (all combos, with the block
+        // edge flip), IDENTITY (IDTX), and the mixed V_/H_ types. Gated internally
+        // by `simd_ext_supported`.
+        if crate::txfm_simd::try_fwd_ext(
+            input,
+            output,
+            input_stride,
+            w,
+            h,
+            col_1d,
+            row_1d,
+            ud_flip,
+            lr_flip,
+        ) {
+            return true;
+        }
+        // SIMD fast path: 4-dim sizes (4x4/4x8/8x4/4x16/16x4), any tx type.
+        if crate::txfm_simd::try_fwd_4dim(
+            input,
+            output,
+            input_stride,
+            w,
+            h,
+            col_1d,
+            row_1d,
+            ud_flip,
+            lr_flip,
+        ) {
+            return true;
+        }
     }
     let col_func = match get_fwd_txfm_func(col_1d, h) {
         Some(f) => f,

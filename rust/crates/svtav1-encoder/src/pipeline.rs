@@ -579,7 +579,7 @@ impl<'stop> EncodePipeline<'stop> {
                 || self.superres_denom.is_some()
                 || (self.bit_depth != 8
                     && !(proven_444_still
-                        && self.bit_depth == 10
+                        && matches!(self.bit_depth, 10 | 12)
                         && hbd_source.is_some()
                         && self.hdr.hbd_mds != 0)))
         {
@@ -751,6 +751,15 @@ impl<'stop> EncodePipeline<'stop> {
             sc_derivation.intrabc_level = 0;
             sc_derivation.allow_intrabc = false;
             sc_derivation.allow_screen_content_tools = sc_derivation.palette_level != 0;
+        }
+        // 12-bit Profile 2 stills keep screen-content tools (IntraBC and palette)
+        // off until 12-bit IntraBC bilinear rounding (round_0=5, round_1=9) and
+        // 4096-entry palette histograms are separately gated.
+        if self.bit_depth == 12 {
+            sc_derivation.palette_level = 0;
+            sc_derivation.intrabc_level = 0;
+            sc_derivation.allow_intrabc = false;
+            sc_derivation.allow_screen_content_tools = false;
         }
         // Hoisted out of the walk: `&self` is borrowed across the pack loop, and
         // this is a frame-constant. One value for the header writer and the

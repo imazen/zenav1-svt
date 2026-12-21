@@ -438,6 +438,7 @@ fn dc_quant_qtx(qindex: i32, bit_depth: u8) -> f64 {
     match bit_depth {
         8 => f64::from(svtav1_dsp::quant_tables::DC_QLOOKUP_8[i]),
         10 => f64::from(crate::bd10::DC_QLOOKUP_10[i]),
+        12 => f64::from(crate::bd10::dc_qlookup_12(i as u8)),
         other => panic!("dc_quant_qtx: unsupported bit depth {other}"),
     }
 }
@@ -503,6 +504,7 @@ pub fn convert_qindex_to_q(qindex: i32, bit_depth: u8) -> f64 {
     match bit_depth {
         8 => f64::from(svtav1_dsp::quant_tables::AC_QLOOKUP_8[i]) / 4.0,
         10 => f64::from(crate::bd10::AC_QLOOKUP_10[i]) / 16.0,
+        12 => f64::from(crate::bd10::ac_qlookup_12(i as u8)) / 64.0,
         other => panic!("convert_qindex_to_q: unsupported bit depth {other}"),
     }
 }

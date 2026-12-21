@@ -395,7 +395,9 @@ pub struct TxbScratch {
     pub ctx: [i8; MAX_TXB_COEFF_AREA],
     /// `av1_write_coeffs_txb_1d`'s `cached_level` — C keeps it in `ec_ctx`
     /// (persistent, not a stack VLA) for the same reason it lives here.
-    pub cached_level: [i16; MAX_TXB_COEFF_AREA],
+    /// Widened to `i32` because 12-bit quantized levels can exceed `i16::MAX`
+    /// (`32767`) on large DCT blocks at low QP.
+    pub cached_level: [i32; MAX_TXB_COEFF_AREA],
     /// `av1_write_coeffs_txb_1d`'s `cached_sign`.
     pub cached_sign: [u8; MAX_TXB_COEFF_AREA],
 }
@@ -405,7 +407,7 @@ impl TxbScratch {
         TxbScratch {
             levels: [0u8; LEVELS_SCRATCH_LEN],
             ctx: [0i8; MAX_TXB_COEFF_AREA],
-            cached_level: [0i16; MAX_TXB_COEFF_AREA],
+            cached_level: [0i32; MAX_TXB_COEFF_AREA],
             cached_sign: [0u8; MAX_TXB_COEFF_AREA],
         }
     }
@@ -1585,7 +1587,7 @@ fn write_coeffs_txb_1d_inner(
         let pos = scan[c] as usize;
         let v = coeffs[pos];
         let level = v.abs();
-        cached_level[c] = level as i16;
+        cached_level[c] = level;
         cached_sign[c] = u8::from(v < 0);
         cul_level += level;
         let coeff_ctx = coeff_contexts[pos] as usize;
@@ -1596,7 +1598,7 @@ fn write_coeffs_txb_1d_inner(
         let pos = scan[c] as usize;
         let v = coeffs[pos];
         let level = v.abs();
-        cached_level[c] = level as i16;
+        cached_level[c] = level;
         cached_sign[c] = u8::from(v < 0);
         cul_level += level;
         let coeff_ctx = coeff_contexts[pos] as usize;
@@ -1606,7 +1608,7 @@ fn write_coeffs_txb_1d_inner(
 
     // Forward pass: signs + golomb from the cached data (no coeff re-read).
     for c in 0..eob_us {
-        let level = i32::from(cached_level[c]);
+        let level = cached_level[c];
         if level != 0 {
             if c == 0 {
                 w.write_symbol(cached_sign[c] as usize, &mut dc_sign_row[dc_sign_ctx], 2);
@@ -1858,5 +1860,39 @@ mod tx_class_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn write_coeffs_txb_1d_handles_levels_above_i16_max() {
+        let scan = crate::entropy::scan_tables::scan(TX_4X4, 0);
+        // eob == 2 takes the multi-coeff cached_level path (previously truncated
+        // level as i16, wrapping 60_000 negative and omitting write_golomb).
+        let mut coeffs_big = [0i32; 16];
+        coeffs_big[scan[0] as usize] = 60_000;
+        coeffs_big[scan[1] as usize] = -40_000;
+
+        let mut coeffs_small = [0i32; 16];
+        coeffs_small[scan[0] as usize] = 14;
+        coeffs_small[scan[1] as usize] = -14;
+
+        let encode_one = |coeffs: &[i32; 16], expected_cul: i32| -> alloc::vec::Vec<u8> {
+            let mut fc = CoeffFc::for_qindex(100);
+            let mut w = AomWriter::new(64);
+            let cul = write_coeffs_txb_1d(
+                &mut fc, &mut w, TX_4X4, DCT_DCT, 0, 0, 0, coeffs, 2, 0, 100, false, false,
+            );
+            assert_eq!(cul & COEFF_CONTEXT_MASK, expected_cul);
+            w.done().to_vec()
+        };
+
+        let big_bytes = encode_one(&coeffs_big, COEFF_CONTEXT_MASK);
+        let small_bytes = encode_one(&coeffs_small, 28);
+        // Two 16-bit Golomb escapes add ~64 bits (~8 bytes) over level 14.
+        assert!(
+            big_bytes.len() >= small_bytes.len() + 6,
+            "60000/-40000 must emit Golomb escapes (got {} vs {} bytes)",
+            big_bytes.len(),
+            small_bytes.len()
+        );
     }
 }

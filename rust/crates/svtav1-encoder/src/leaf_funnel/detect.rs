@@ -212,10 +212,20 @@ pub(super) fn chroma_var_arm_fires_hbd(
             sum_l += diff;
             sse_l += diff * diff;
         }
-        // `highbd_10_variance` (svt_psnr.c:146): downscale the accumulators
-        // with ROUND_POWER_OF_TWO before combining — NOT after.
-        let sse = (sse_l + 8) >> 4; // ROUND_POWER_OF_TWO(sse_l, 4)
-        let sum = (sum_l + 2) >> 2; // ROUND_POWER_OF_TWO(sum_l, 2)
+        // `highbd_{10,12}_variance` (svt_psnr.c:146): downscale the
+        // accumulators by `bd - 8` (sum) / `2 * (bd - 8)` (sse) with
+        // ROUND_POWER_OF_TWO before combining — NOT after.
+        let sh = u32::from(bd.saturating_sub(8));
+        let sse = if sh > 0 {
+            (sse_l + (1i64 << (2 * sh - 1))) >> (2 * sh)
+        } else {
+            sse_l
+        };
+        let sum = if sh > 0 {
+            (sum_l + (1i64 << (sh - 1))) >> sh
+        } else {
+            sum_l
+        };
         let n = (cw * chh) as i64;
         let var = (sse - (sum * sum) / n).max(0) as u32;
         // block_var = ROUND_POWER_OF_TWO(var, log2(cw*chh)).

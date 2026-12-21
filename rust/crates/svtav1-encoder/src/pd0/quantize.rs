@@ -396,12 +396,13 @@ pub(super) fn tx_quant_core(
             }
         }
     } else {
-        svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(
+        svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch_bd(
             &s.residual[..residual_len],
             coeffs,
             sq_size,
             tx_size,
             TxType::DctDct,
+            bit_depth,
         );
     }
 
@@ -451,13 +452,13 @@ pub(super) fn tx_quant_core(
     // mainline keeps the `hbd_md = 0` pin around the multi-pass PD loop
     // that the fork commit removes.
     let used = packed_w * packed_h;
-    let eob = if bit_depth == 10 {
-        // Ghost Robot `2c66d9ea` — `quants_bd`/`deq_bd` (the 10-bit table
+    let eob = if bit_depth > 8 {
+        // Ghost Robot `2c66d9ea` — `quants_bd`/`deq_bd` (the HBD table
         // `svt_av1_build_quantizer` built with `static_config.sharpness`
         // folded in) and the highbd kernels: `svt_av1_highbd_quantize_b`
         // / `svt_av1_highbd_quantize_b_qm` (full_loop.c:1346 hbd arm),
         // which run WITHOUT the bd8 kernels' INT16 clamp.
-        let t = crate::quant::build_quant_table_bd_sharp(qindex_off, 10, sharpness);
+        let t = crate::quant::build_quant_table_bd_sharp(qindex_off, bit_depth, sharpness);
         match (qm_level < 15)
             .then(|| crate::qm::qm_slices(usize::from(qm_level), false, c_tx_size))
             .flatten()

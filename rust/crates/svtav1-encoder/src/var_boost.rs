@@ -50,7 +50,8 @@ pub fn convert_qindex_to_q_fp8(qindex: i32, bit_depth: u8) -> i32 {
     match bit_depth {
         8 => i32::from(AC_QLOOKUP_8[q]) << 6,
         10 => i32::from(crate::bd10::AC_QLOOKUP_10[q]) << 4,
-        _ => unreachable!("bit_depth must be 8 or 10 (bd12 out of scope, bd10-port-map.md)"),
+        12 => i32::from(crate::bd10::ac_qlookup_12(q as u8)) << 2,
+        _ => unreachable!("bit_depth must be 8, 10, or 12"),
     }
 }
 

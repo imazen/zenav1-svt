@@ -341,7 +341,7 @@ pub(super) fn encode_one_tile_body(
     // `hbd_md`, which puts C back on the source samples, so the port keeps
     // the source path there too.
     let pd0_video_recon =
-        matches!(sc_arm, crate::sc_detect::ScArm::Video { .. }) && bit_depth != 10;
+        matches!(sc_arm, crate::sc_detect::ScArm::Video { .. }) && !matches!(bit_depth, 10 | 12);
     // C `product_prediction_fun_table_pd0[1]` — PD0's INTER arm, live on
     // exactly the frames that have a reference. `inter_md.is_some()` IS
     // "this frame is a non-I slice with a DPB reference" (the same
@@ -880,7 +880,7 @@ pub(super) fn encode_one_tile_body(
     // == 0`; that was the fourth independent copy of the bd10 alignment
     // gate, and it was screening a hazard the buffer shape had already
     // removed.
-    let bd10_canvas_ok = bit_depth == 10;
+    let bd10_canvas_ok = matches!(bit_depth, 10 | 12);
     // bd10 FULL-RD (task #94, MODE axis): below eff-M9 the coded mode is
     // the MDS1/MDS3 full-RD winner, not the MDS0 survivor, so the bd10
     // canvas alone is not enough — widening only MDS0 to M6..M8 was
@@ -1023,6 +1023,7 @@ pub(super) fn encode_one_tile_body(
             w,
             h,
             base_qindex,
+            bit_depth,
             md_frame_cdfs,
             entropy.tile_mi,
             source,
@@ -1073,6 +1074,7 @@ pub(super) fn encode_one_tile_body(
                 w,
                 h,
                 cwid,
+                bit_depth,
                 chroma_src.unwrap(),
                 hbd_src,
                 entropy,
@@ -1176,6 +1178,7 @@ pub(super) fn encode_one_tile_body(
             if let Some(enc_y) = enc_y_recon.as_deref_mut() {
                 seed_rect(enc_y, w, sb_x0, sb_y0, sb_cur_w, sb_cur_h, 128u8);
             }
+            let mid_hbd = 1u16 << bit_depth.saturating_sub(1);
             seed_rect(
                 &mut tile_frame_recon10,
                 w,
@@ -1183,7 +1186,7 @@ pub(super) fn encode_one_tile_body(
                 sb_y0,
                 sb_cur_w,
                 sb_cur_h,
-                512u16,
+                mid_hbd,
             );
             let cx0 = chroma_format.chroma_width(sb_x0);
             let cy0 = chroma_format.chroma_height(sb_y0);
@@ -1209,7 +1212,7 @@ pub(super) fn encode_one_tile_body(
                 cy0,
                 c_sb_w,
                 c_sb_h,
-                512u16,
+                mid_hbd,
             );
             seed_rect(
                 &mut tile_frame_v_recon10,
@@ -1218,7 +1221,7 @@ pub(super) fn encode_one_tile_body(
                 cy0,
                 c_sb_w,
                 c_sb_h,
-                512u16,
+                mid_hbd,
             );
 
             // C `svt_aom_mode_decision_configure_sb` (md_process.c:796):
@@ -1231,7 +1234,7 @@ pub(super) fn encode_one_tile_body(
                 fun_frame.as_mut(),
             ) {
                 f.lambda = u64::from(sl.full_8bit);
-                f.lambda10 = u64::from(sl.full_10bit);
+                f.lambda10 = sl.full_10bit;
                 f.inter_fast_lambda = sl.fast_8bit;
             }
             // The SAME value, for the two partition-side costs C also
@@ -1261,7 +1264,8 @@ pub(super) fn encode_one_tile_body(
                     && bd10_mds3_bump
                     && sb_inter_lambda.is_none());
             let mut sb_md_full_lambda10: u64 = if need_full_lambda10 {
-                u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
+                crate::pd0::kf_full_lambda_hbd_tuned(
+                    bit_depth,
                     base_qindex,
                     u32::from(picture_qp),
                     hdr_alt_lambda,
@@ -1272,7 +1276,7 @@ pub(super) fn encode_one_tile_body(
                         tune_iq,
                         lw_bump,
                     )),
-                ))
+                )
             } else {
                 0
             };
@@ -1326,13 +1330,14 @@ pub(super) fn encode_one_tile_body(
                     lw_opt,
                 ));
                 let sb_assigned10 = if need_full_lambda10 {
-                    u64::from(crate::pd0::kf_full_lambda_bd10_tuned(
+                    crate::pd0::kf_full_lambda_hbd_tuned(
+                        bit_depth,
                         sbq,
                         u32::from(picture_qp),
                         hdr_alt_lambda,
                         i32::from(sbq) - i32::from(fh_base_qindex),
                         lw_opt,
-                    ))
+                    )
                 } else {
                     0
                 };
@@ -2211,11 +2216,12 @@ pub(super) fn encode_one_tile_body(
                     let lambda = if fh_delta_q_present && sb_qindex_plan.is_some() {
                         sb_md_full_lambda10
                     } else {
-                        u64::from(crate::pd0::kf_full_lambda_bd10(
+                        crate::pd0::kf_full_lambda_hbd(
+                            bit_depth,
                             base_qindex,
                             u32::from(picture_qp),
                             speed_config.preset,
-                        ))
+                        )
                     };
                     live.encode_sb(
                         &mut tree,

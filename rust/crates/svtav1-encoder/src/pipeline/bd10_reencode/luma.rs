@@ -260,7 +260,7 @@ pub(in super::super) fn bd10_reencode_luma(
         // recomputes `full_lambda_md` for every superblock) — resolve it
         // here, where `sb_idx` is known, so every leaf of this SB
         // quantizes against its own lambda.
-        let lambda = sb_lambda10.map_or(lambda_bd10, |m| u64::from(m[sb_idx].full_10bit));
+        let lambda = sb_lambda10.map_or(lambda_bd10, |m| m[sb_idx].full_10bit);
         // `rdoq_ctrls->enabled` is per-SB too — a light-PD1 arm zeroes the
         // level, which fp-quantizes instead of running the trellis.
         let rdoq_level = if sb_enc_rdoq.is_none_or(|m| m[sb_idx]) {
@@ -775,12 +775,13 @@ pub(in super::super) fn bd10_reencode_node(
                         }
                         let mut cf = alloc::vec![0i32; n];
                         let c_tx = crate::entropy::coeff_c::tx_size_from_dims(bw, bh);
-                        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(
+                        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch_bd(
                             &res,
                             &mut cf,
                             bw,
                             crate::leaf_funnel::TX_SIZE_FROM_C[c_tx],
                             crate::leaf_funnel::TX_TYPE_FROM_C[d.tx_type as usize],
+                            bd,
                         );
                         debug_assert!(ok, "fwd txfm {bw}x{bh} type {}", d.tx_type);
                         let (pw0, ph0) = (bw.min(32), bh.min(32));
@@ -1226,12 +1227,13 @@ fn bd10_reencode_leaf_txs(
                     }
                     let mut cf = alloc::vec![0i32; n];
                     let c_tx = crate::entropy::coeff_c::tx_size_from_dims(txw, txh);
-                    let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(
+                    let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch_bd(
                         &res,
                         &mut cf,
                         txw,
                         crate::leaf_funnel::TX_SIZE_FROM_C[c_tx],
                         crate::leaf_funnel::TX_TYPE_FROM_C[tt],
+                        bd,
                     );
                     debug_assert!(ok, "fwd txfm {txw}x{txh} type {tt}");
                     let (pw, ph) = (txw.min(32), txh.min(32));

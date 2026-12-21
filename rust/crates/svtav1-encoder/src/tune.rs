@@ -255,8 +255,9 @@ pub struct SsimRdmult {
     pub num_rows: usize,
     /// `ed_ctx->pic_full_lambda[EB_8_BIT_MD]`.
     pub pic_full8: u32,
-    /// `ed_ctx->pic_full_lambda[EB_10_BIT_MD]`.
-    pub pic_full10: u32,
+    /// `ed_ctx->pic_full_lambda[EB_10_BIT_MD]` (or 12-bit equivalent, which
+    /// exceeds `u32::MAX` at high QP).
+    pub pic_full10: u64,
     /// `ed_ctx->pic_fast_lambda[EB_8_BIT_MD]` — the SAD-table lambda the
     /// inter MV search's `dist_type == SAD` arm prices with
     /// (product_coding_loop.c:1923). `pic_fast_lambda[EB_10_BIT_MD]`

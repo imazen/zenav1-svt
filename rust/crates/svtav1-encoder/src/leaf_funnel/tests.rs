@@ -278,7 +278,7 @@ fn pristine_chroma_variance_matches_sized_c_at_both_depths() {
             let src: Vec<u16> = (0..stride * (h + 1)).map(|_| next()).collect();
             let pred: Vec<u16> = (0..w * h).map(|_| next()).collect();
             let offset = stride + 2;
-            let got = residual_variance_hbd(&src, stride, 2, 1, &pred, w, h);
+            let got = residual_variance_hbd(&src, stride, 2, 1, &pred, w, h, 10);
             let expected = svtav1_cref::chroma_variance10(&pred, w, &src[offset..], stride, w, h);
             assert_eq!(got, u64::from(expected), "10-bit {w}x{h}");
             let src8: Vec<u8> = src.iter().map(|x| (x >> 2) as u8).collect();
@@ -294,8 +294,8 @@ fn pristine_chroma_variance_matches_sized_c_at_both_depths() {
     pred[0] = 6;
     pred[1] = 8;
     let src = [0u16; 16];
-    let forward = residual_variance_hbd(&src, 4, 0, 0, &pred, 4, 4);
-    let reverse = residual_variance_hbd(&pred, 4, 0, 0, &src, 4, 4);
+    let forward = residual_variance_hbd(&src, 4, 0, 0, &pred, 4, 4, 10);
+    let reverse = residual_variance_hbd(&pred, 4, 0, 0, &src, 4, 4, 10);
     assert_eq!(
         forward,
         u64::from(svtav1_cref::chroma_variance10(&pred, 4, &src, 4, 4, 4))

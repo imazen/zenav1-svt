@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **219
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **226
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **9** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -46,7 +46,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | global motion is not implemented for this frame: C's svt_aom_global_motion_estimation would search (global_me.c:190), and this port could not run the search — the picture-analysis reference for a (list, ref) slot the search needs is missing, or the derived downsample level is not GM_FULL (crate::port_global_me::GmSearchError) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | tune 5 (VMAF) on 10-bit random-access inputs is not implemented (unsharp preprocessing targets 8-bit luma only) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts VBR only outside LOW_DELAY, enc_settings.c:177 | VBR rate control is not implemented: the ported two-pass arm (`svt_aom_process_rc_stat`/`av1_set_target_rate`, pass2_strategy.c) needs first-pass statistics, and firstpass.c is not ported — wiring VBR without them would emit CRF-shaped output under a bitrate label. Use RcMode::Cbr (LOW_DELAY) or RcMode::Cqp/Crf |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | accepts | ChromaFormat::Yuv444 native 10-bit lossy stills are not implemented above native preset 9 |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | accepts | ChromaFormat::Yuv444 native 10/12-bit lossy stills are not implemented above native preset 9 |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | accepts | an inter frame header field is not implemented for this configuration: use_ref_frame_mvs at mfmv_level >= 2 needs the TPL r0 and the references' own is_mfmv_used (crate::inter_hdr_arm:: InterHdrError), which this pipeline does not carry to the header; reached only with TPL on (random access, aq_mode 2) |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | accepts | film-grain denoise with 10-bit superres is not implemented: the native-input u8 canvas exists only after the u16 downscale, which runs after denoise — C's packed-buffer order has no u16 equivalent here |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | accepts | pred_structure RandomAccess with superres is not implemented: references at a different coded width inside the window need decoder verification first |
@@ -56,7 +56,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 
 | where | refusal |
 |---|---|
-| `crates/svtav1-encoder/src/enhancements.rs` | aom-screen-tools-v1 is measured for all-intra 4:2:0 only |
+| `crates/svtav1-encoder/src/enhancements.rs` | aom-screen-tools-v1 is measured for 8/10-bit all-intra 4:2:0 only |
 | `crates/svtav1-encoder/src/enhancements.rs` | deep-search-v1 is a Zen extension measured for 8-bit all-intra 4:2:0 |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | AV1 sRGB-identity CICP (1/13/0) implies full range and cannot signal limited range |
 | `crates/svtav1-encoder/src/entropy/obu.rs` | frame is too large to tile: MAX_TILE_AREA forces more tiles than MAX_TILE_ROWS (64) tile rows can supply at this width |
@@ -123,7 +123,10 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | CBR rate control requires pred_structure == LOW_DELAY — C's own constraint (enc_settings.c:157, \"CBR Rate control is currently not supported for RANDOM_ACCESS/ALL_INTRA, use VBR mode\") |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hierarchical_levels > 5 is outside C's own supported range (enc_settings.c:275, \"Hierarchical Levels supported: [0-5]\") and the pred-struct tables end at level 5. Use hierarchical_levels <= 5 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) supports only CRF/CQP rate control modes (C verify_settings, enc_settings.c:634) |
-| `crates/svtav1-encoder/src/pipeline/config_check.rs` | bit depth must be 8 or 10 — C v4.3.1 rejects every other depth at encoder init (svt_av1_verify_settings, Globals/enc_settings.c:513), so no oracle exists at any other depth: this is C's envelope, not this port's backlog |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | 12-bit Profile 2 encoding is supported for all-intra stills only (intra_period == 1) |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | 12-bit Profile 2 stills do not support film grain synthesis |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | 12-bit Profile 2 stills do not support superres |
+| `crates/svtav1-encoder/src/pipeline/config_check.rs` | bit depth must be 8, 10, or 12 (12-bit Profile 2 stills are a Zen extension; C v4.3.1 rejects every depth outside 8/10 at encoder init, svt_av1_verify_settings, Globals/enc_settings.c:513) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | hbd_mds 1 or 2 requires 10-bit input (8-bit encoding accepts -1 or 0) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) outside random access is a Zen 8-bit-luma extension (C refuses all-intra and low-delay tune 5, enc_settings.c:656) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | tune 5 (VMAF) requires 8-bit color input (C has no monochrome mode) |
@@ -131,7 +134,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y over true dims and u/v over (true_w+1)/2 x true_h at their own strides |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 hbd planes must each cover the true dims at their own strides |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 planes must each cover the true dims at their own strides |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | ChromaFormat::Yuv444 native 10-bit input is decoder-verified only for Ratchet stills (hbd_mds != 0, sb_size 64, no superres) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | ChromaFormat::Yuv444 native 10/12-bit input is decoder-verified only for Ratchet stills (hbd_mds != 0, sb_size 64, no superres) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | encode_frame_420 requires the pipeline to be built with with_chroma_420(true) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd luma plane must cover the true dims at y_stride |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd planes must cover the input dims (y at y_stride, u/v at u_stride/v_stride over w/2; FULL width under superres) |
@@ -140,13 +143,13 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | native 10-bit input needs a bd10 consumer: either preset >= 9 or a full-RD-capable preset <= 8 (non-screen content) — see docs/hbd-input-port-map.md chunk 2 |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | native 10-bit monochrome input requires a native level producer (defensive check; all current presets are supported) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_420_hbd requires the pipeline to be built with with_chroma_420(true) |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_420_hbd requires with_bit_depth(10) (8-bit sources use encode_frame_420; 12-bit is outside C's shipping envelope) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_420_hbd requires with_bit_depth(10) or with_bit_depth(12) (8-bit sources use encode_frame_420) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_422 requires the pipeline to be built with with_chroma_format(Some(ChromaFormat::Yuv422)) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_444 requires the pipeline to be built with with_chroma_format(Some(ChromaFormat::Yuv444)) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_444_hbd requires the pipeline to be built with with_chroma_format(Some(ChromaFormat::Yuv444)) |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_444_hbd requires with_bit_depth(10) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_444_hbd requires with_bit_depth(10) or with_bit_depth(12) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_hbd is the monochrome entry point; use try_encode_frame_420_hbd on a 4:2:0 pipeline |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_hbd requires with_bit_depth(10) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_hbd requires with_bit_depth(10) or with_bit_depth(12) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | u/v planes must each cover ceil(w/2) x ceil(h/2) at u_stride/v_stride |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame reached header signalling without a picture decision — unreachable since run_picture_decision covers every intra_period != 1 config (defensive; remove the caller's is_key guard instead of emitting a header that disagrees with the encode) |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame's mode-decision configuration is outside this port's envelope: sig_deriv_mode_decision_config_default declined a level (crate::inter_hdr_arm::md_config_inputs) |
@@ -160,6 +163,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/pack_phase.rs` | dlf level outside svt_aom_set_dlf_controls' 0..=7 |
 | `crates/svtav1-encoder/src/pipeline/pack_phase.rs` | native 10-bit source went unconsumed (the bd10 level re-encode was skipped for this frame's partition trees) — the encode would have silently truncated to 8 bits; see docs/hbd-input-port-map.md chunk 2 |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | 10-bit encode_planar requires SampleType::U16 with BitPacking::U10_LSB (right-aligned 0..=1023 codes; P010 and full 16-bit are refused) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | 12-bit encode_planar requires SampleType::U16 with BitPacking::U12_LSB (right-aligned 0..=4095 codes; MSB-aligned and full 16-bit are refused) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | 3-plane PlanarView must contain either [Y, Cb, Cr] or [R, G, B] |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | 8-bit encode_planar requires SampleType::U8 with BitPacking::Full |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | Cb and Cr planes must share identical subsampling divisors |
@@ -171,14 +175,14 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView must have 1 plane (Y) or 3 planes (Y/Cb/Cr or R/G/B) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane dimensions do not match pipeline frame dimensions |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | PlanarView plane subsampling divisors do not match the expected chroma layout |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | bit depth must be 8 or 10 |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | bit depth must be 8, 10, or 12 |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | monochrome PlanarView requires a monochrome pipeline (no 4:2:0/4:4:4 chroma configured) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires CICP matrix_coefficients == 0 (Identity/RGB) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires ChromaFormat::Yuv444 on the pipeline |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | single-plane PlanarView must have PlaneRole::Y |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported bit depth / chroma format combination |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
-| `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | ChromaFormat::Yuv422 is unsupported for 10/12-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | 4:2:0 RA planes must cover the true dims (y at y_stride, u/v at u_stride/v_stride over ceil(true_w/2) x ceil(true_h/2)) |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | random-access pipeline cannot continue after a post-commit error during frame submission; drop and recreate the pipeline |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | pred_structure RandomAccess is wired on try_encode_frame_420 only; this entry takes the sequential path, which cannot buffer a mini-GOP |
@@ -222,6 +226,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | animation planar input sample type/packing must match configured bit depth (U8+Full or U16+U10_LSB) |
 | `svtav1/src/animation.rs` | animation plane subsampling must match the configured color layout and alpha must be full-resolution |
 | `svtav1/src/animation.rs` | animation sample exceeds the configured bit depth |
+| `svtav1/src/animation.rs` | animation supports 8- or 10-bit only (12-bit Profile 2 is supported for stills) |
 | `svtav1/src/animation.rs` | cclv needs a field, primaries in -5000000..=5000000, and min <= avg <= max |
 | `svtav1/src/animation.rs` | crop rectangle must be nonempty and within the image |
 | `svtav1/src/animation.rs` | encode_animation_planar accepts [Y], [Y, Cb, Cr], or identity [R, G, B] with optional Alpha |
@@ -230,7 +235,8 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | premultiplied animation requires alpha |
 | `svtav1/src/animation.rs` | repeated animation duration overflow |
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
-| `svtav1/src/avif.rs` | 10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 |
+| `svtav1/src/avif.rs` | 10/12-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 |
+| `svtav1/src/avif.rs` | 12-bit Profile 2 stills do not support film grain or photon noise |
 | `svtav1/src/avif.rs` | AV1 metadata encoding supports HDR CLL, HDR MDCV and ITU-T T.35 only |
 | `svtav1/src/avif.rs` | AV1 metadata payload must not be empty |
 | `svtav1/src/avif.rs` | AV1 sequence headers support at most 65536 pixels per axis |
@@ -240,15 +246,16 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/avif.rs` | SvtParity forbids Zen enhancements |
 | `svtav1/src/avif.rs` | SvtParity forbids custom chroma quantizer deltas |
 | `svtav1/src/avif.rs` | SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen |
+| `svtav1/src/avif.rs` | SvtParity: C SVT refuses 12-bit encoding at encoder init (enc_settings.c:513); select EncodingPolicy::Zen |
 | `svtav1/src/avif.rs` | SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656] |
 | `svtav1/src/avif.rs` | SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension |
 | `svtav1/src/avif.rs` | SvtParity: native 10-bit 4:4:4 lossy M9 differs from Ratchet C on some inputs even though decoded pixels match encoder reconstruction |
 | `svtav1/src/avif.rs` | a monochrome still has no chroma quantizer to override |
-| `svtav1/src/avif.rs` | bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init) |
+| `svtav1/src/avif.rs` | bit depth must be 8, 10, or 12 (12-bit Profile 2 stills require EncodingPolicy::Zen; C v4.3.1 rejects depths outside 8/10) |
 | `svtav1/src/avif.rs` | chroma plane is shorter than (chroma_h - 1) * stride + chroma_w |
 | `svtav1/src/avif.rs` | chroma stride is smaller than chroma plane width |
 | `svtav1/src/avif.rs` | encode_planar emits one raw AV1 bitstream and cannot carry PlaneRole::Alpha (encode alpha separately with encode_y8/encode_planar or use encode_animation_planar) |
-| `svtav1/src/avif.rs` | encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB for 10-bit 4:4:4 |
+| `svtav1/src/avif.rs` | encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB or BitPacking::U12_LSB for 10/12-bit 4:4:4 |
 | `svtav1/src/avif.rs` | lossless stills and animations require film grain, photon noise and VMAF preprocessing to be disabled |
 | `svtav1/src/avif.rs` | lossless stills and animations require zero chroma quantizer deltas |
 | `svtav1/src/avif.rs` | native research presets -3/-2 require all-intra encoding |

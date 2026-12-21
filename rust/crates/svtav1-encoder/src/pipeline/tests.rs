@@ -494,8 +494,8 @@ fn mono_encodes_arbitrary_dims_and_signals_the_true_size() {
 /// misleading about why. Clippy's `no_effect` caught it; the test suite did
 /// not, because every existing assertion stopped at the variant.
 #[test]
-fn a_bit_depth_outside_8_or_10_is_refused_by_name() {
-    for bd in [1u8, 9, 11, 12, 16] {
+fn a_bit_depth_outside_8_10_or_12_is_refused_by_name() {
+    for bd in [1u8, 9, 11, 16] {
         for &chroma_420 in &[false, true] {
             let mut pipe = EncodePipeline::new(
                 64,
@@ -514,11 +514,21 @@ fn a_bit_depth_outside_8_or_10_is_refused_by_name() {
                 .bit_depth_config_error(chroma_420)
                 .unwrap_or_else(|| panic!("bit depth {bd} must be refused"));
             assert!(
-                why.contains("bit depth must be 8 or 10"),
+                why.contains("bit depth must be 8, 10, or 12"),
                 "bit depth {bd} (chroma_420={chroma_420}) refused with the wrong message: \
                      {why}"
             );
         }
+    }
+    // 12-bit is accepted for stills (intra_period == 1) and refused for video.
+    for &chroma_420 in &[false, true] {
+        let mut still = EncodePipeline::new(64, 64, 7, RcConfig::default(), 0, 1);
+        still.bit_depth = 12;
+        assert!(still.bit_depth_config_error(chroma_420).is_none());
+
+        let mut video = EncodePipeline::new(64, 64, 7, RcConfig::default(), 0, 10);
+        video.bit_depth = 12;
+        assert!(video.bit_depth_config_error(chroma_420).is_some());
     }
 }
 

@@ -46,7 +46,7 @@ impl EncodePipeline<'_> {
                 } else {
                     w
                 };
-                if self.bit_depth == 10 {
+                if self.bit_depth > 8 {
                     if let Some((y, u, v)) = final10.as_mut() {
                         crate::film_grain_synthesis::add_grain_for_output(
                             fg,
@@ -54,7 +54,7 @@ impl EncodePipeline<'_> {
                             [stride, stride >> ss_x, stride >> ss_x],
                             stride,
                             h,
-                            10,
+                            self.bit_depth,
                         );
                     }
                 } else {
@@ -236,10 +236,12 @@ impl EncodePipeline<'_> {
             prefilter10.y.as_ref(),
             prefilter10.uv.as_ref(),
         ) {
-            (10, Some(y10), Some((u10, v10))) if chroma.is_some() => {
+            (10 | 12, Some(y10), Some((u10, v10))) if chroma.is_some() => {
                 Some((y10.clone(), u10.clone(), v10.clone()))
             }
-            (10, Some(y10), _) if chroma.is_none() => Some((y10.clone(), Vec::new(), Vec::new())),
+            (10 | 12, Some(y10), _) if chroma.is_none() => {
+                Some((y10.clone(), Vec::new(), Vec::new()))
+            }
             _ => None,
         };
         recon10
@@ -286,7 +288,7 @@ impl EncodePipeline<'_> {
                     (y, u, v)
                 }};
             }
-            if self.bit_depth == 10 {
+            if self.bit_depth > 8 {
                 if let (Some(y), Some((u, v))) = (prefilter10.y.as_ref(), prefilter10.uv.as_ref()) {
                     *recon10 = Some(decoder_recon!(
                         (y.clone(), u.clone(), v.clone()),

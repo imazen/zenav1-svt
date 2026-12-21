@@ -230,7 +230,7 @@ pub(crate) fn encode_fixed_tree(
                 // forcing `sb_is_lvl6 = false` at bd10; the pd0 detector is
                 // irrelevant there (the SB is at LVL_0, the LVL_0 partition
                 // path). bd8 unchanged.
-                let sb_is_lvl6 = fx.frame.bit_depth != 10
+                let sb_is_lvl6 = fx.frame.bit_depth <= 8
                     && !crate::pd0::pd0_detector_allintra_demotes(
                         sb_vars,
                         fx.frame.static_config_qp,

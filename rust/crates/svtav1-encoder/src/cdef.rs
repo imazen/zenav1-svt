@@ -196,7 +196,8 @@ pub fn pick_cdef_params_from_qp(
     let q_raw = match bit_depth {
         8 => AC_QLOOKUP_8[qindex as usize] as i32,
         10 => crate::bd10::AC_QLOOKUP_10[qindex as usize] as i32,
-        _ => unreachable!("bit_depth must be 8 or 10 (bd12 out of scope, bd10-port-map.md)"),
+        12 => crate::bd10::ac_qlookup_12(qindex) as i32,
+        _ => unreachable!("bit_depth must be 8, 10, or 12"),
     };
     let q_i = q_raw >> (bit_depth - 8);
 
@@ -707,7 +708,10 @@ pub(crate) fn apply_cdef_frame_hbd_with_stop(
         width.is_multiple_of(8) && height.is_multiple_of(8),
         "8-aligned frames only"
     );
-    assert!(bit_depth == 10, "bd12 out of scope (docs/bd10-port-map.md)");
+    assert!(
+        matches!(bit_depth, 10 | 12),
+        "apply_cdef_frame_hbd_with_stop requires bit_depth 10 or 12"
+    );
     let coeff_shift = (bit_depth - 8) as i32;
     let damping = params.damping as i32 + coeff_shift;
 
@@ -1142,7 +1146,8 @@ fn finish_cdef_rd_bd(
     let lambda = match bit_depth {
         8 => crate::pd0::kf_full_lambda_8bit_unweighted(qindex) as u64,
         10 => crate::pd0::kf_full_lambda_bd10_unweighted(qindex) as u64,
-        _ => unreachable!("bit_depth must be 8 or 10 (bd12 out of scope)"),
+        12 => crate::pd0::kf_full_lambda_bd12_unweighted(qindex),
+        _ => unreachable!("bit_depth must be 8, 10, or 12"),
     };
     // C `enc_cdef.c:1030-1034`: the zero-strength cost feeds this picture's
     // `cdef_dist_dev`, read by a LATER frame's `me_based_cdef_skip` through
@@ -1738,7 +1743,10 @@ pub(crate) fn cdef_search_still_hbd_with_stop(
         width.is_multiple_of(8) && height.is_multiple_of(8),
         "8-aligned frames only"
     );
-    assert!(bit_depth == 10, "bd12 out of scope (docs/bd10-port-map.md)");
+    assert!(
+        matches!(bit_depth, 10 | 12),
+        "apply_cdef_frame_hbd_with_stop requires bit_depth 10 or 12"
+    );
     let coeff_shift = (bit_depth - 8) as i32;
     let damping = 3 + (qindex as i32 >> 6);
     let nvfb = height.div_ceil(64);

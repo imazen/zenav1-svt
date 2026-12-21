@@ -78,9 +78,17 @@ fn check_sample_packing(plane: PlaneView<'_>, bit_depth: u8) -> EncodeResult<()>
                 )));
             }
         }
+        12 => {
+            if sample != SampleType::U16 || packing != BitPacking::U12_LSB {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "12-bit encode_planar requires SampleType::U16 with BitPacking::U12_LSB \
+                     (right-aligned 0..=4095 codes; MSB-aligned and full 16-bit are refused)",
+                )));
+            }
+        }
         _ => {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "bit depth must be 8 or 10",
+                "bit depth must be 8, 10, or 12",
             )));
         }
     }
@@ -224,7 +232,8 @@ impl EncodePipeline<'_> {
     /// For 8-bit pipelines (`bit_depth == 8`), planes must carry
     /// [`SampleType::U8`] with [`BitPacking::Full`]. For 10-bit pipelines
     /// (`bit_depth == 10`), planes must carry [`SampleType::U16`] with
-    /// [`BitPacking::U10_LSB`].
+    /// [`BitPacking::U10_LSB`]. For 12-bit pipelines (`bit_depth == 12`),
+    /// planes must carry [`SampleType::U16`] with [`BitPacking::U12_LSB`].
     ///
     /// # Errors
     ///
@@ -256,12 +265,12 @@ impl EncodePipeline<'_> {
                         let (yd, y_st) = plane_bytes_stride(y)?;
                         self.try_encode_frame(&yd, y_st)
                     }
-                    10 => {
+                    10 | 12 => {
                         let (ys, y_st) = plane_sample_stride_u16(y)?;
                         self.try_encode_frame_hbd(&ys, y_st)
                     }
                     _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
-                        "bit depth must be 8 or 10",
+                        "bit depth must be 8, 10, or 12",
                     ))),
                 }
             }
@@ -322,7 +331,7 @@ impl EncodePipeline<'_> {
                 let (d2, st2) = plane_bytes_stride(p2)?;
                 self.try_encode_frame_420_strided(&d0, st0, &d1, st1, &d2, st2)
             }
-            (10, ChromaFormat::Yuv420) => {
+            (10 | 12, ChromaFormat::Yuv420) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
@@ -334,7 +343,7 @@ impl EncodePipeline<'_> {
                 let (d2, st2) = plane_bytes_stride(p2)?;
                 self.try_encode_frame_444_strided(&d0, st0, &d1, st1, &d2, st2)
             }
-            (10, ChromaFormat::Yuv444) => {
+            (10 | 12, ChromaFormat::Yuv444) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
@@ -346,8 +355,8 @@ impl EncodePipeline<'_> {
                 let (d2, st2) = plane_bytes_stride(p2)?;
                 self.try_encode_frame_422_strided(&d0, st0, &d1, st1, &d2, st2)
             }
-            (10, ChromaFormat::Yuv422) => Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "ChromaFormat::Yuv422 is unsupported for 10-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) [C: rejects]",
+            (10 | 12, ChromaFormat::Yuv422) => Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "ChromaFormat::Yuv422 is unsupported for 10/12-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) [C: rejects]",
             ))),
             _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "unsupported bit depth / chroma format combination",

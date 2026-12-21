@@ -341,7 +341,10 @@ impl DepthWalk<'_, '_> {
                                         + c * quad
                                         + x] as i64
                                 }
-                                None => (self.y_src[sy + x] as i64) << 2,
+                                None => {
+                                    (self.y_src[sy + x] as i64)
+                                        << u32::from(self.fx.frame.bit_depth.saturating_sub(8))
+                                }
                             };
                             src - yrec10[ry + x] as i64
                         } else {
@@ -366,10 +369,14 @@ impl DepthWalk<'_, '_> {
                                         s.u[(ccy + y) * s.c_stride + ccx + x] as i64,
                                         s.v[(ccy + y) * s.c_stride + ccx + x] as i64,
                                     ),
-                                    None => (
-                                        (self.fx.u_src[sy + x] as i64) << 2,
-                                        (self.fx.v_src[sy + x] as i64) << 2,
-                                    ),
+                                    None => {
+                                        let sh =
+                                            u32::from(self.fx.frame.bit_depth.saturating_sub(8));
+                                        (
+                                            (self.fx.u_src[sy + x] as i64) << sh,
+                                            (self.fx.v_src[sy + x] as i64) << sh,
+                                        )
+                                    }
                                 };
                                 (us - urec10[ry + x] as i64, vs - vrec10[ry + x] as i64)
                             } else {
@@ -447,7 +454,7 @@ impl DepthWalk<'_, '_> {
                                             + ev.abs_x
                                             + c * quad
                                             + x] as i64)
-                                            << 2
+                                            << u32::from(self.fx.frame.bit_depth.saturating_sub(8))
                                     }
                                 };
                                 let diff = src - yrec10[ry + x] as i64;

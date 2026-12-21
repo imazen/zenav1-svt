@@ -820,7 +820,7 @@ pub(super) fn bd10_full_rd_supported(
     // pass's chroma walk uses 4:2:0 geometry.
     let native_444 = funnel_chroma == Some(ChromaFormat::Yuv444);
     let derived_nonzero = preset <= 5 || is_islice;
-    bit_depth == 10
+    matches!(bit_depth, 10 | 12)
         && matches!(
             funnel_chroma,
             Some(ChromaFormat::Yuv420 | ChromaFormat::Yuv444)

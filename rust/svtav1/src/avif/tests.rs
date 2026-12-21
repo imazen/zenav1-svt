@@ -943,24 +943,30 @@ fn max_quality_matches_explicit_lossless() {
     assert!(AvifEncoder::quality_to_qp_static(99.0) > 0);
 }
 
-/// `with_bit_depth` whitelisted 12, which no code path can encode:
-/// `deblock::pick_filter_levels_key_frame` hits `unreachable!()` at
-/// preset >= 6 — i.e. speeds 5-10, including the DEFAULT speed 6 — and
-/// below that the sequence header would advertise seq_profile 2 without
-/// the subsampling bits that profile requires. C v4.2.0 rejects any depth
-/// but 8/10 at init (`svt_av1_verify_settings`, enc_settings.c:460).
-/// Anti-vacuity: this test PANICS without the `validate_inert_knobs` arm.
+/// 12-bit Profile 2 stills are a Zen extension: `EncodingPolicy::SvtParity(_)`
+/// refuses 12-bit as a typed error (C rejects any depth outside 8/10 at init),
+/// while the default Zen policy encodes a valid 12-bit Profile 2 still.
 #[test]
-fn bit_depth_12_is_a_typed_error_not_a_panic() {
+fn bit_depth_12_is_refused_under_svt_parity_and_accepted_under_zen() {
     let pixels = vec![100u8; 16 * 16];
-    let err = AvifEncoder::new()
+    for reference in [SvtReference::Mainline431, SvtReference::Ratchet] {
+        let err = AvifEncoder::new()
+            .with_reference(reference)
+            .with_policy(EncodingPolicy::SvtParity(reference))
+            .with_bit_depth(12)
+            .encode_y8(&pixels, 16, 16, 16)
+            .expect_err("SvtParity must refuse 12-bit");
+        assert!(
+            matches!(err.error(), EncodeError::UnsupportedConfig(_)),
+            "{reference:?}: expected UnsupportedConfig, got {err:?}"
+        );
+    }
+    let encoded = AvifEncoder::new()
         .with_bit_depth(12)
         .encode_y8(&pixels, 16, 16, 16)
-        .expect_err("12-bit must be refused (C rejects it at init too)");
-    assert!(
-        matches!(err.error(), EncodeError::UnsupportedConfig(_)),
-        "expected UnsupportedConfig, got {err:?}"
-    );
+        .expect("default Zen policy must encode 12-bit Profile 2 monochrome still");
+    assert_eq!(encoded.bit_depth(), 12);
+    assert!(!encoded.data().is_empty());
 }
 
 /// `with_bit_depth` used to map every depth but 10/12 to **8, silently**

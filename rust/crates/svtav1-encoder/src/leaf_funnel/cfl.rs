@@ -285,7 +285,7 @@ pub(super) fn md_cfl_rd_pick_alpha(
         (out.dist, out.bits)
     };
 
-    md_cfl_alpha_search(plane_cost, rates, lambda, luma_mode, itr_th)
+    md_cfl_alpha_search(plane_cost, rates, lambda, luma_mode, itr_th, MAX_MODE_COST)
 }
 
 /// The bit-depth-INDEPENDENT driver of C `md_cfl_rd_pick_alpha`
@@ -330,9 +330,10 @@ pub(super) fn md_cfl_alpha_search(
     lambda: u64,
     luma_mode: usize,
     itr_th: u8,
+    max_cost: u64,
 ) -> (u8, u8, u64) {
     archmage::incant!(
-        md_cfl_alpha_search_impl(plane_cost, rates, lambda, luma_mode, itr_th),
+        md_cfl_alpha_search_impl(plane_cost, rates, lambda, luma_mode, itr_th, max_cost),
         [v3, neon, scalar]
     )
 }
@@ -344,8 +345,9 @@ fn md_cfl_alpha_search_impl_scalar(
     lambda: u64,
     luma_mode: usize,
     itr_th: u8,
+    max_cost: u64,
 ) -> (u8, u8, u64) {
-    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th)
+    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th, max_cost)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -357,8 +359,9 @@ fn md_cfl_alpha_search_impl_v3(
     lambda: u64,
     luma_mode: usize,
     itr_th: u8,
+    max_cost: u64,
 ) -> (u8, u8, u64) {
-    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th)
+    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th, max_cost)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -370,8 +373,9 @@ fn md_cfl_alpha_search_impl_neon(
     lambda: u64,
     luma_mode: usize,
     itr_th: u8,
+    max_cost: u64,
 ) -> (u8, u8, u64) {
-    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th)
+    md_cfl_alpha_search_core(plane_cost, rates, lambda, luma_mode, itr_th, max_cost)
 }
 
 #[inline(always)]
@@ -381,10 +385,11 @@ fn md_cfl_alpha_search_core(
     lambda: u64,
     luma_mode: usize,
     itr_th: u8,
+    max_cost: u64,
 ) -> (u8, u8, u64) {
     let mode_rd = rdcost(lambda, rates.uv[1][luma_mode][UV_CFL_PRED_IDX] as u64, 0);
-    let mut best_rd = MAX_MODE_COST;
-    let mut best_rd_uv = [[MAX_MODE_COST; 2]; 8]; // [joint_sign][plane]
+    let mut best_rd = max_cost;
+    let mut best_rd_uv = [[max_cost; 2]; 8]; // [joint_sign][plane]
     let mut best_c = [[0u8; 2]; 8];
     let mut best_joint_sign = 0u8;
     let mut best_joint_sign_found = false;
@@ -433,7 +438,7 @@ fn md_cfl_alpha_search_core(
                     best_c[joint_sign as usize][plane] = c as u8;
                     flag = itr_th;
                     let other = 1 - plane;
-                    if best_rd_uv[joint_sign as usize][other] == MAX_MODE_COST {
+                    if best_rd_uv[joint_sign as usize][other] == max_cost {
                         continue;
                     }
                     let combined = this_rd + mode_rd + best_rd_uv[joint_sign as usize][other];
@@ -450,7 +455,7 @@ fn md_cfl_alpha_search_core(
     }
 
     let (mut cfl_idx, mut cfl_signs) = (0u8, 0u8);
-    if best_rd != MAX_MODE_COST {
+    if best_rd != max_cost {
         let mut ind = 0u8;
         if best_joint_sign_found {
             let u = best_c[best_joint_sign as usize][0];

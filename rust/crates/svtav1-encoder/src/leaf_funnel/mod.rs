@@ -360,18 +360,18 @@ pub(crate) fn evaluate_leaf(
                 w >> 2,
                 h >> 2,
             );
-            let sc = |v: u32| (f64::from(v) * scale + 0.5) as u64;
+            let sc = |v: u64| (v as f64 * scale + 0.5) as u64;
             if let Some(tuned) = f.as_mut() {
                 // `blk_lambda_tuning` on: scale the CONTEXT's current lambdas.
-                tuned.lambda = sc(tuned.lambda as u32);
-                tuned.lambda10 = sc(tuned.lambda10 as u32);
-                tuned.inter_fast_lambda = sc(tuned.inter_fast_lambda) as u32;
+                tuned.lambda = sc(tuned.lambda);
+                tuned.lambda10 = sc(tuned.lambda10);
+                tuned.inter_fast_lambda = sc(u64::from(tuned.inter_fast_lambda)) as u32;
                 tuned.ssim_rdmult = None;
             } else {
                 let mut fo = (*fx.frame).clone();
-                fo.lambda = sc(s.pic_full8);
+                fo.lambda = sc(u64::from(s.pic_full8));
                 fo.lambda10 = sc(s.pic_full10);
-                fo.inter_fast_lambda = sc(s.pic_fast8) as u32;
+                fo.inter_fast_lambda = sc(u64::from(s.pic_fast8)) as u32;
                 fo.ssim_rdmult = None;
                 f = Some(fo);
             }
@@ -410,13 +410,14 @@ pub(crate) fn evaluate_leaf(
     // bd10 branches below run and the path is byte-IDENTICAL.
     let bd10_funnel = fx.y_recon10.is_some();
     let (lambda_bd10_full, lambda_bd10_fast) = if bd10_funnel {
-        // Full bd10 MD lambda (C full_lambda_md[1] = compute_rd_mult(10bit)×16,
+        // Full HBD MD lambda (C full_lambda_md[1] = compute_rd_mult(bd)×{16,256},
         // md_process.c:753) — used for the winner-recon RDOQ.
-        let lf = u64::from(crate::pd0::kf_full_lambda_bd10(
+        let lf = crate::pd0::kf_full_lambda_hbd(
+            frame.bit_depth,
             frame.base_qindex,
             frame.cli_qp,
             frame.native_preset,
-        ));
+        );
         // C `fast_loop_core` uses `full_lambda_md[EB_10_BIT_MD] >> 4`
         // for high-bit-depth MDS0. SSIM/TPL overrides and the inter path
         // already carry the active lambda in `frame.lambda10`.

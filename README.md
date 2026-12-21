@@ -77,10 +77,10 @@ suite 874/874 with 0 divergent**, **still grid 288/288**, **High Profile
   `tools/ratchet_444_still_gate.sh` 18/18 C-exact with reconstruction parity).
   Mainline C refuses non-4:2:0 (`enc_settings.c:542`); Ratchet C accepts
   4:4:4 at `enc_settings.c:548-558` (forcing `sb_size 64` at `enc_handle.c:4220-4222`,
-  with IntraBC disabled by derivation). 4:2:2, 12-bit, explicit `with_sb_size(128)` on
-  4:4:4, 4:4:4 superres, Mainline 10-bit 4:4:4, Ratchet 10-bit 4:4:4 video,
-  and `hbd_mds = 0` on 10-bit 4:4:4 remain rejected. With explicit
-  `SvtParity`, lossy native 10-bit 4:4:4 remains limited to M8.
+  with IntraBC disabled by derivation). 4:2:2, explicit `with_sb_size(128)` on
+  4:4:4, 4:4:4 superres, Mainline 10/12-bit 4:4:4, Ratchet 10/12-bit 4:4:4 video,
+  and `hbd_mds = 0` on 10/12-bit 4:4:4 remain rejected. With explicit
+  `SvtParity`, lossy native 10-bit 4:4:4 remains limited to M8 and 12-bit is refused.
 
 Measured 2026-12-03 on `Core Ultra 7 265K`: the workspace nextest suite passed
 **2,855/2,855, zero skips** (+ **3/3** doctests, with
@@ -156,13 +156,14 @@ CAPABILITY (debt) and CONTRACT (permanent caller misuse).
 |---|---|---|
 | 8-bit 4:2:0 still, presets −1…13 (`-3..=13` Ratchet), full qp range | **Validated** | `identity_full_8bit.sh` — 1100/1100 (Mainline); `still_grid_gate.sh mainline-4.3.1` 288/288; `still_grid_gate.sh ratchet` 288/288; `still_knobs_iqa_gate.sh` (local gate) presets `-3..-2`, `qmpsnr`, `luma-hbd`, `vmaf` |
 | 10-bit 4:2:0 still (photographic & HDR) | **Validated** | `bd10_photo_gate.sh` 191/191, `bd10_nonflat_gate.sh` 309/309 (Mainline); `still_grid_gate.sh ratchet` 288/288 & `hdr_bd10_gate.sh` (local gate) 64/64 (Ratchet); `ratchet_lossless_still_gate.sh` 40/40 (QP 0 coded-lossless) |
+| 12-bit AV1 Profile 2 stills (4:2:0, 4:4:4 incl. RGB identity, monochrome; lossy & QP 0 coded-lossless) | **Validated (decoder)** | Zen extension (`EncodingPolicy::Zen` only; C rejects 12-bit at init so `SvtParity` refuses it, along with 12-bit video, animation, superres, film grain, and VMAF tune). `profile2_12bit_gate` (`source == recon12 == aomdec == dav1d` on QP 0 lossless and `recon12 == aomdec == dav1d` on lossy with DLF + CDEF + Wiener LR across M0/M4/M6/M9, QPs 1..63, odd dims, multi-tile) and `profile2_12bit_avif` (`BitPacking::U12_LSB`, `zenavif-serialize` strict `av1C` `seq_profile = 2`, `rav1d-safe`, and `avifdec -c dav1d` vs `-c aom` byte-exact PNG parity) |
 | Non-64-aligned / partial superblocks | **Validated** | `bd10_partial_sb_gate.sh` 159/159, `partial_sb_gate.sh`, `alignment_gate.sh` |
 | Palette (screen content) | **Validated** | `screen_palette_gate.sh` 50/50, `screen_palette_bd_gate.sh` |
 | Intra block copy | **Validated** | `screen_ibc_byte_gate.sh` 152/152 |
 | Tiles, SB128, lossless | **Validated** | `tile_gate.sh`, `sb128_gate.sh`, `lossless_gate.sh`, `ratchet_lossless_still_gate.sh` (40/40) |
 | Superres | **Validated** | 8-bit: `superres_gate.sh`. 10-bit: `superres_bd10_gate.sh` — byte-identical to C AND `last_recon10_final` == `aomdec` at the upscaled size (u16 downscale + u16 normative upscale, both C-pinned). Stills/KEY frames only: mono, inter frames and bd10+film-grain-denoise refuse |
 | Film grain | **Supported** | 8/10-bit 4:2:0 only (C's own limit) |
-| **`zenpixels 0.6` interop** | **Validated** | `AvifEncoder::{encode_planar, with_cicp, encode_yuv444}`, `EncodePipeline::try_encode_planar`, and `avif-container` `encode_pixels_animation` / `encode_animation_planar` support `zenpixels 0.6` `PlanarView`/`PixelView`/`Cicp`/`ChromaSubsampling` (8/10-bit 4:2:0, mono, 8/10-bit Ratchet 4:4:4, RGB `MC_IDENTITY`, alpha association checks; 4:4:4 planar animations code all-intra sync samples with `av1C` `seq_profile = 1`) |
+| **`zenpixels 0.6` interop** | **Validated** | `AvifEncoder::{encode_planar, with_cicp, encode_yuv444}`, `EncodePipeline::try_encode_planar`, and `avif-container` `encode_pixels_animation` / `encode_animation_planar` support `zenpixels 0.6` `PlanarView`/`PixelView`/`Cicp`/`ChromaSubsampling` (8/10/12-bit 4:2:0, mono, 8/10/12-bit Ratchet 4:4:4 stills, RGB `MC_IDENTITY`, alpha association checks; 8/10-bit 4:4:4 planar animations code all-intra sync samples with `av1C` `seq_profile = 1`) |
 | Animated AVIF, inter-coded | **Validated** | `AnimationOptions::keyframes` defaults to one key frame every 120 pictures; only key frames are marked `stss`. MEASURED on eight 256x256 frames of `fourpeople` at quality 70: 58,823 B all-intra against 21,104 B as one closed GOP. Lossy 8-bit monochrome inter-codes; 10-bit, lossless, and monochrome QP 0 animations fall back to all-intra rather than failing |
 | Animated AVIF container muxing | **Validated** | CI `animation` job with a PINNED decoder (libavif 1.3.0): in-module tests (`animation::tests`), `tests/animation_e2e.rs`, and `tests/svtav1_suite.rs` (`zenpixels_interop`), re-parsing written files with `zenavif-parse` and checking frame count, durations, alpha track, CICP/alpha metadata, and pixels |
 | Monochrome / alpha | **Supported** | Rust extension beyond C's envelope |

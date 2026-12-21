@@ -976,6 +976,11 @@ impl AvifEncoder {
                 "premultiplied animation requires alpha",
             )));
         }
+        if !matches!(self.bit_depth, 8 | 10) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "animation supports 8- or 10-bit only (12-bit Profile 2 is supported for stills)",
+            )));
+        }
         for bytes in [&options.icc, &options.exif, &options.xmp]
             .into_iter()
             .flatten()

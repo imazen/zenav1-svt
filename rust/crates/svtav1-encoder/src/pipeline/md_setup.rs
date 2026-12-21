@@ -316,8 +316,15 @@ impl EncodePipeline<'_> {
                 // multiply_lambda=true)` at both depths — `(fast, full)`.
                 let (pic_fast8, pic_full8) =
                     crate::port_rc_process::lambda_assign(&pic_lctx, 8, base_qindex, true);
-                let (_pic_fast10, pic_full10) =
-                    crate::port_rc_process::lambda_assign(&pic_lctx, 10, base_qindex, true);
+                let pic_full10 = if self.bit_depth == 12 {
+                    let (_, base_full12) =
+                        crate::port_rc_process::lambda_assign(&pic_lctx, 12, base_qindex, false);
+                    u64::from(base_full12) * crate::bd10::FULL_LAMBDA_BD12_MULT
+                } else {
+                    u64::from(
+                        crate::port_rc_process::lambda_assign(&pic_lctx, 10, base_qindex, true).1,
+                    )
+                };
                 Some(crate::tune::SsimRdmult {
                     factors,
                     num_cols,

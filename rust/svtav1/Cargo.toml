@@ -118,6 +118,10 @@ path = "tests/tier_invariance.rs"
 name = "how_far_probe"
 path = "tests/how_far_probe.rs"
 
+[[test]]
+name = "profile2_12bit_avif"
+path = "tests/profile2_12bit_avif.rs"
+
 # The GIF -> animated AVIF example needs the container muxer; without the
 # feature the `rgba` module and `encode_rgba_animation` are compiled out, so a
 # default-feature workspace build must skip the example rather than fail on it.

@@ -243,7 +243,7 @@ pub(super) fn bd10_block_lambda10(
         bw / 4,
         bh / 4,
     );
-    (f64::from(s.pic_full10) * scale + 0.5) as u64
+    (s.pic_full10 as f64 * scale + 0.5) as u64
 }
 
 /// Native all-intra luma runs after an SB has finished mode decision. Keep
@@ -264,6 +264,7 @@ impl<'a> Bd10LiveLuma<'a> {
         w: usize,
         h: usize,
         qindex: u8,
+        bit_depth: u8,
         frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
         tile_mi: crate::intra_edge::TileMi,
         source: &'a [u16],
@@ -276,10 +277,11 @@ impl<'a> Bd10LiveLuma<'a> {
                 &crate::entropy::coeff_c::CoeffFc::default_for_qindex(qindex),
             ),
         };
+        let mid = 1u16 << (bit_depth - 1);
         Ok(Self {
             source,
             stride,
-            recon: svtav1_types::try_vec![512u16; w * h]?,
+            recon: svtav1_types::try_vec![mid; w * h]?,
             coeff_neighbors: Bd10CoeffNeighbors::new(w, h)?,
             mode_neighbors: Bd10ModeNeighbors::new(w, h)?,
             frame_rates,
@@ -305,7 +307,8 @@ impl<'a> Bd10LiveLuma<'a> {
                 state.set(luma::LivePredictionProbe::InLiveWalk);
             }
         });
-        let mut qt = crate::quant::build_quant_table_bd_sharp(qindex, 10, frame.sharpness);
+        let bd = frame.bit_depth;
+        let mut qt = crate::quant::build_quant_table_bd_sharp(qindex, bd, frame.sharpness);
         qt.qm_level = frame.qm_levels[0];
         qt.qmpsnr = frame.qmpsnr;
         qt.allintra = true;
@@ -329,7 +332,7 @@ impl<'a> Bd10LiveLuma<'a> {
             edge_filter: frame.cfg.edge_filter,
             frame_w: frame.frame_w_px,
             frame_h: frame.frame_h_px,
-            bd: 10,
+            bd,
             qm_level: frame.qm_levels[0],
             ssim_rdmult: frame.ssim_rdmult.as_deref(),
             inter_refs: None,
@@ -421,17 +424,20 @@ impl<'a> Bd10LiveChroma<'a> {
         w: usize,
         h: usize,
         stride: usize,
+        bit_depth: u8,
         source: (&'a [u8], &'a [u8]),
         hbd_src: Option<(&'a [u16], &'a [u16], &'a [u16])>,
         entropy: EntropyCtx,
     ) -> crate::EncodeResult<Self> {
         use alloc::borrow::Cow;
+        let shift = u32::from(bit_depth - 8);
+        let mid = 1u16 << (bit_depth - 1);
         let source = if let Some((_, u, v)) = hbd_src {
             [Cow::Borrowed(u), Cow::Borrowed(v)]
         } else {
             let lift = |plane: &[u8]| -> crate::EncodeResult<_> {
                 let mut lifted = svtav1_types::try_with_capacity!(plane.len())?;
-                lifted.extend(plane.iter().map(|&px| u16::from(px) << 2));
+                lifted.extend(plane.iter().map(|&px| u16::from(px) << shift));
                 Ok(Cow::Owned(lifted))
             };
             [lift(source.0)?, lift(source.1)?]
@@ -440,8 +446,8 @@ impl<'a> Bd10LiveChroma<'a> {
             source,
             stride,
             recon: [
-                svtav1_types::try_vec![512u16; w * h / 4]?,
-                svtav1_types::try_vec![512u16; w * h / 4]?,
+                svtav1_types::try_vec![mid; w * h / 4]?,
+                svtav1_types::try_vec![mid; w * h / 4]?,
             ],
             coeff_neighbors: [
                 Bd10CoeffNeighbors::new(w / 2, h / 2)?,
@@ -473,8 +479,9 @@ impl<'a> Bd10LiveChroma<'a> {
     ) -> crate::EncodeResult<()> {
         self.saved_chroma = svtav1_types::try_with_capacity!(tree.count_leaves())?;
         let qm_uv = [frame.qm_levels[1], frame.qm_levels[2]];
+        let bd = frame.bit_depth;
         let [qt_u, qt_v] = core::array::from_fn(|p| {
-            let mut qt = crate::quant::build_quant_table_bd_sharp(qindices[p], 10, frame.sharpness);
+            let mut qt = crate::quant::build_quant_table_bd_sharp(qindices[p], bd, frame.sharpness);
             qt.qm_level = qm_uv[p];
             qt.qmpsnr = frame.qmpsnr;
             qt.allintra = true;
@@ -513,7 +520,7 @@ impl<'a> Bd10LiveChroma<'a> {
             edge_filter: frame.cfg.edge_filter,
             cframe_w,
             cframe_h,
-            bd: 10,
+            bd,
             qm_uv,
             ssim_rdmult: frame.ssim_rdmult.as_deref(),
             lossless: qindices == [0, 0],

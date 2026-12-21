@@ -620,7 +620,7 @@ pub(crate) struct SbInterLambda {
     /// quantizer at `encoder_bit_depth == 10` (coding_loop.c:436/517/564).
     /// Per-SB for the same `update_lambda` reason as `full_8bit`; the bd10
     /// post-pass re-quantizes against THIS value, not the picture lambda.
-    pub full_10bit: u32,
+    pub full_10bit: u64,
 }
 
 /// C `BlockSize` for a shape PD0 can cost — the square depths plus the two

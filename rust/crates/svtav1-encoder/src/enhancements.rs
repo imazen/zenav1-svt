@@ -96,8 +96,8 @@ impl ZenEnhancements {
         chroma_420: bool,
         bit_depth: u8,
     ) -> Result<(), &'static str> {
-        if self.screen_tools && (!allintra || !chroma_420) {
-            return Err("aom-screen-tools-v1 is measured for all-intra 4:2:0 only");
+        if self.screen_tools && (!allintra || !chroma_420 || bit_depth > 10) {
+            return Err("aom-screen-tools-v1 is measured for 8/10-bit all-intra 4:2:0 only");
         }
         if self.deep_search && (!allintra || !chroma_420 || bit_depth != 8) {
             return Err(

@@ -162,7 +162,7 @@ pub fn psy_distortion_hbd(
                         block[h * 4 + w] = row[w] as i16;
                     }
                 }
-                aom_hadamard_4x4(&block, 4, &mut coeffs);
+                crate::hadamard::aom_highbd_hadamard_4x4(&block, 4, &mut coeffs);
                 let input_energy = (aom_satd(&coeffs) << 1) - coeffs[0];
 
                 for h in 0..4 {
@@ -171,7 +171,7 @@ pub fn psy_distortion_hbd(
                         block[h * 4 + w] = row[w] as i16;
                     }
                 }
-                aom_hadamard_4x4(&block, 4, &mut coeffs);
+                crate::hadamard::aom_highbd_hadamard_4x4(&block, 4, &mut coeffs);
                 let recon_energy = (aom_satd(&coeffs) << 1) - coeffs[0];
 
                 energy_gap += u64::from(input_energy.abs_diff(recon_energy));

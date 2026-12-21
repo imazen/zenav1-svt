@@ -619,12 +619,14 @@ pub(super) fn eval_intra_chroma(
                     let u_nc10 = freq10(&b.u_src10, &u_p10, cb_tsc, cb_dsc, &b.qt_u);
                     let v_nc10 = freq10(&b.v_src10, &v_p10, cr_tsc, cr_dsc, &b.qt_v);
                     let nc10 = rdcost(b.lambda, uv10_bits + cand.fcr, u_nc10.dist + v_nc10.dist);
+                    let cfl_max = crate::port_md::lpd1_loop::max_mode_cost_for_bd(b.bd);
                     let (i, s, rd) = md_cfl_alpha_search(
                         plane_cost10,
                         rates,
                         b.lambda,
                         cand.mode as usize,
                         cfg.cfl_itr_th,
+                        cfl_max,
                     );
                     (i, s, rd, nc10)
                 }
@@ -717,7 +719,10 @@ pub(super) fn eval_intra_chroma(
                     );
                 }
             }
-            if cfl_rd != MAX_MODE_COST && cfl_rd < cfl_cmp_cost {
+            let cfl_max = bd10_rd.as_ref().map_or(MAX_MODE_COST, |b| {
+                crate::port_md::lpd1_loop::max_mode_cost_for_bd(b.bd)
+            });
+            if cfl_rd != cfl_max && cfl_rd < cfl_cmp_cost {
                 // CfL wins: redo chroma with the winning alpha (DCT_DCT)
                 // for the full TX path, and swap in the CFL mode + rate.
                 let alpha_cb = cfl_idx_to_alpha(cfl_idx, cfl_signs, 0);
@@ -1369,14 +1374,16 @@ pub(super) fn eval_intra_chroma(
                         );
                         (o.dist, o.bits)
                     };
+                    let cfl_max = crate::port_md::lpd1_loop::max_mode_cost_for_bd(b.bd);
                     let (cfl_idx, cfl_signs, cfl_rd) = md_cfl_alpha_search(
                         plane_cost10,
                         rates,
                         b.lambda,
                         cand.mode as usize,
                         cfg.cfl_itr_th,
+                        cfl_max,
                     );
-                    if cfl_rd != MAX_MODE_COST {
+                    if cfl_rd != cfl_max {
                         let alpha_cb = cfl_idx_to_alpha(cfl_idx, cfl_signs, 0);
                         let alpha_cr = cfl_idx_to_alpha(cfl_idx, cfl_signs, 1);
                         // cfl_uv_cost at 10 bits: the chosen-alpha CfL chroma

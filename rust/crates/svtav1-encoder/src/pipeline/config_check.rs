@@ -74,7 +74,7 @@ impl EncodePipeline<'_> {
     /// Whether the full-RD color funnel or native level re-encode post-pass
     /// produces 10-bit coded levels. Shared by native-input and bit-depth guards.
     pub(super) fn bd10_levels_native(&self, chroma_420: bool) -> bool {
-        if self.bit_depth != 10 {
+        if !matches!(self.bit_depth, 10 | 12) {
             return false;
         }
         // Monochrome builds no funnel (`use_funnel` requires 4:2:0). The
@@ -410,23 +410,27 @@ impl EncodePipeline<'_> {
                 return None;
             }
             10 => {}
+            12 => {
+                if self.gop.intra_period != 1 {
+                    return Some(
+                        "12-bit Profile 2 encoding is supported for all-intra stills only \
+                         (intra_period == 1) [C: rejects]",
+                    );
+                }
+                if self.superres_denom.is_some() {
+                    return Some("12-bit Profile 2 stills do not support superres [C: rejects]");
+                }
+                if self.film_grain.enabled() {
+                    return Some(
+                        "12-bit Profile 2 stills do not support film grain synthesis [C: rejects]",
+                    );
+                }
+            }
             _ => {
-                // WORDING IS LOAD-BEARING HERE. `tools/refusal_inventory.sh`
-                // classifies a refusal by its words, and the previous text
-                // ended "and this port has no 12-bit kernels" — which matched
-                // the CAPABILITY keyword list and filed a PERMANENT UPSTREAM
-                // constraint in the table whose header says "this is DEBT".
-                // It is not debt: C rejects the config at
-                // `svt_av1_verify_settings`, so no oracle exists for any other
-                // depth and implementing 12-bit kernels would put this encoder
-                // OUTSIDE the envelope it is measured against. The identical
-                // rule in `svtav1/src/avif.rs` was already filed as CONTRACT,
-                // so the same constraint sat in both halves of the ledger.
                 return Some(
-                    "bit depth must be 8 or 10 — C v4.3.1 rejects every other depth at encoder \
-                     init (svt_av1_verify_settings, Globals/enc_settings.c:513), so no oracle \
-                     exists at any other depth: this is C's envelope, not this port's backlog \
-                     [C: rejects]",
+                    "bit depth must be 8, 10, or 12 (12-bit Profile 2 stills are a Zen extension; \
+                     C v4.3.1 rejects every depth outside 8/10 at encoder init, \
+                     svt_av1_verify_settings, Globals/enc_settings.c:513) [C: rejects]",
                 );
             }
         }

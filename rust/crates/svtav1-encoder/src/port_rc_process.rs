@@ -357,6 +357,7 @@ fn dc_quant_qtx_int(qindex: i32, bit_depth: u8) -> i32 {
     match bit_depth {
         8 => i32::from(svtav1_dsp::quant_tables::DC_QLOOKUP_8[i]),
         10 => i32::from(crate::bd10::DC_QLOOKUP_10[i]),
+        12 => i32::from(crate::bd10::dc_qlookup_12(i as u8)),
         other => panic!("dc_quant_qtx_int: unsupported bit depth {other}"),
     }
 }

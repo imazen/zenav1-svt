@@ -191,14 +191,18 @@ pub fn iadst4(input: &[TranLow], output: &mut [TranLow], _range: i8) {
         return;
     }
 
-    // stage 1
-    let s0 = sinpi[1] * x0;
-    let s1 = sinpi[2] * x0;
-    let s2 = sinpi[3] * x1;
-    let s3 = sinpi[4] * x2;
-    let s4 = sinpi[1] * x2;
-    let s5 = sinpi[2] * x3;
-    let s6 = sinpi[4] * x3;
+    // stage 1 (i64 intermediates so 20-bit row range at bd == 12 never overflows i32)
+    let x0 = x0 as i64;
+    let x1 = x1 as i64;
+    let x2 = x2 as i64;
+    let x3 = x3 as i64;
+    let s0 = sinpi[1] as i64 * x0;
+    let s1 = sinpi[2] as i64 * x0;
+    let s2 = sinpi[3] as i64 * x1;
+    let s3 = sinpi[4] as i64 * x2;
+    let s4 = sinpi[1] as i64 * x2;
+    let s5 = sinpi[2] as i64 * x3;
+    let s6 = sinpi[4] as i64 * x3;
 
     // stage 2
     let s7 = (x0 - x2) + x3;
@@ -207,7 +211,7 @@ pub fn iadst4(input: &[TranLow], output: &mut [TranLow], _range: i8) {
     let s0 = s0 + s3;
     let s1 = s1 - s4;
     let s3 = s2;
-    let s2 = sinpi[3] * s7;
+    let s2 = sinpi[3] as i64 * s7;
 
     // stage 4
     let s0 = s0 + s5;
@@ -222,10 +226,10 @@ pub fn iadst4(input: &[TranLow], output: &mut [TranLow], _range: i8) {
     // stage 6
     let x3 = x3 - s3;
 
-    output[0] = round_shift_i64(x0 as i64, cos_bit);
-    output[1] = round_shift_i64(x1 as i64, cos_bit);
-    output[2] = round_shift_i64(x2 as i64, cos_bit);
-    output[3] = round_shift_i64(x3 as i64, cos_bit);
+    output[0] = round_shift_i64(x0, cos_bit);
+    output[1] = round_shift_i64(x1, cos_bit);
+    output[2] = round_shift_i64(x2, cos_bit);
+    output[3] = round_shift_i64(x3, cos_bit);
 }
 
 // =============================================================================

@@ -187,12 +187,13 @@ pub(crate) fn min_nz_hv(
             residual[r * tw..(r + 1) * tw].copy_from_slice(&resid[rrow..rrow + tw]);
         }
         let mut coeffs = crate::vecpool::dirty_pool::<i32>(n).into_vec();
-        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(
+        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch_bd(
             &residual,
             &mut coeffs,
             tw,
             rs_tx_size(tw, th),
             TX_TYPE_FROM_C[cc::DCT_DCT],
+            if bd10 { bit_depth } else { 8 },
         );
         debug_assert!(ok, "psq fwd txfm {tw}x{th}");
         // 64-dim fold (the 64x32/32x64 halves of a 64x64 block).

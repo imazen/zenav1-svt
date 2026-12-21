@@ -497,12 +497,13 @@ pub(in super::super) fn tx_unit_hbd_screened(
             }
         }
     } else {
-        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch(
+        let ok = svtav1_dsp::txfm_dispatch::fwd_txfm2d_dispatch_bd(
             &residual,
             &mut coeffs,
             w,
             rs_tx_size(w, h),
             rs_tx_type,
+            bd,
         );
         debug_assert!(ok, "bd10 fwd txfm {w}x{h} type {tx_type}");
         // `svt_get_qmpsnr_coeff_shape` — see the u8 twin in `tx_unit_inner`.
@@ -638,7 +639,7 @@ pub(in super::super) fn tx_unit_hbd_screened(
                 txb_costs,
                 eob_costs,
                 rdmult: crate::quant::rdoq_rdmult_full(
-                    lambda as u32,
+                    lambda,
                     plane_type,
                     sharpness,
                     light_rdoq,

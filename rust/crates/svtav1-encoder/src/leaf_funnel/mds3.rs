@@ -280,9 +280,9 @@ fn search_best_uv_mode(
         // the u64::MAX-seeded minima to it reproduces both cases exactly.
         // With no IntraBC candidate this makes the arm inert as the old
         // comment assumed: 1.1e16 is not < (an intra cost) * 100.
-        const MAX_MODE_COST: u64 = 13_754_408_443_200 * 8; // coding_unit.h:37
-        let best_intra = best_intra.min(MAX_MODE_COST);
-        let best_inter = best_inter.min(MAX_MODE_COST);
+        let max_mode_cost = crate::port_md::lpd1_loop::max_mode_cost_for_bd(frame.bit_depth);
+        let best_intra = best_intra.min(max_mode_cost);
+        let best_inter = best_inter.min(max_mode_cost);
         if best_inter * IND_UV_INTER_VS_INTRA_TH < best_intra * 100 {
             intra_count = 0;
         }

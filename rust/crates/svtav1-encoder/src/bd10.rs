@@ -36,25 +36,34 @@ pub fn clip_pixel_highbd(v: i32, bd: u8) -> u16 {
     v.clamp(0, max) as u16
 }
 
-/// The MSB-truncation C applies when a 10-bit source feeds an 8-bit
-/// consumer (svt_unpack_and_2bcompress: out8 = px >> 2, NO rounding).
+/// The MSB-truncation C applies when an HBD source feeds an 8-bit
+/// consumer (svt_unpack_and_2bcompress: out8 = px >> (bd - 8), NO rounding).
 /// Consumers: PD0's plane, the sc detector, any hbd_md=0 pocket.
 #[inline]
-pub fn msb_truncate_plane(src10: &[u16], dst8: &mut [u8]) {
-    for (d, &s) in dst8.iter_mut().zip(src10.iter()) {
-        *d = (s >> 2) as u8;
+pub fn msb_truncate_plane_bd(src: &[u16], dst8: &mut [u8], bit_depth: u8) {
+    let shift = u32::from(bit_depth - 8);
+    for (d, &s) in dst8.iter_mut().zip(src.iter()) {
+        *d = (s >> shift) as u8;
     }
+}
+
+/// 10-bit convenience twin of [`msb_truncate_plane_bd`].
+#[inline]
+pub fn msb_truncate_plane(src10: &[u16], dst8: &mut [u8]) {
+    msb_truncate_plane_bd(src10, dst8, 10);
 }
 
 /// Lambda scaling at bd10 (C md_process.c:753-754): the SSD-domain full
 /// lambda gets *16 (2^(2*(10-8))) and the SAD-domain fast lambda *4.
 /// Applied ON TOP of the qindex->rdmult derivation, which itself does
 /// ROUND_POWER_OF_TWO(rdmult, 4) at EB_TEN_BIT (rc_process.c:365-393).
-/// PORT-NOTE(unverified): verify both stages against a C lambda dump at
-/// the first bd10 cell — the two shifts are easy to double- or
-/// single-apply by mistake.
 pub const FULL_LAMBDA_BD10_MULT: u64 = 16;
 pub const FAST_LAMBDA_BD10_MULT: u64 = 4;
+
+/// Lambda scaling at bd12: SSD-domain full lambda *256 (2^(2*(12-8))) and
+/// SAD-domain fast lambda *16 (2^(12-8)).
+pub const FULL_LAMBDA_BD12_MULT: u64 = 256;
+pub const FAST_LAMBDA_BD12_MULT: u64 = 16;
 
 /// C svt_aom_get_qzbin_factor (inv_transforms.c:3492-3505), VERBATIM:
 /// `q == 0 ? 64 : (dc_quant(q,0,bd) < th ? 84 : 80)` with th 148 (bd8) /
@@ -93,6 +102,12 @@ pub fn dc_qlookup_10(qindex: u8) -> i16 {
 }
 pub fn ac_qlookup_10(qindex: u8) -> i16 {
     AC_QLOOKUP_10[qindex as usize]
+}
+pub fn dc_qlookup_12(qindex: u8) -> i16 {
+    svtav1_dsp::quant_tables_12::DC_QLOOKUP_12[qindex as usize]
+}
+pub fn ac_qlookup_12(qindex: u8) -> i16 {
+    svtav1_dsp::quant_tables_12::AC_QLOOKUP_12[qindex as usize]
 }
 
 /// hbd_md resolution for the allintra path (C enc_mode_config.c:2476-2483

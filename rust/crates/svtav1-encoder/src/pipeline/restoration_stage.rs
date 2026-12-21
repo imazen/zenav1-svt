@@ -103,6 +103,7 @@ impl EncodePipeline<'_> {
                 // search, enc_cdef.c:958, which passes false.)
                 let rdmult = match (self.bit_depth, recon10.as_ref()) {
                     (10, Some(_)) => crate::pd0::kf_full_lambda_bd10_pic(base_qindex) as i64,
+                    (12, Some(_)) => crate::pd0::kf_full_lambda_bd12_pic(base_qindex) as i64,
                     _ => crate::pd0::kf_full_lambda_8bit_unweighted(base_qindex) as i64,
                 };
                 let (su, sv) = chroma.unwrap_or((&[][..], &[][..]));
