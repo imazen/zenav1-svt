@@ -1306,7 +1306,8 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         Err(EncodeError::UnsupportedConfig(_))
     ));
 
-    // 10-bit 4:4:4 on Mainline431 is refused; 10-bit 4:4:4 on Ratchet at preset > 8 (lossy) is refused
+    // 10-bit 4:4:4 on Mainline431 is refused; 10-bit 4:4:4 on Ratchet at M9 is
+    // accepted under the default/Zen policy and refused lossy under SvtParity.
     let mainline_10_444 = AvifEncoder::new()
         .with_reference(SvtReference::Mainline431)
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
@@ -1323,13 +1324,22 @@ fn avif_encoder_builders_getters_and_planar_validation() {
         .with_chroma_subsampling(ChromaSubsampling::Yuv444)
         .with_bit_depth(10)
         .with_speed(NativePreset::new(9).unwrap());
+    ratchet_10_444_p9
+        .validate_configuration()
+        .expect("Ratchet 10-bit 4:4:4 M9 is accepted under default policy");
+    let ratchet_10_444_p9_parity =
+        ratchet_10_444_p9.with_policy(EncodingPolicy::SvtParity(SvtReference::Ratchet));
     assert!(matches!(
-        ratchet_10_444_p9
+        ratchet_10_444_p9_parity
             .validate_configuration()
             .as_ref()
             .map_err(|error| error.error()),
         Err(EncodeError::UnsupportedConfig(_))
     ));
+    ratchet_10_444_p9_parity
+        .with_lossless(true)
+        .validate_configuration()
+        .expect("Ratchet 10-bit 4:4:4 M9 lossless is accepted under SvtParity");
 
     // 4:2:2 YCbCr PlanarView rejected cleanly by encode_planar; invalid 2-plane layout rejected
     let (w, h) = (16usize, 16usize);
