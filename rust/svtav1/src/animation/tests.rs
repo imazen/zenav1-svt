@@ -859,3 +859,775 @@ fn animation_refuses_444_setting_instead_of_coding_420_silently() {
         matches!(error.error(), EncodeError::UnsupportedConfig(reason) if reason.contains("4:4:4"))
     );
 }
+
+fn decode_obu_u16_planes(obu: &[u8], expected_bd: u8) -> (usize, usize, Vec<Vec<u16>>) {
+    use rav1d_safe::{Decoder, Planes, Settings};
+    let mut settings = Settings::default();
+    settings.threads = 1;
+    let mut dec = Decoder::with_settings(settings).unwrap();
+    let frame = match dec.decode(obu).unwrap() {
+        Some(f) => f,
+        None => dec
+            .flush()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("independent sync-sample OBU must decode to a frame"),
+    };
+    let (w, h) = (frame.width() as usize, frame.height() as usize);
+    let planes: Vec<Vec<u16>> = match frame.planes() {
+        Planes::Depth8(p) => {
+            assert_eq!(expected_bd, 8);
+            let mut out = vec![p.y().rows().flatten().map(|&v| u16::from(v)).collect()];
+            if let Some(u) = p.u() {
+                out.push(u.rows().flatten().map(|&v| u16::from(v)).collect());
+            }
+            if let Some(v) = p.v() {
+                out.push(v.rows().flatten().map(|&v| u16::from(v)).collect());
+            }
+            out
+        }
+        Planes::Depth16(p) => {
+            assert_eq!(expected_bd, 10);
+            let mut out = vec![p.y().rows().flatten().copied().collect()];
+            if let Some(u) = p.u() {
+                out.push(u.rows().flatten().copied().collect());
+            }
+            if let Some(v) = p.v() {
+                out.push(v.rows().flatten().copied().collect());
+            }
+            out
+        }
+    };
+    (w, h, planes)
+}
+
+#[test]
+fn yuv444_and_rgb_identity_planar_animation_decodes_exact_frames() {
+    use super::super::{ChromaSubsampling, NativePreset, SvtReference};
+    use zenpixels::{
+        BitPacking, Cicp, MatrixCoefficients, PlanarView, PlaneFormat, PlaneRole, PlaneView,
+        SampleStride, SampleType, SignalRange,
+    };
+
+    struct Case {
+        label: &'static str,
+        w: usize,
+        h: usize,
+        bit_depth: u8,
+        rgb: bool,
+        lossless: bool,
+        with_alpha: bool,
+        reference: SvtReference,
+        preset: i8,
+    }
+
+    let cases = [
+        Case {
+            label: "8b_ycbcr_lossy_64",
+            w: 64,
+            h: 64,
+            bit_depth: 8,
+            rgb: false,
+            lossless: false,
+            with_alpha: false,
+            reference: SvtReference::Mainline431,
+            preset: 6,
+        },
+        Case {
+            label: "8b_ycbcr_lossless_odd_alpha",
+            w: 33,
+            h: 29,
+            bit_depth: 8,
+            rgb: false,
+            lossless: true,
+            with_alpha: true,
+            reference: SvtReference::Ratchet,
+            preset: 6,
+        },
+        Case {
+            label: "8b_rgb_lossless_odd",
+            w: 35,
+            h: 27,
+            bit_depth: 8,
+            rgb: true,
+            lossless: true,
+            with_alpha: false,
+            reference: SvtReference::Mainline431,
+            preset: 6,
+        },
+        Case {
+            label: "8b_rgb_lossless_odd_alpha",
+            w: 35,
+            h: 27,
+            bit_depth: 8,
+            rgb: true,
+            lossless: true,
+            with_alpha: true,
+            reference: SvtReference::Ratchet,
+            preset: 6,
+        },
+        Case {
+            label: "10b_ycbcr_lossy_m9_odd",
+            w: 33,
+            h: 29,
+            bit_depth: 10,
+            rgb: false,
+            lossless: false,
+            with_alpha: true,
+            reference: SvtReference::Ratchet,
+            preset: 9,
+        },
+        Case {
+            label: "10b_ycbcr_lossless_odd_alpha",
+            w: 33,
+            h: 29,
+            bit_depth: 10,
+            rgb: false,
+            lossless: true,
+            with_alpha: true,
+            reference: SvtReference::Ratchet,
+            preset: 9,
+        },
+        Case {
+            label: "10b_rgb_lossless_odd_alpha",
+            w: 35,
+            h: 27,
+            bit_depth: 10,
+            rgb: true,
+            lossless: true,
+            with_alpha: true,
+            reference: SvtReference::Ratchet,
+            preset: 9,
+        },
+    ];
+
+    let durations = [75u32, 150, 225];
+
+    for case in cases {
+        let (w, h) = (case.w, case.h);
+        let max_val = (1u32 << case.bit_depth) - 1;
+        let stride = w + 5;
+        let poison = max_val as u16;
+
+        // Build 3 distinct frames (plane0, plane1, plane2, alpha) in both tight and strided layouts.
+        let mut tight_planes: Vec<[Vec<u16>; 4]> = Vec::with_capacity(3);
+        let mut strided_u8: Vec<[Vec<u8>; 4]> = Vec::with_capacity(3);
+        let mut strided_u16: Vec<[Vec<u16>; 4]> = Vec::with_capacity(3);
+
+        for f in 0..3usize {
+            let p0: Vec<u16> = (0..w * h)
+                .map(|i| {
+                    let (r, c) = (i / w, i % w);
+                    (((r * 17 + c * 11 + f * 73) * max_val as usize / 255) % (max_val as usize + 1))
+                        as u16
+                })
+                .collect();
+            let p1: Vec<u16> = (0..w * h)
+                .map(|i| {
+                    let (r, c) = (i / w, i % w);
+                    (((r * 7 + c * 23 + f * 59 + 40) * max_val as usize / 255)
+                        % (max_val as usize + 1)) as u16
+                })
+                .collect();
+            let p2: Vec<u16> = (0..w * h)
+                .map(|i| {
+                    let (r, c) = (i / w, i % w);
+                    (((r * 29 + c * 5 + f * 97 + 80) * max_val as usize / 255)
+                        % (max_val as usize + 1)) as u16
+                })
+                .collect();
+            let pa: Vec<u16> = (0..w * h)
+                .map(|i| {
+                    let (r, c) = (i / w, i % w);
+                    (((r * 13 + c * 19 + f * 41) * max_val as usize / 255) % (max_val as usize + 1))
+                        as u16
+                })
+                .collect();
+
+            let pad16 = |src: &[u16]| {
+                let mut dst = vec![poison; stride * h];
+                for r in 0..h {
+                    dst[r * stride..r * stride + w].copy_from_slice(&src[r * w..(r + 1) * w]);
+                }
+                dst
+            };
+            let pad8 = |src: &[u16]| {
+                let mut dst = vec![0xA5u8; stride * h];
+                for r in 0..h {
+                    for c in 0..w {
+                        dst[r * stride + c] = src[r * w + c] as u8;
+                    }
+                }
+                dst
+            };
+            strided_u8.push([pad8(&p0), pad8(&p1), pad8(&p2), pad8(&pa)]);
+            strided_u16.push([pad16(&p0), pad16(&p1), pad16(&p2), pad16(&pa)]);
+            tight_planes.push([p0, p1, p2, pa]);
+        }
+
+        let roles = if case.rgb {
+            [PlaneRole::R, PlaneRole::G, PlaneRole::B]
+        } else {
+            [PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr]
+        };
+
+        let mut views = Vec::with_capacity(3);
+        for f in 0..3 {
+            let mut pv = Vec::with_capacity(4);
+            for (idx, role) in roles.iter().copied().enumerate() {
+                let plane = if case.bit_depth == 8 {
+                    PlaneView::from_samples_strided(
+                        &strided_u8[f][idx],
+                        w as u32,
+                        h as u32,
+                        SampleStride(stride),
+                        PlaneFormat::new(role, SampleType::U8),
+                    )
+                    .unwrap()
+                } else {
+                    PlaneView::from_samples_strided(
+                        &strided_u16[f][idx],
+                        w as u32,
+                        h as u32,
+                        SampleStride(stride),
+                        PlaneFormat::new(role, SampleType::U16)
+                            .try_with_packing(BitPacking::U10_LSB)
+                            .unwrap(),
+                    )
+                    .unwrap()
+                };
+                pv.push(plane);
+            }
+            if case.with_alpha {
+                let alpha_plane = if case.bit_depth == 8 {
+                    PlaneView::from_samples_strided(
+                        &strided_u8[f][3],
+                        w as u32,
+                        h as u32,
+                        SampleStride(stride),
+                        PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
+                    )
+                    .unwrap()
+                } else {
+                    PlaneView::from_samples_strided(
+                        &strided_u16[f][3],
+                        w as u32,
+                        h as u32,
+                        SampleStride(stride),
+                        PlaneFormat::new(PlaneRole::Alpha, SampleType::U16)
+                            .try_with_packing(BitPacking::U10_LSB)
+                            .unwrap(),
+                    )
+                    .unwrap()
+                };
+                pv.push(alpha_plane);
+            }
+            let mut view = PlanarView::new(w as u32, h as u32, &pv).unwrap();
+            if case.rgb {
+                view = view
+                    .with_matrix_coefficients(MatrixCoefficients::IDENTITY)
+                    .with_range_override(SignalRange::Full);
+            } else {
+                view = view
+                    .with_matrix_coefficients(MatrixCoefficients::BT709)
+                    .with_range_override(SignalRange::Full);
+            }
+            views.push(view);
+        }
+
+        let frames: Vec<PlanarAnimationFrame<'_>> = views
+            .into_iter()
+            .zip(durations)
+            .map(|(view, duration)| PlanarAnimationFrame { view, duration })
+            .collect();
+
+        let mut enc = AvifEncoder::new()
+            .with_reference(case.reference)
+            .with_chroma_subsampling(ChromaSubsampling::Yuv444)
+            .with_bit_depth(case.bit_depth)
+            .with_speed(NativePreset::new(case.preset).unwrap())
+            .with_lossless(case.lossless);
+        if case.rgb {
+            enc = enc.with_cicp(Cicp::SRGB);
+        }
+
+        let avif = enc
+            .encode_animation_planar(
+                &frames,
+                AnimationTiming { timescale: 1000 },
+                &AnimationOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{}: encode failed: {e}", case.label));
+
+        // 1. Parse container with zenavif-parse and verify av1C + sync samples + timing.
+        let parser = zenavif_parse::AvifParser::from_bytes(&avif)
+            .unwrap_or_else(|e| panic!("{}: parse failed: {e}", case.label));
+        let info = parser.animation_info().expect("animated AVIF");
+        assert_eq!(info.frame_count, 3, "{}: frame_count", case.label);
+        assert_eq!(info.has_alpha, case.with_alpha, "{}: has_alpha", case.label);
+        let cfg = parser.av1_config().expect("av1C config");
+        assert_eq!(
+            cfg.profile, 1,
+            "{}: seq_profile must be 1 (High)",
+            case.label
+        );
+        assert_eq!(cfg.bit_depth, case.bit_depth, "{}: bit_depth", case.label);
+        assert!(!cfg.monochrome, "{}: monochrome must be false", case.label);
+        assert_eq!(cfg.chroma_subsampling_x, 0, "{}: ssx must be 0", case.label);
+        assert_eq!(cfg.chroma_subsampling_y, 0, "{}: ssy must be 0", case.label);
+        assert_eq!(
+            cfg.chroma_sample_position, 0,
+            "{}: csp must be 0",
+            case.label
+        );
+
+        // 2. Decode every frame's OBU independently via rav1d-safe (proves sync samples too).
+        let mut decoded_color: Vec<Vec<Vec<u16>>> = Vec::with_capacity(3);
+        for (i, &want_dur) in durations.iter().enumerate() {
+            let timing = parser.frame_timing(i).unwrap();
+            assert_eq!(
+                timing.duration_in_timescales, want_dur,
+                "{}: dur[{i}]",
+                case.label
+            );
+            let frame_ref = parser.frame(i).unwrap();
+            let (dw, dh, planes) = decode_obu_u16_planes(&frame_ref.data, case.bit_depth);
+            assert_eq!((dw, dh), (w, h), "{}: color dims[{i}]", case.label);
+            assert_eq!(planes.len(), 3, "{}: color plane count[{i}]", case.label);
+            if case.lossless {
+                let expected = if case.rgb {
+                    // AV1 Identity/RGB maps R,G,B -> G(0), B(1), R(2).
+                    [
+                        &tight_planes[i][1],
+                        &tight_planes[i][2],
+                        &tight_planes[i][0],
+                    ]
+                } else {
+                    [
+                        &tight_planes[i][0],
+                        &tight_planes[i][1],
+                        &tight_planes[i][2],
+                    ]
+                };
+                for p in 0..3 {
+                    assert_eq!(
+                        &planes[p], expected[p],
+                        "{}: lossless color plane {p} mismatch at frame {i}",
+                        case.label
+                    );
+                }
+            }
+            decoded_color.push(planes);
+
+            if case.with_alpha {
+                let alpha_obu = frame_ref.alpha_data.as_deref().expect("alpha OBU");
+                let (aw, ah, aplanes) = decode_obu_u16_planes(alpha_obu, case.bit_depth);
+                assert_eq!((aw, ah), (w, h), "{}: alpha dims[{i}]", case.label);
+                assert_eq!(aplanes.len(), 1, "{}: alpha mono[{i}]", case.label);
+                if case.lossless {
+                    assert_eq!(
+                        aplanes[0], tight_planes[i][3],
+                        "{}: lossless alpha mismatch at frame {i}",
+                        case.label
+                    );
+                }
+            } else {
+                assert!(frame_ref.alpha_data.is_none());
+            }
+        }
+        assert!(
+            decoded_color.windows(2).any(|pair| pair[0] != pair[1]),
+            "{}: decoded frames must vary",
+            case.label
+        );
+
+        // 3. Independent container decode with avifdec (dav1d-backed).
+        let out =
+            std::env::temp_dir().join(format!("svt-anim444-{}-{}", std::process::id(), case.label));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        let avif_path = out.join("seq.avif");
+        fs::write(&avif_path, &avif).unwrap();
+        let result = Command::new("avifdec")
+            .args(["-j", "1", "--index", "all"])
+            .arg(&avif_path)
+            .arg(out.join("frame.png"))
+            .output()
+            .expect("avifdec required for animated AVIF conformance");
+        assert!(
+            result.status.success(),
+            "{}: avifdec failed: {}",
+            case.label,
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(stdout.contains("3 frames"), "{}: {stdout}", case.label);
+        for d in durations {
+            assert!(
+                stdout.contains(&format!("({d} timescales)")),
+                "{}: missing duration {d} in {stdout}",
+                case.label
+            );
+        }
+        // For 8-bit RGB identity lossless, verify exact pixel-for-pixel PNG RGB/RGBA match!
+        if case.rgb && case.lossless && case.bit_depth == 8 {
+            for i in 0..3 {
+                let file = fs::File::open(out.join(format!("frame-{i:010}.png"))).unwrap();
+                let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+                    .read_info()
+                    .unwrap();
+                let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+                let image = reader.next_frame(&mut pixels).unwrap();
+                assert_eq!((image.width as usize, image.height as usize), (w, h));
+                pixels.truncate(image.buffer_size());
+                let want_ct = if case.with_alpha {
+                    png::ColorType::Rgba
+                } else {
+                    png::ColorType::Rgb
+                };
+                assert_eq!(image.color_type, want_ct, "{}: png color_type", case.label);
+                let channels = if case.with_alpha { 4 } else { 3 };
+                for px in 0..w * h {
+                    let base = px * channels;
+                    assert_eq!(
+                        pixels[base], tight_planes[i][0][px] as u8,
+                        "{}: R[{i}][{px}]",
+                        case.label
+                    );
+                    assert_eq!(
+                        pixels[base + 1],
+                        tight_planes[i][1][px] as u8,
+                        "{}: G[{i}][{px}]",
+                        case.label
+                    );
+                    assert_eq!(
+                        pixels[base + 2],
+                        tight_planes[i][2][px] as u8,
+                        "{}: B[{i}][{px}]",
+                        case.label
+                    );
+                    if case.with_alpha {
+                        assert_eq!(
+                            pixels[base + 3],
+                            tight_planes[i][3][px] as u8,
+                            "{}: A[{i}][{px}]",
+                            case.label
+                        );
+                    }
+                }
+            }
+        }
+        // When the local avifdec links libaom as well as dav1d, cross-check
+        // every decoded frame byte-for-byte between libaom and dav1d.
+        let avifdec_ver = Command::new("avifdec").arg("--version").output().unwrap();
+        let ver_str = String::from_utf8_lossy(&avifdec_ver.stdout);
+        if ver_str.contains("aom [enc/dec]") {
+            let aom_res = Command::new("avifdec")
+                .args(["-c", "aom", "-j", "1", "--index", "all"])
+                .arg(&avif_path)
+                .arg(out.join("aom-frame.png"))
+                .output()
+                .expect("avifdec -c aom");
+            assert!(
+                aom_res.status.success(),
+                "{}: avifdec -c aom failed: {}",
+                case.label,
+                String::from_utf8_lossy(&aom_res.stderr)
+            );
+            for i in 0..3 {
+                let dav_png = fs::read(out.join(format!("frame-{i:010}.png"))).unwrap();
+                let aom_png = fs::read(out.join(format!("aom-frame-{i:010}.png"))).unwrap();
+                assert_eq!(
+                    dav_png, aom_png,
+                    "{}: dav1d vs libaom decoded PNG mismatch at frame {i}",
+                    case.label
+                );
+            }
+        }
+        let _ = fs::remove_dir_all(&out);
+    }
+}
+
+#[test]
+fn planar_444_animation_refuses_mismatched_configs_and_roles() {
+    use super::super::{ChromaSubsampling, EncodingPolicy, NativePreset, SvtReference};
+    use zenpixels::{
+        BitPacking, Cicp, MatrixCoefficients, PlanarView, PlaneFormat, PlaneRole, PlaneView,
+        SampleType, SignalRange,
+    };
+
+    let (w, h) = (16u32, 16u32);
+    let data8 = vec![120u8; (w * h) as usize];
+    let uv8 = vec![128u8; ((w / 2) * (h / 2)) as usize];
+    let data10 = vec![512u16; (w * h) as usize];
+    let timing = AnimationTiming { timescale: 1000 };
+    let opts = AnimationOptions::default();
+
+    let mk8 = |role| {
+        PlaneView::from_samples(&data8, w, h, PlaneFormat::new(role, SampleType::U8)).unwrap()
+    };
+    let mk420 = |role| {
+        PlaneView::from_samples(
+            &uv8,
+            w / 2,
+            h / 2,
+            PlaneFormat::new(role, SampleType::U8).with_subsampling_420(),
+        )
+        .unwrap()
+    };
+    let mk10 = |role| {
+        PlaneView::from_samples(
+            &data10,
+            w,
+            h,
+            PlaneFormat::new(role, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+
+    let yuv444_view = PlanarView::new(
+        w,
+        h,
+        &[mk8(PlaneRole::Y), mk8(PlaneRole::Cb), mk8(PlaneRole::Cr)],
+    )
+    .unwrap();
+    let yuv420_view = PlanarView::new(
+        w,
+        h,
+        &[
+            mk8(PlaneRole::Y),
+            mk420(PlaneRole::Cb),
+            mk420(PlaneRole::Cr),
+        ],
+    )
+    .unwrap();
+    let rgb_view = PlanarView::new(
+        w,
+        h,
+        &[mk8(PlaneRole::R), mk8(PlaneRole::G), mk8(PlaneRole::B)],
+    )
+    .unwrap()
+    .with_matrix_coefficients(MatrixCoefficients::IDENTITY)
+    .with_range_override(SignalRange::Full);
+    let yuv422_cb = PlaneView::from_samples(
+        &data8[..(w as usize / 2) * h as usize],
+        w / 2,
+        h,
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 1),
+    )
+    .unwrap();
+    let yuv422_cr = PlaneView::from_samples(
+        &data8[..(w as usize / 2) * h as usize],
+        w / 2,
+        h,
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 1),
+    )
+    .unwrap();
+    let yuv422_view = PlanarView::new(w, h, &[mk8(PlaneRole::Y), yuv422_cb, yuv422_cr]).unwrap();
+
+    // 4:4:4 planes on 4:2:0-configured encoder -> refused
+    assert!(matches!(
+        AvifEncoder::new()
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: yuv444_view.clone(),
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // 4:2:0 planes on 4:4:4-configured encoder -> refused
+    let enc444 = AvifEncoder::new().with_chroma_subsampling(ChromaSubsampling::Yuv444);
+    assert!(matches!(
+        enc444
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: yuv420_view,
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // RGB planes on 4:2:0-configured encoder -> refused
+    assert!(matches!(
+        AvifEncoder::new()
+            .with_cicp(Cicp::SRGB)
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: rgb_view.clone(),
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // RGB planes with non-Identity matrix -> refused
+    let rgb_bt709 = rgb_view
+        .clone()
+        .with_matrix_coefficients(MatrixCoefficients::BT709);
+    assert!(matches!(
+        enc444
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: rgb_bt709,
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // RGB sRGB-identity with limited range -> refused
+    let rgb_limited = rgb_view.clone().with_range_override(SignalRange::Narrow);
+    assert!(matches!(
+        enc444
+            .clone()
+            .with_cicp(Cicp::SRGB)
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: rgb_limited,
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // 4:2:2 subsampling -> refused
+    assert!(matches!(
+        enc444
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: yuv422_view,
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+
+    // Mixed color plane roles across frames ([R, G, B] then [Y, Cb, Cr]) -> refused
+    let yuv444_identity = yuv444_view
+        .clone()
+        .with_matrix_coefficients(MatrixCoefficients::IDENTITY)
+        .with_range_override(SignalRange::Full);
+    assert!(matches!(
+        enc444
+            .clone()
+            .with_cicp(Cicp::SRGB)
+            .encode_animation_planar(
+                &[
+                    PlanarAnimationFrame {
+                        view: rgb_view,
+                        duration: 50
+                    },
+                    PlanarAnimationFrame {
+                        view: yuv444_identity,
+                        duration: 50
+                    },
+                ],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(msg)) if msg.contains("same color plane roles")
+    ));
+
+    // 10-bit 4:4:4 on Mainline431 -> refused; SvtParity(Ratchet) lossy M9 -> refused, lossless -> ok
+    let yuv444_10 = PlanarView::new(
+        w,
+        h,
+        &[mk10(PlaneRole::Y), mk10(PlaneRole::Cb), mk10(PlaneRole::Cr)],
+    )
+    .unwrap();
+    assert!(matches!(
+        enc444
+            .clone()
+            .with_reference(SvtReference::Mainline431)
+            .with_bit_depth(10)
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: yuv444_10.clone(),
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+    let ratchet_parity_m9 = enc444
+        .clone()
+        .with_reference(SvtReference::Ratchet)
+        .with_bit_depth(10)
+        .with_speed(NativePreset::new(9).unwrap())
+        .with_policy(EncodingPolicy::SvtParity(SvtReference::Ratchet));
+    assert!(matches!(
+        ratchet_parity_m9
+            .encode_animation_planar(
+                &[PlanarAnimationFrame {
+                    view: yuv444_10.clone(),
+                    duration: 50
+                }],
+                timing,
+                &opts,
+            )
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+    ratchet_parity_m9
+        .with_lossless(true)
+        .encode_animation_planar(
+            &[PlanarAnimationFrame {
+                view: yuv444_10,
+                duration: 50,
+            }],
+            timing,
+            &opts,
+        )
+        .expect("SvtParity Ratchet 10-bit 4:4:4 lossless animation at M9 must succeed");
+
+    // Raw monochrome animation helper also refuses Yuv444 configuration rather than ignoring it
+    let mono_frame = MonochromeAnimationFrame {
+        y: &data8,
+        y_stride: w as usize,
+        alpha: None,
+        duration: 50,
+    };
+    assert!(matches!(
+        enc444
+            .encode_animation_mono(&[mono_frame], w, h, timing)
+            .as_ref()
+            .map_err(|e| e.error()),
+        Err(EncodeError::UnsupportedConfig(_))
+    ));
+}

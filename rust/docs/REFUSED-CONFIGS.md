@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **219
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **9** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -201,21 +201,17 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/reference.rs` | pristine mainline reference supports variance boost curves 0 through 2 |
 | `crates/svtav1-encoder/src/reference.rs` | tune must be 0 through 6 |
 | `crates/svtav1-encoder/src/reference.rs` | max_hierarchical_levels > 0 (RTC CBR low-delay mini-GOP resizing) is not ported |
-| `svtav1/src/animation.rs` | 4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes |
+| `svtav1/src/animation.rs` | 4:4:4 animation requires encode_animation_planar |
 | `svtav1/src/animation.rs` | AVIF pixel aspect ratio must be positive and 1:1 |
 | `svtav1/src/animation.rs` | AnimationOptions::premultiplied_alpha conflicts with non-premultiplied PlanarView alpha association |
-| `svtav1/src/animation.rs` | Identity matrix_coefficients == 0 (including Cicp::SRGB) is unsupported on monochrome/4:2:0 AVIF animations |
 | `svtav1/src/animation.rs` | PlanarView carries AlphaMode::Premultiplied; set AnimationOptions::premultiplied_alpha = true or convert to straight alpha |
 | `svtav1/src/animation.rs` | all animation frames must agree on alpha association mode |
 | `svtav1/src/animation.rs` | all animation frames must declare the same 4:2:0 chroma siting |
 | `svtav1/src/animation.rs` | all animation frames must have the same dimensions |
 | `svtav1/src/animation.rs` | all animation frames must resolve to the same CICP color description |
-| `svtav1/src/animation.rs` | all animation frames must use the same monochrome or 4:2:0 layout |
+| `svtav1/src/animation.rs` | all animation frames must use the same color plane roles |
 | `svtav1/src/animation.rs` | amve needs nonzero illuminance and chromaticities in 0..=50000 |
-| `svtav1/src/animation.rs` | animated AVIF color tracks accept 4:2:0 or monochrome only |
-| `svtav1/src/animation.rs` | animation alpha plane must be full-resolution (1, 1) |
 | `svtav1/src/animation.rs` | animation duration overflow |
-| `svtav1/src/animation.rs` | animation frame carries an unsupported plane role |
 | `svtav1/src/animation.rs` | animation frame needs non-zero duration and valid total duration |
 | `svtav1/src/animation.rs` | animation frame needs non-zero duration, complete chroma and alpha planes, and consistent alpha presence |
 | `svtav1/src/animation.rs` | animation frames must agree on alpha plane presence |
@@ -224,11 +220,13 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | animation needs at least one frame and a non-zero timescale |
 | `svtav1/src/animation.rs` | animation needs frames, a non-zero timescale and dimensions in 1..=65535 |
 | `svtav1/src/animation.rs` | animation planar input sample type/packing must match configured bit depth (U8+Full or U16+U10_LSB) |
+| `svtav1/src/animation.rs` | animation plane subsampling must match the configured color layout and alpha must be full-resolution |
 | `svtav1/src/animation.rs` | animation sample exceeds the configured bit depth |
 | `svtav1/src/animation.rs` | cclv needs a field, primaries in -5000000..=5000000, and min <= avg <= max |
 | `svtav1/src/animation.rs` | crop rectangle must be nonempty and within the image |
-| `svtav1/src/animation.rs` | encode_animation_planar accepts monochrome [Y] or 4:2:0 [Y, Cb, Cr] (+ optional Alpha) |
+| `svtav1/src/animation.rs` | encode_animation_planar accepts [Y], [Y, Cb, Cr], or identity [R, G, B] with optional Alpha |
 | `svtav1/src/animation.rs` | metadata payload must not be empty |
+| `svtav1/src/animation.rs` | planar RGB animation requires 4:4:4 and CICP matrix_coefficients == 0 (Identity/RGB) |
 | `svtav1/src/animation.rs` | premultiplied animation requires alpha |
 | `svtav1/src/animation.rs` | repeated animation duration overflow |
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
