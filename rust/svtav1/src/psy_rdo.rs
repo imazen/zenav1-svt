@@ -1,0 +1,1384 @@
+//! Perceptual rate-distortion optimization (RDO) via [`zenpsy_api`] dependency
+//! injection.
+//!
+//! This module connects `zenav1-svt`'s native AV1 spatial RDO levers to any
+//! external metric or visual-importance cue model implementing [`zenpsy_api`]
+//! traits without adding any metric crate to `zenav1-svt`'s dependency graph:
+//!
+//! - **Tier 1 (zero extra pass)** — visual-importance cues
+//!   ([`zenpsy_api::cues::CueEvaluation`]) mapped directly onto per-64x64
+//!   `SbQindexPlan` and per-16x16 `SsimRdmult` lambda multipliers.
+//! - **Tier 2 (iterative perceptual RDO)** — recon-only or byte-weighted probe
+//!   passes against any [`zenpsy_api::PrepareReference`] metric (with optional
+//!   heterogeneous veto metric and cue weighting), steering per-64x64
+//!   superblock `delta_q` and per-16x16 lambda multipliers via single-pass
+//!   `MapView::visit_rect_densities` pooling with deterministic fixed-point
+//!   early stopping.
+//! - **Tier 3 (post-filter incremental patch RDO)** — per-64x64 CDEF strength
+//!   index and per-restoration-unit Wiener/SGR toggle refinement via
+//!   [`zenpsy_api::PreparePatchSession`] / [`zenpsy_api::PatchSession`] before
+//!   final entropy coding.
+//!
+//! Use [`crate::psy_rdo::PsyRdoRequest`] with [`crate::avif::AvifEncoder::encode_planar_with_psy_request`]
+//! to compose any combination of Tiers 1–3 (including heterogeneous Tier 2 +
+//! Tier 3, e.g. one metric for outer-loop spatial RDO and another for CDEF/LR
+//! patch RDO, plus optional [`how_far::Pulse`] progress/cancellation), or use
+//! the single-tier convenience helpers on [`crate::avif::AvifEncoder`].
+//!
+//! All `zenpsy` RDO entry points are Zen extensions and are explicitly refused
+//! under [`crate::avif::EncodingPolicy::SvtParity`] and lossless encoding (`QP == 0`).
+
+mod config;
+mod patch_filter;
+mod recon_buf;
+mod steering;
+
+pub use config::{
+    EncodedAvifWithPsy, PsyRdoConfig, PsyRdoStats, PsyReconFormat, PsySteeringPolicy,
+};
+
+use svtav1_encoder::pipeline::{EncodePipeline, RdmultFactorsOverride, SbQindexPlan};
+use svtav1_types::chroma::ChromaFormat;
+use zenpixels::{ChromaSiting, Cicp, PlanarView, PlaneRole};
+use zenpsy_api::cues::{CueEvaluation, CueView};
+use zenpsy_api::{
+    EvalOpts, EvaluationRef, FrameView, MetricResult, PatchSession, PreparePatchSession,
+    PrepareReference, PreparedReference, ScoreScale, WarmReference, prepare_reference,
+};
+
+use patch_filter::PatchPostFilterRefiner;
+use recon_buf::{ReconFrameBuf, fill_buf_from_pipeline_recon};
+use steering::{
+    build_cue_overrides, compute_next_spatial_plan, mean_log_qstep, pool_b16_and_sb_densities,
+    resolve_steering_params,
+};
+
+use crate::At;
+use crate::avif::{
+    AvifEncoder, EncodeError, EncodedAvif, EncodingPolicy, NativePreset, StillInputFormat,
+    metric_error,
+};
+
+// ============================================================================
+// Composable request type & marker placeholders
+// ============================================================================
+
+/// Marker indicating no primary or veto metric is attached to a [`PsyRdoRequest`].
+#[derive(Debug, Clone, Copy)]
+pub struct NoMetric(());
+
+/// Marker indicating no Tier 1 cues are attached to a [`PsyRdoRequest`].
+#[derive(Debug, Clone, Copy)]
+pub struct NoCues(());
+
+/// Marker indicating no Tier 3 patch metric is attached to a [`PsyRdoRequest`].
+#[derive(Debug, Clone, Copy)]
+pub struct NoPatch(());
+
+/// Composable perceptual RDO request for
+/// [`AvifEncoder::encode_planar_with_psy_request`].
+///
+/// Attach any non-empty subset of:
+/// - Tier 1 visual-importance cues ([`Self::with_cues`])
+/// - Tier 2 iterative primary metric ([`Self::with_primary`])
+/// - Tier 2 heterogeneous veto metric ([`Self::with_veto`])
+/// - Tier 3 post-filter CDEF/LR patch metric ([`Self::with_patch_metric`])
+/// - Unified [`how_far::Pulse`] ([`Self::with_pulse`]) and/or
+///   [`enough::Stop`] ([`Self::with_stop`]) cancellation
+///
+/// When [`Self::with_patch_metric`] is set without a separate
+/// [`Self::with_primary`] and `config.iterations() > 1`, the patch metric is
+/// prepared once and drives both Tier 2 spatial RDO and Tier 3 post-filter RDO.
+/// When both [`Self::with_primary`] and [`Self::with_patch_metric`] are set,
+/// the primary metric drives Tier 2 and the patch metric drives Tier 3 in one
+/// call.
+pub struct PsyRdoRequest<'a, M = NoMetric, V = NoMetric, C = NoCues, P = NoPatch> {
+    config: &'a PsyRdoConfig,
+    primary: Option<&'a M>,
+    veto: Option<&'a V>,
+    cues: Option<&'a C>,
+    patch: Option<&'a P>,
+    pulse: Option<&'a dyn how_far::Pulse>,
+    stop: &'a dyn enough::Stop,
+}
+
+impl<'a> PsyRdoRequest<'a, NoMetric, NoMetric, NoCues, NoPatch> {
+    /// Start a new perceptual RDO request with `config` and no attached tiers.
+    #[must_use]
+    pub fn new(config: &'a PsyRdoConfig) -> Self {
+        Self {
+            config,
+            primary: None,
+            veto: None,
+            cues: None,
+            patch: None,
+            pulse: None,
+            stop: &enough::Unstoppable,
+        }
+    }
+}
+
+impl<'a, M, V, C, P> PsyRdoRequest<'a, M, V, C, P> {
+    /// Attach a Tier 2 iterative primary metric.
+    #[must_use]
+    pub fn with_primary<M2: PrepareReference>(
+        self,
+        primary: &'a M2,
+    ) -> PsyRdoRequest<'a, M2, V, C, P> {
+        PsyRdoRequest {
+            config: self.config,
+            primary: Some(primary),
+            veto: self.veto,
+            cues: self.cues,
+            patch: self.patch,
+            pulse: self.pulse,
+            stop: self.stop,
+        }
+    }
+
+    /// Attach a Tier 2 heterogeneous veto metric that rejects proposals
+    /// regressing past `veto_baseline * (1.0 + config.veto_tolerance())`.
+    #[must_use]
+    pub fn with_veto<V2: PrepareReference>(self, veto: &'a V2) -> PsyRdoRequest<'a, M, V2, C, P> {
+        PsyRdoRequest {
+            config: self.config,
+            primary: self.primary,
+            veto: Some(veto),
+            cues: self.cues,
+            patch: self.patch,
+            pulse: self.pulse,
+            stop: self.stop,
+        }
+    }
+
+    /// Attach Tier 1 visual-importance cues and/or semantic regions.
+    #[must_use]
+    pub fn with_cues<C2: CueEvaluation>(self, cues: &'a C2) -> PsyRdoRequest<'a, M, V, C2, P> {
+        PsyRdoRequest {
+            config: self.config,
+            primary: self.primary,
+            veto: self.veto,
+            cues: Some(cues),
+            patch: self.patch,
+            pulse: self.pulse,
+            stop: self.stop,
+        }
+    }
+
+    /// Attach a Tier 3 incremental [`PreparePatchSession`] metric for CDEF and
+    /// loop-restoration refinement on the final encode pass.
+    #[must_use]
+    pub fn with_patch_metric<P2>(self, patch: &'a P2) -> PsyRdoRequest<'a, M, V, C, P2>
+    where
+        P2: PrepareReference,
+        P2::Prepared: PreparePatchSession,
+    {
+        PsyRdoRequest {
+            config: self.config,
+            primary: self.primary,
+            veto: self.veto,
+            cues: self.cues,
+            patch: Some(patch),
+            pulse: self.pulse,
+            stop: self.stop,
+        }
+    }
+
+    /// Attach a call-scoped [`how_far::Pulse`] forwarded into metric
+    /// evaluations and checked for encoder cancellation.
+    #[must_use]
+    pub fn with_pulse(mut self, pulse: &'a dyn how_far::Pulse) -> Self {
+        self.pulse = Some(pulse);
+        self
+    }
+
+    /// Attach a call-scoped [`enough::Stop`] cancellation token.
+    #[must_use]
+    pub fn with_stop(mut self, stop: &'a dyn enough::Stop) -> Self {
+        self.stop = stop;
+        self
+    }
+}
+
+// ============================================================================
+// Public entry points on AvifEncoder
+// ============================================================================
+
+impl AvifEncoder {
+    /// Encode a still image with any composed combination of Tiers 1–3
+    /// perceptual RDO described by [`PsyRdoRequest`].
+    pub fn encode_planar_with_psy_request<'a, M, V, C, P>(
+        &self,
+        view: &PlanarView<'_>,
+        request: PsyRdoRequest<'a, M, V, C, P>,
+    ) -> Result<EncodedAvifWithPsy, At<EncodeError>>
+    where
+        M: PrepareReference,
+        V: PrepareReference,
+        C: CueEvaluation,
+        P: PrepareReference,
+        P::Prepared: PreparePatchSession,
+    {
+        if request.primary.is_none() && request.cues.is_none() && request.patch.is_none() {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "PsyRdoRequest requires at least one of cues, primary metric, or patch metric",
+            )));
+        }
+        let runs_tier2 = request.primary.is_some()
+            || (request.patch.is_some() && request.config.iterations() > 1);
+        if request.veto.is_some() && !runs_tier2 {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "PsyRdoRequest::with_veto requires Tier 2 iterative RDO (attach with_primary or set iterations > 1 with_patch_metric)",
+            )));
+        }
+        let config = request.config;
+        let input = self.validate_psy_input(view, config)?;
+        let base_stop = self.packed_stop(request.stop);
+        let combined_stop = DualStop {
+            primary: &base_stop,
+            secondary: request.pulse.map(|p| p as &dyn enough::Stop),
+        };
+        check_stop(&combined_stop)?;
+
+        let fallback_pulse = how_far::StopOnly::borrowed(&combined_stop);
+        let pulse: &dyn how_far::Pulse = request.pulse.unwrap_or(&fallback_pulse);
+
+        // Tier 1 only (zero extra encode pass, zero frame conversion).
+        if request.primary.is_none() && request.patch.is_none() {
+            return self.run_cues_only(
+                view,
+                &input,
+                request.cues.expect("checked non-empty above"),
+                config,
+                &combined_stop,
+            );
+        }
+
+        let base_opts = build_base_eval_opts(pulse, config);
+        let mut ref_buf = make_recon_buf(config.recon_format(), &input, self.bit_depth());
+        ref_buf.fill_from_planar_view(view)?;
+        let mut cand_buf = make_recon_buf(config.recon_format(), &input, self.bit_depth());
+
+        let mut prepared_primary = if let Some(m) = request.primary {
+            let ref_frame = ref_buf.as_frame_view()?;
+            Some(prepare_reference(m, &ref_frame, base_opts).map_err(metric_error)?)
+        } else {
+            None
+        };
+        let mut prepared_veto = if let Some(v) = request.veto {
+            let ref_frame = ref_buf.as_frame_view()?;
+            Some(prepare_reference(v, &ref_frame, base_opts).map_err(metric_error)?)
+        } else {
+            None
+        };
+        let mut prepared_patch = if let Some(p) = request.patch {
+            let ref_frame = ref_buf.as_frame_view()?;
+            Some(prepare_reference(p, &ref_frame, base_opts).map_err(metric_error)?)
+        } else {
+            None
+        };
+
+        let has_patch = prepared_patch.is_some();
+        let mut outcome = if let Some(primary_ref) = prepared_primary.as_mut() {
+            self.execute_outer_iterations(
+                view,
+                &input,
+                primary_ref,
+                prepared_veto.as_mut(),
+                request.cues,
+                config,
+                &combined_stop,
+                pulse,
+                &mut cand_buf,
+                !has_patch,
+            )?
+        } else if config.iterations() > 1 {
+            // Single-metric Tier 2 + Tier 3: reuse `prepared_patch` without preparing twice.
+            let patch_ref = prepared_patch.as_mut().expect("checked non-empty above");
+            self.execute_outer_iterations(
+                view,
+                &input,
+                patch_ref,
+                prepared_veto.as_mut(),
+                request.cues,
+                config,
+                &combined_stop,
+                pulse,
+                &mut cand_buf,
+                false,
+            )?
+        } else {
+            self.init_tier1_only_outcome(&input, request.cues, config)?
+        };
+
+        // Final normative encode (with optional Tier 3 PatchPostFilterRefiner).
+        let bitstream = if let Some(cached) = outcome.best_bitstream.take() {
+            cached
+        } else {
+            let final_pass = self.encode_final_pass(
+                view,
+                &input,
+                &outcome,
+                prepared_patch.as_ref(),
+                config,
+                &combined_stop,
+                pulse,
+                &mut cand_buf,
+            )?;
+            outcome.stats.cdef_blocks_changed = final_pass.cdef_blocks_changed;
+            outcome.stats.lr_units_changed = final_pass.lr_units_changed;
+
+            if outcome.needs_final_rescore || has_patch {
+                let cand_frame = cand_buf.as_frame_view()?;
+                let score_opts = build_base_eval_opts(pulse, config);
+                let final_loss = if let Some(primary_ref) = prepared_primary.as_mut() {
+                    eval_scalar_loss(primary_ref, &cand_frame, score_opts, config.score_key())?
+                } else {
+                    let patch_ref = prepared_patch.as_mut().expect("patch active");
+                    eval_scalar_loss(patch_ref, &cand_frame, score_opts, config.score_key())?
+                };
+                outcome.stats.final_loss = final_loss;
+                if outcome.stats.baseline_loss.is_nan() {
+                    outcome.stats.baseline_loss = final_pass.refiner_baseline.unwrap_or(final_loss);
+                }
+                if let Some(pv) = prepared_veto.as_mut() {
+                    outcome.stats.veto_final_loss =
+                        Some(eval_scalar_loss(pv, &cand_frame, score_opts, None)?);
+                }
+            }
+            final_pass.bitstream
+        };
+
+        let encoded =
+            EncodedAvif::from_parts(bitstream, input.width, input.height, self.bit_depth());
+        Ok(EncodedAvifWithPsy {
+            encoded,
+            stats: outcome.stats,
+        })
+    }
+
+    /// **Tier 1 (zero extra pass)** convenience helper: encode a still image
+    /// using visual-importance cues ([`CueEvaluation`]).
+    ///
+    /// For cancellation, progress, or multi-tier composition use
+    /// [`Self::encode_planar_with_psy_request`].
+    pub fn encode_planar_with_cues<C: CueEvaluation>(
+        &self,
+        view: &PlanarView<'_>,
+        cues: &C,
+        config: &PsyRdoConfig,
+    ) -> Result<EncodedAvif, At<EncodeError>> {
+        let req = PsyRdoRequest::new(config).with_cues(cues);
+        self.encode_planar_with_psy_request(view, req)
+            .map(EncodedAvifWithPsy::into_encoded)
+    }
+
+    /// **Tier 2 (iterative perceptual RDO)** convenience helper against any
+    /// [`zenpsy_api::PrepareReference`] metric.
+    ///
+    /// For veto metrics, cues, Tier 3 patch RDO, or cancellation/progress use
+    /// [`Self::encode_planar_with_psy_request`].
+    pub fn encode_planar_with_psy<M: PrepareReference>(
+        &self,
+        view: &PlanarView<'_>,
+        metric: &M,
+        config: &PsyRdoConfig,
+    ) -> Result<EncodedAvifWithPsy, At<EncodeError>> {
+        let req = PsyRdoRequest::new(config).with_primary(metric);
+        self.encode_planar_with_psy_request(view, req)
+    }
+
+    /// **Tier 3 (post-filter incremental patch RDO)** convenience helper:
+    /// optionally runs Tier 2 when `config.iterations() > 1`, then refines
+    /// per-64x64 CDEF strengths and per-RU loop restoration decisions on the
+    /// final encode pass.
+    ///
+    /// For heterogeneous Tier 2 + Tier 3 (separate outer-loop and patch
+    /// metrics), cues, veto, or cancellation/progress use
+    /// [`Self::encode_planar_with_psy_request`].
+    pub fn encode_planar_with_patch_rdo<M>(
+        &self,
+        view: &PlanarView<'_>,
+        metric: &M,
+        config: &PsyRdoConfig,
+    ) -> Result<EncodedAvifWithPsy, At<EncodeError>>
+    where
+        M: PrepareReference,
+        M::Prepared: PreparePatchSession,
+    {
+        let req = PsyRdoRequest::new(config).with_patch_metric(metric);
+        self.encode_planar_with_psy_request(view, req)
+    }
+}
+
+// ============================================================================
+// Internal types, placeholder trait impls & validation
+// ============================================================================
+
+struct ValidatedPsyInput {
+    width: u32,
+    height: u32,
+    chroma_format: ChromaFormat,
+    chroma_siting: ChromaSiting,
+    chroma_sample_position: u8,
+    cicp: Cicp,
+    base_qindex: u8,
+    is_rgb_identity: bool,
+}
+
+#[derive(Clone)]
+struct SpatialPlan {
+    base_qindex: u8,
+    delta_q_res: u8,
+    sb_qindex: Vec<u8>,
+    rdmult_factors: Vec<f64>,
+}
+
+struct OuterLoopOutcome {
+    best_plan: SpatialPlan,
+    apply_best_override: bool,
+    best_bitstream: Option<Vec<u8>>,
+    stats: PsyRdoStats,
+    needs_final_rescore: bool,
+}
+
+struct ProbeEvalResult {
+    loss: f64,
+    score_scale: ScoreScale,
+    resolved_exponent: f64,
+    has_map: bool,
+}
+
+struct FinalPassOutput {
+    bitstream: Vec<u8>,
+    cdef_blocks_changed: usize,
+    lr_units_changed: usize,
+    refiner_baseline: Option<f64>,
+}
+
+struct DualStop<'a> {
+    primary: &'a dyn enough::Stop,
+    secondary: Option<&'a dyn enough::Stop>,
+}
+
+impl enough::Stop for DualStop<'_> {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        self.primary.check()?;
+        if let Some(s) = self.secondary {
+            s.check()?;
+        }
+        Ok(())
+    }
+
+    fn may_stop(&self) -> bool {
+        self.primary.may_stop() || self.secondary.is_some_and(enough::Stop::may_stop)
+    }
+}
+
+fn check_stop(stop: &dyn enough::Stop) -> Result<(), At<EncodeError>> {
+    stop.check()
+        .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))
+}
+
+fn make_recon_buf(
+    recon_format: PsyReconFormat,
+    input: &ValidatedPsyInput,
+    bit_depth: u8,
+) -> ReconFrameBuf {
+    ReconFrameBuf::new(
+        recon_format,
+        input.width,
+        input.height,
+        input.chroma_format,
+        input.chroma_siting,
+        bit_depth,
+        input.cicp,
+        input.is_rgb_identity,
+    )
+}
+
+#[doc(hidden)]
+pub struct NoEval;
+impl zenpsy_api::Evaluation for NoEval {
+    fn scores(&self) -> impl Iterator<Item = zenpsy_api::Score<'_>> {
+        core::iter::empty()
+    }
+}
+
+impl zenpsy_api::Metric for NoMetric {
+    type Output = NoEval;
+    fn id(&self) -> zenpsy_api::MetricId {
+        unreachable!("NoMetric is a marker for an absent metric slot")
+    }
+    fn evaluate(
+        &mut self,
+        _: &FrameView<'_>,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        unreachable!("NoMetric is a marker for an absent metric slot")
+    }
+}
+
+impl WarmReference for NoMetric {
+    type Output = NoEval;
+    fn evaluate(&mut self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        unreachable!("NoMetric is a marker for an absent metric slot")
+    }
+}
+
+impl PrepareReference for NoMetric {
+    type Prepared = NoMetric;
+    fn warm_reference(&self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
+        unreachable!("NoMetric is a marker for an absent metric slot")
+    }
+}
+
+impl CueEvaluation for NoCues {
+    fn cues(&self) -> impl Iterator<Item = CueView<'_>> {
+        core::iter::empty()
+    }
+}
+
+impl zenpsy_api::Metric for NoPatch {
+    type Output = NoEval;
+    fn id(&self) -> zenpsy_api::MetricId {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+    fn evaluate(
+        &mut self,
+        _: &FrameView<'_>,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+}
+
+impl WarmReference for NoPatch {
+    type Output = NoEval;
+    fn evaluate(&mut self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<Self::Output> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+}
+
+impl PrepareReference for NoPatch {
+    type Prepared = NoPatch;
+    fn warm_reference(&self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<Self::Prepared> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+}
+
+impl PatchSession for NoPatch {
+    type Output = NoEval;
+    fn with_current(
+        &self,
+        _: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
+    ) -> MetricResult<()> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+    fn reset_candidate(
+        &mut self,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+    fn probe_patch(
+        &mut self,
+        _: zenpixels::PixelRect,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+    fn apply_patch(
+        &mut self,
+        _: zenpixels::PixelRect,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Output> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+}
+
+impl PreparePatchSession for NoPatch {
+    type Session<'a> = NoPatch;
+    fn warm_patch_session<'a>(
+        &'a self,
+        _: &FrameView<'_>,
+        _: EvalOpts<'_>,
+    ) -> MetricResult<Self::Session<'a>> {
+        unreachable!("NoPatch is a marker for an absent patch-metric slot")
+    }
+}
+
+impl AvifEncoder {
+    fn validate_psy_input(
+        &self,
+        view: &PlanarView<'_>,
+        config: &PsyRdoConfig,
+    ) -> Result<ValidatedPsyInput, At<EncodeError>> {
+        if matches!(self.policy_setting(), Some(EncodingPolicy::SvtParity(_))) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "SvtParity forbids zenpsy perceptual RDO; select EncodingPolicy::Zen or leave policy unset",
+            )));
+        }
+        if self.resolved_qp() == 0 {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "zenpsy perceptual RDO requires lossy encoding (QP > 0)",
+            )));
+        }
+        config.validate()?;
+
+        let planes = view.planes();
+        if planes.iter().any(|p| p.format().role() == PlaneRole::Alpha) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "encode_planar_with_psy emits one raw AV1 bitstream and cannot carry PlaneRole::Alpha",
+            )));
+        }
+        let (input_format, chroma_format, is_rgb_identity) = match planes.len() {
+            1 if view.plane_by_role(PlaneRole::Y).is_some() => {
+                (StillInputFormat::Monochrome, ChromaFormat::Yuv400, false)
+            }
+            3 if view.plane_by_role(PlaneRole::Y).is_some()
+                && view.plane_by_role(PlaneRole::Cb).is_some()
+                && view.plane_by_role(PlaneRole::Cr).is_some() =>
+            {
+                let cb = view.plane_by_role(PlaneRole::Cb).unwrap();
+                match cb.format().subsampling_divisors() {
+                    (2, 2) => (StillInputFormat::Yuv420, ChromaFormat::Yuv420, false),
+                    (1, 1) => (StillInputFormat::Yuv444, ChromaFormat::Yuv444, false),
+                    _ => {
+                        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                            "AvifEncoder::encode_planar supports 4:2:0 or 4:4:4 chroma subsampling only",
+                        )));
+                    }
+                }
+            }
+            3 if view.plane_by_role(PlaneRole::R).is_some()
+                && view.plane_by_role(PlaneRole::G).is_some()
+                && view.plane_by_role(PlaneRole::B).is_some() =>
+            {
+                (StillInputFormat::Yuv444, ChromaFormat::Yuv444, true)
+            }
+            _ => {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "PlanarView must contain [Y], [Y, Cb, Cr], or [R, G, B]",
+                )));
+            }
+        };
+
+        let width = view.width();
+        let height = view.height();
+        let cicp = self.effective_cicp_for_planar(view);
+        self.validate_still_input(width, height, input_format, cicp)?;
+        if let Some(probe) = config.probe_preset() {
+            self.clone().with_speed(probe).validate_still_input(
+                width,
+                height,
+                input_format,
+                cicp,
+            )?;
+        }
+        svtav1_encoder::pipeline::validate_planar_view(view, width, height, self.bit_depth())
+            .map_err(Self::from_pipeline_error)?;
+        let chroma_siting = view.chroma_siting();
+        let chroma_sample_position = if chroma_format == ChromaFormat::Yuv420 {
+            svtav1_encoder::pipeline::av1_chroma_sample_position(chroma_siting)
+                .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?
+        } else {
+            0
+        };
+        let base_qindex = svtav1_encoder::rate_control::qp_to_qindex(self.resolved_qp());
+
+        Ok(ValidatedPsyInput {
+            width,
+            height,
+            chroma_format,
+            chroma_siting,
+            chroma_sample_position,
+            cicp,
+            base_qindex,
+            is_rgb_identity,
+        })
+    }
+
+    fn build_psy_pipeline<'stop>(
+        &self,
+        input: &ValidatedPsyInput,
+        stop: &'stop dyn enough::Stop,
+        preset_override: Option<NativePreset>,
+    ) -> EncodePipeline<'stop> {
+        let enc_for_build;
+        let builder = if let Some(preset) = preset_override {
+            enc_for_build = self.clone().with_speed(preset);
+            &enc_for_build
+        } else {
+            self
+        };
+        builder
+            .build_pipeline(input.width, input.height)
+            .with_borrowed_stop(stop)
+            .with_chroma_sample_position(input.chroma_sample_position)
+            .with_cicp(input.cicp)
+            .with_chroma_format(match input.chroma_format {
+                ChromaFormat::Yuv400 => None,
+                fmt => Some(fmt),
+            })
+    }
+
+    fn run_cues_only<C: CueEvaluation>(
+        &self,
+        view: &PlanarView<'_>,
+        input: &ValidatedPsyInput,
+        cues: &C,
+        config: &PsyRdoConfig,
+        stop: &dyn enough::Stop,
+    ) -> Result<EncodedAvifWithPsy, At<EncodeError>> {
+        let (sb_plan, rdmult_override) = build_cue_overrides(
+            cues,
+            input.width,
+            input.height,
+            input.base_qindex,
+            self.bit_depth(),
+            config,
+        )?;
+        let (qmin, qmax) = sb_plan
+            .as_ref()
+            .map(|p| {
+                let mn = p.sb_qindex.iter().copied().min().unwrap_or(p.base_qindex);
+                let mx = p.sb_qindex.iter().copied().max().unwrap_or(p.base_qindex);
+                (mn, mx)
+            })
+            .unwrap_or((input.base_qindex, input.base_qindex));
+
+        let mut pipeline = self.build_psy_pipeline(input, stop, None);
+        if let Some(plan) = sb_plan {
+            pipeline.set_sb_qindex_override(Some(plan));
+        }
+        if let Some(rd) = rdmult_override {
+            pipeline.set_rdmult_factors_override(Some(rd));
+        }
+        let data = pipeline
+            .try_encode_planar(view)
+            .map_err(Self::from_pipeline_error)?;
+        let encoded = EncodedAvif::from_parts(data, input.width, input.height, self.bit_depth());
+        Ok(EncodedAvifWithPsy {
+            encoded,
+            stats: PsyRdoStats::empty(input.base_qindex, qmin, qmax),
+        })
+    }
+
+    fn init_spatial_plan<C: CueEvaluation>(
+        &self,
+        input: &ValidatedPsyInput,
+        cues: Option<&C>,
+        config: &PsyRdoConfig,
+    ) -> Result<SpatialPlan, At<EncodeError>> {
+        let aligned_w = (input.width as usize).next_multiple_of(8);
+        let aligned_h = (input.height as usize).next_multiple_of(8);
+        let sb_cols = aligned_w.div_ceil(64);
+        let sb_rows = aligned_h.div_ceil(64);
+        let b16_cols = aligned_w.div_ceil(16);
+        let b16_rows = aligned_h.div_ceil(16);
+
+        let mut plan = SpatialPlan {
+            base_qindex: input.base_qindex,
+            delta_q_res: config.delta_q_res(),
+            sb_qindex: vec![input.base_qindex; sb_cols * sb_rows],
+            rdmult_factors: vec![1.0; b16_cols * b16_rows],
+        };
+        if let Some(c) = cues {
+            let (sb_init, rd_init) = build_cue_overrides(
+                c,
+                input.width,
+                input.height,
+                input.base_qindex,
+                self.bit_depth(),
+                config,
+            )?;
+            if let Some(sb) = sb_init {
+                plan.base_qindex = sb.base_qindex;
+                plan.delta_q_res = sb.delta_q_res;
+                plan.sb_qindex = sb.sb_qindex;
+            }
+            if let Some(rd) = rd_init {
+                plan.rdmult_factors = rd.factors;
+            }
+        }
+        Ok(plan)
+    }
+
+    fn init_tier1_only_outcome<C: CueEvaluation>(
+        &self,
+        input: &ValidatedPsyInput,
+        cues: Option<&C>,
+        config: &PsyRdoConfig,
+    ) -> Result<OuterLoopOutcome, At<EncodeError>> {
+        let best_plan = self.init_spatial_plan(input, cues, config)?;
+        let qmin = best_plan
+            .sb_qindex
+            .iter()
+            .copied()
+            .min()
+            .unwrap_or(best_plan.base_qindex);
+        let qmax = best_plan
+            .sb_qindex
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(best_plan.base_qindex);
+        Ok(OuterLoopOutcome {
+            best_plan,
+            apply_best_override: cues.is_some(),
+            best_bitstream: None,
+            stats: PsyRdoStats::empty(input.base_qindex, qmin, qmax),
+            needs_final_rescore: true,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_final_pass<P: PreparePatchSession>(
+        &self,
+        view: &PlanarView<'_>,
+        input: &ValidatedPsyInput,
+        outcome: &OuterLoopOutcome,
+        prepared_patch: Option<&PreparedReference<P>>,
+        config: &PsyRdoConfig,
+        combined_stop: &dyn enough::Stop,
+        pulse: &dyn how_far::Pulse,
+        cand_buf: &mut ReconFrameBuf,
+    ) -> Result<FinalPassOutput, At<EncodeError>> {
+        let want_recon = outcome.needs_final_rescore || prepared_patch.is_some();
+        if let Some(patch_ref) = prepared_patch {
+            let mut refiner =
+                PatchPostFilterRefiner::new(patch_ref, input, self.bit_depth(), config, pulse);
+            let encode_res = {
+                let mut pipeline = self.build_psy_pipeline(input, combined_stop, None);
+                if outcome.apply_best_override {
+                    apply_spatial_plan_mut(&mut pipeline, &outcome.best_plan, input, config);
+                }
+                pipeline.set_recon_output(true);
+                pipeline = pipeline.with_filter_rdo_refiner(&mut refiner);
+                match pipeline.try_encode_planar(view) {
+                    Ok(d) => {
+                        fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), cand_buf)?;
+                        Ok(d)
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            let stashed_err = refiner.metric_err.take();
+            let cdef_blocks_changed = refiner.cdef_blocks_changed;
+            let lr_units_changed = refiner.lr_units_changed;
+            let refiner_baseline = refiner.first_baseline_loss;
+            let bitstream = match encode_res {
+                Ok(d) => d,
+                Err(_) if stashed_err.is_some() => {
+                    return Err(metric_error(stashed_err.unwrap()));
+                }
+                Err(e) => return Err(Self::from_pipeline_error(e)),
+            };
+            Ok(FinalPassOutput {
+                bitstream,
+                cdef_blocks_changed,
+                lr_units_changed,
+                refiner_baseline,
+            })
+        } else {
+            let mut pipeline = self.build_psy_pipeline(input, combined_stop, None);
+            if outcome.apply_best_override {
+                apply_spatial_plan_mut(&mut pipeline, &outcome.best_plan, input, config);
+            }
+            if want_recon {
+                pipeline.set_recon_output(true);
+            }
+            let bitstream = pipeline
+                .try_encode_planar(view)
+                .map_err(Self::from_pipeline_error)?;
+            if want_recon {
+                fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), cand_buf)?;
+            }
+            Ok(FinalPassOutput {
+                bitstream,
+                cdef_blocks_changed: 0,
+                lr_units_changed: 0,
+                refiner_baseline: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // Tier 2 iterative outer loop (reusable probe pipeline + single-pass map)
+    // ========================================================================
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_outer_iterations<P, VP, C>(
+        &self,
+        view: &PlanarView<'_>,
+        input: &ValidatedPsyInput,
+        prepared: &mut PreparedReference<P>,
+        mut prepared_veto: Option<&mut PreparedReference<VP>>,
+        cues: Option<&C>,
+        config: &PsyRdoConfig,
+        combined_stop: &dyn enough::Stop,
+        pulse: &dyn how_far::Pulse,
+        cand_buf: &mut ReconFrameBuf,
+        allow_reuse_probe_obu: bool,
+    ) -> Result<OuterLoopOutcome, At<EncodeError>>
+    where
+        P: WarmReference,
+        VP: WarmReference,
+        C: CueEvaluation,
+    {
+        let aligned_w = (input.width as usize).next_multiple_of(8);
+        let aligned_h = (input.height as usize).next_multiple_of(8);
+        let sb_cols = aligned_w.div_ceil(64);
+        let sb_rows = aligned_h.div_ceil(64);
+        let b16_cols = aligned_w.div_ceil(16);
+        let b16_rows = aligned_h.div_ceil(16);
+
+        let mut cur_plan = self.init_spatial_plan(input, cues, config)?;
+        let measure_probe_bytes = config.rate_weight() > 0.0 && config.target_loss().is_none();
+        let can_reuse_probe_obu =
+            allow_reuse_probe_obu && measure_probe_bytes && config.probe_preset().is_none();
+        let mut anchor_mean_ln_qstep = mean_log_qstep(&cur_plan.sb_qindex, self.bit_depth());
+
+        // Reuse ONE probe EncodePipeline across iterations via `reset_still_probe`,
+        // preserving its PA/ME scratch allocations instead of rebuilding every pass.
+        let mut probe_pipeline =
+            self.build_psy_pipeline(input, combined_stop, config.probe_preset());
+        if measure_probe_bytes {
+            probe_pipeline.set_recon_output(true);
+        } else {
+            probe_pipeline.set_recon_only_probe(true);
+        }
+
+        let mut best_plan = cur_plan.clone();
+        let mut apply_best_override = cues.is_some();
+        let mut best_bitstream: Option<Vec<u8>> = None;
+        let mut baseline_loss = 0.0f64;
+        let mut baseline_bytes = 0usize;
+        let mut best_loss = f64::INFINITY;
+        let mut best_objective = f64::INFINITY;
+        let mut veto_baseline_loss: Option<f64> = None;
+        let mut best_veto_loss: Option<f64> = None;
+        let mut veto_rejections = 0usize;
+        let mut step_scale = 1.0f64;
+        let mut iterations_run = 0usize;
+        let mut early_stopped = false;
+
+        let map_opts = build_map_eval_opts(pulse, config);
+        let score_opts = build_base_eval_opts(pulse, config);
+        let primary_cue: Option<CueView<'_>> = cues.and_then(|c| c.cues().next());
+        let cue_regions = cues.map_or(&[][..], CueEvaluation::regions);
+
+        let mut sb_densities = vec![0.0f64; sb_cols * sb_rows];
+        let mut b16_densities = vec![0.0f64; b16_cols * b16_rows];
+        let mut best_sb_densities = vec![0.0f64; sb_cols * sb_rows];
+        let mut best_b16_densities = vec![0.0f64; b16_cols * b16_rows];
+        let mut best_exponent = 0.5f64;
+        let mut best_iter_loss = 0.0f64;
+        let mut best_rate_ratio = 1.0f64;
+
+        for iter in 0..config.iterations() {
+            check_stop(combined_stop)?;
+
+            if iter > 0 {
+                probe_pipeline.reset_still_probe();
+            }
+            if iter > 0 || cues.is_some() {
+                apply_spatial_plan_mut(&mut probe_pipeline, &cur_plan, input, config);
+            } else {
+                probe_pipeline.set_sb_qindex_override(None);
+                probe_pipeline.set_rdmult_factors_override(None);
+            }
+
+            let probe_obu = probe_pipeline
+                .try_encode_planar(view)
+                .map_err(Self::from_pipeline_error)?;
+            let iter_bytes = probe_obu.len();
+
+            // On iter 0 without a cue override, seed cur_plan from the encoder's
+            // actual SB qindex plan (e.g. SvtTune::Iq variance boost) so later
+            // iterations refine it instead of wiping it back to flat QP.
+            if iter == 0
+                && cues.is_none()
+                && let Some(actual) = probe_pipeline.last_sb_qindex_plan.as_ref()
+                && actual.sb_qindex.len() == sb_cols * sb_rows
+            {
+                cur_plan.base_qindex = actual.base_qindex;
+                cur_plan.delta_q_res = actual.delta_q_res;
+                cur_plan.sb_qindex = actual.sb_qindex.clone();
+                anchor_mean_ln_qstep = mean_log_qstep(&cur_plan.sb_qindex, self.bit_depth());
+            }
+
+            fill_buf_from_pipeline_recon(&probe_pipeline, input, self.bit_depth(), cand_buf)?;
+            let cand_frame = cand_buf.as_frame_view()?;
+
+            let eval_res = eval_probe_map(
+                prepared,
+                &cand_frame,
+                map_opts,
+                primary_cue.as_ref(),
+                cue_regions,
+                input,
+                config,
+                b16_cols,
+                b16_rows,
+                sb_cols,
+                sb_rows,
+                &mut b16_densities,
+                &mut sb_densities,
+            )?;
+
+            let iter_veto_loss = if let Some(pv) = prepared_veto.as_deref_mut() {
+                Some(eval_scalar_loss(pv, &cand_frame, score_opts, None)?)
+            } else {
+                None
+            };
+
+            iterations_run += 1;
+            let rate_ratio = if measure_probe_bytes && baseline_bytes > 0 && iter_bytes > 0 {
+                (iter_bytes as f64) / (baseline_bytes as f64)
+            } else {
+                1.0
+            };
+            let iter_objective = compute_rd_objective(
+                eval_res.loss,
+                rate_ratio,
+                eval_res.score_scale,
+                measure_probe_bytes,
+                config.rate_weight(),
+            );
+
+            let mut veto_rejected_this_iter = false;
+            if iter == 0 {
+                baseline_loss = eval_res.loss;
+                baseline_bytes = iter_bytes;
+                best_loss = eval_res.loss;
+                best_objective = iter_objective;
+                veto_baseline_loss = iter_veto_loss;
+                best_veto_loss = iter_veto_loss;
+                best_plan = cur_plan.clone();
+                if can_reuse_probe_obu {
+                    best_bitstream = Some(probe_obu);
+                }
+                best_sb_densities.copy_from_slice(&sb_densities);
+                best_b16_densities.copy_from_slice(&b16_densities);
+                best_exponent = eval_res.resolved_exponent;
+                best_iter_loss = eval_res.loss;
+                best_rate_ratio = 1.0;
+            } else {
+                let veto_ok = match (iter_veto_loss, veto_baseline_loss) {
+                    (Some(vl), Some(vbase)) => {
+                        vl <= vbase * (1.0 + config.veto_tolerance()) + 1e-12
+                    }
+                    _ => true,
+                };
+                if !veto_ok {
+                    veto_rejections += 1;
+                    veto_rejected_this_iter = true;
+                    step_scale *= 0.5;
+                    cur_plan = best_plan.clone();
+                } else if iter_objective < best_objective {
+                    best_objective = iter_objective;
+                    best_loss = eval_res.loss;
+                    best_veto_loss = iter_veto_loss;
+                    best_plan = cur_plan.clone();
+                    apply_best_override = true;
+                    if can_reuse_probe_obu {
+                        best_bitstream = Some(probe_obu);
+                    }
+                    best_sb_densities.copy_from_slice(&sb_densities);
+                    best_b16_densities.copy_from_slice(&b16_densities);
+                    best_exponent = eval_res.resolved_exponent;
+                    best_iter_loss = eval_res.loss;
+                    best_rate_ratio = rate_ratio;
+                }
+            }
+
+            if iter + 1 >= config.iterations() || !eval_res.has_map || step_scale < 1e-3 {
+                break;
+            }
+
+            let (step_sb, step_b16, step_exp, step_loss, step_rr) = if veto_rejected_this_iter {
+                (
+                    best_sb_densities.as_slice(),
+                    best_b16_densities.as_slice(),
+                    best_exponent,
+                    best_iter_loss,
+                    best_rate_ratio,
+                )
+            } else {
+                (
+                    sb_densities.as_slice(),
+                    b16_densities.as_slice(),
+                    eval_res.resolved_exponent,
+                    eval_res.loss,
+                    rate_ratio,
+                )
+            };
+
+            let next_plan = compute_next_spatial_plan(
+                &cur_plan,
+                step_sb,
+                step_b16,
+                anchor_mean_ln_qstep,
+                step_rr,
+                self.bit_depth(),
+                config,
+                step_exp,
+                step_loss,
+                step_scale,
+            );
+
+            if !veto_rejected_this_iter
+                && plans_converged(&cur_plan, &next_plan, config.fixed_point_eps())
+            {
+                early_stopped = true;
+                break;
+            }
+            cur_plan = next_plan;
+        }
+
+        let sb_qindex_min = best_plan
+            .sb_qindex
+            .iter()
+            .copied()
+            .min()
+            .unwrap_or(best_plan.base_qindex);
+        let sb_qindex_max = best_plan
+            .sb_qindex
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(best_plan.base_qindex);
+
+        Ok(OuterLoopOutcome {
+            best_plan: best_plan.clone(),
+            apply_best_override,
+            best_bitstream,
+            stats: PsyRdoStats {
+                iterations_run,
+                early_stopped,
+                baseline_loss,
+                final_loss: best_loss,
+                veto_baseline_loss,
+                veto_final_loss: best_veto_loss,
+                veto_rejections,
+                base_qindex: best_plan.base_qindex,
+                sb_qindex_min,
+                sb_qindex_max,
+                cdef_blocks_changed: 0,
+                lr_units_changed: 0,
+            },
+            needs_final_rescore: config.probe_preset().is_some(),
+        })
+    }
+}
+
+// ============================================================================
+// Outer-loop & metric evaluation helpers
+// ============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn eval_probe_map<P: WarmReference>(
+    prepared: &mut PreparedReference<P>,
+    cand_frame: &FrameView<'_>,
+    map_opts: EvalOpts<'_>,
+    primary_cue: Option<&CueView<'_>>,
+    cue_regions: &[zenpsy_api::cues::SemanticRegion],
+    input: &ValidatedPsyInput,
+    config: &PsyRdoConfig,
+    b16_cols: usize,
+    b16_rows: usize,
+    sb_cols: usize,
+    sb_rows: usize,
+    b16_densities: &mut [f64],
+    sb_densities: &mut [f64],
+) -> Result<ProbeEvalResult, At<EncodeError>> {
+    let mut loss = f64::NAN;
+    let mut resolved_exponent = 0.5f64;
+    let mut score_scale = ScoreScale::Unspecified;
+    let mut has_map = false;
+
+    prepared
+        .with_evaluation(cand_frame, map_opts, &mut |eval| {
+            let score = select_score(*eval, config.score_key())?;
+            score_scale = score.spec.scale();
+            loss = score.loss().ok_or_else(|| {
+                whereat::at(
+                    zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::Internal)
+                        .with_message("selected score lacks finite loss semantics"),
+                )
+            })?;
+
+            let map_opt = match config.map_key() {
+                Some(k) => eval.map(k),
+                None => eval.primary_map(),
+            };
+            if let Some(map) = map_opt {
+                has_map = true;
+                let (p_norm, exp, tile_scale) =
+                    resolve_steering_params(config.policy(), score.spec, map.spec);
+                resolved_exponent = exp;
+                pool_b16_and_sb_densities(
+                    &map,
+                    primary_cue,
+                    cue_regions,
+                    config.cue_weight(),
+                    input.width,
+                    input.height,
+                    b16_cols,
+                    b16_rows,
+                    sb_cols,
+                    sb_rows,
+                    p_norm,
+                    tile_scale,
+                    b16_densities,
+                    sb_densities,
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(metric_error)?;
+
+    Ok(ProbeEvalResult {
+        loss,
+        score_scale,
+        resolved_exponent,
+        has_map,
+    })
+}
+
+fn compute_rd_objective(
+    loss: f64,
+    rate_ratio: f64,
+    score_scale: ScoreScale,
+    measure_probe_bytes: bool,
+    rate_weight: f64,
+) -> f64 {
+    if !measure_probe_bytes {
+        return loss;
+    }
+    let scale_factor = match score_scale {
+        ScoreScale::LinearEnergy => 1.0,
+        ScoreScale::PerceptualDistance => 0.55,
+        _ => 0.75,
+    };
+    let eff_beta = rate_weight * scale_factor;
+    if eff_beta > 0.0 && rate_ratio > 0.0 && rate_ratio.is_finite() {
+        loss * rate_ratio.powf(eff_beta)
+    } else {
+        loss
+    }
+}
+
+fn plans_converged(cur: &SpatialPlan, next: &SpatialPlan, eps: f64) -> bool {
+    if next.sb_qindex != cur.sb_qindex {
+        return false;
+    }
+    let max_rd_rel_diff = next
+        .rdmult_factors
+        .iter()
+        .zip(cur.rdmult_factors.iter())
+        .map(|(a, b)| (a / b - 1.0).abs())
+        .fold(0.0f64, f64::max);
+    max_rd_rel_diff <= eps
+}
+
+fn apply_spatial_plan_mut(
+    pipeline: &mut EncodePipeline<'_>,
+    plan: &SpatialPlan,
+    input: &ValidatedPsyInput,
+    config: &PsyRdoConfig,
+) {
+    let aligned_w = (input.width as usize).next_multiple_of(8);
+    let aligned_h = (input.height as usize).next_multiple_of(8);
+    let b16_cols = aligned_w.div_ceil(16);
+    let b16_rows = aligned_h.div_ceil(16);
+
+    if config.sb_q_strength() > 0.0
+        && (plan.base_qindex != input.base_qindex
+            || plan.sb_qindex.iter().any(|&q| q != plan.base_qindex))
+    {
+        pipeline.set_sb_qindex_override(Some(SbQindexPlan {
+            base_qindex: plan.base_qindex,
+            sb_qindex: plan.sb_qindex.clone(),
+            delta_q_res: plan.delta_q_res,
+        }));
+    } else {
+        pipeline.set_sb_qindex_override(None);
+    }
+
+    if config.lambda_strength() > 0.0 && plan.rdmult_factors.iter().any(|&f| (f - 1.0).abs() > 1e-6)
+    {
+        pipeline.set_rdmult_factors_override(Some(RdmultFactorsOverride {
+            factors: plan.rdmult_factors.clone(),
+            num_cols: b16_cols,
+            num_rows: b16_rows,
+            multiply_tune: config.multiply_tune_rdmult(),
+        }));
+    } else {
+        pipeline.set_rdmult_factors_override(None);
+    }
+}
+
+fn build_base_eval_opts<'a>(pulse: &'a dyn how_far::Pulse, config: &PsyRdoConfig) -> EvalOpts<'a> {
+    let mut opts = EvalOpts::new().with_pulse(pulse);
+    if let Some(t) = config.max_threads() {
+        opts = opts.with_max_threads(t);
+    }
+    opts
+}
+
+fn build_map_eval_opts<'a>(
+    pulse: &'a dyn how_far::Pulse,
+    config: &'a PsyRdoConfig,
+) -> EvalOpts<'a> {
+    let base = build_base_eval_opts(pulse, config);
+    match config.map_key() {
+        Some(key) => base.with_map(key),
+        None => base.with_native_map(),
+    }
+}
+
+fn select_score<'a>(
+    eval: EvaluationRef<'a>,
+    key: Option<&str>,
+) -> MetricResult<zenpsy_api::Score<'a>> {
+    let found = match key {
+        Some(k) => eval.score(k),
+        None => eval.linear_energy_score().or_else(|| eval.primary_score()),
+    };
+    found.ok_or_else(|| {
+        whereat::at(
+            zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::Internal)
+                .with_message("metric returned no usable scalar score"),
+        )
+    })
+}
+
+fn eval_scalar_loss<P: WarmReference>(
+    prepared: &mut PreparedReference<P>,
+    candidate: &FrameView<'_>,
+    opts: EvalOpts<'_>,
+    score_key: Option<&str>,
+) -> Result<f64, At<EncodeError>> {
+    let mut loss = f64::NAN;
+    prepared
+        .with_evaluation(candidate, opts, &mut |eval| {
+            let sc = select_score(*eval, score_key)?;
+            loss = sc.loss().ok_or_else(|| {
+                whereat::at(
+                    zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::Internal)
+                        .with_message("selected score lacks finite loss semantics"),
+                )
+            })?;
+            Ok(())
+        })
+        .map_err(metric_error)?;
+    Ok(loss)
+}

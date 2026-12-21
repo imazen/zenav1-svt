@@ -105,6 +105,16 @@ pub struct EncodedAvif {
 }
 
 impl EncodedAvif {
+    #[cfg(feature = "zenpsy")]
+    pub(crate) fn from_parts(data: Vec<u8>, width: u32, height: u32, bit_depth: u8) -> Self {
+        Self {
+            data,
+            width,
+            height,
+            bit_depth,
+        }
+    }
+
     /// Borrow the raw AV1 OBU sequence.
     pub fn data(&self) -> &[u8] {
         &self.data
@@ -218,6 +228,9 @@ pub enum EncodeError {
     /// A shared encoder parameter is invalid or unsupported.
     #[cfg(feature = "zencodec")]
     Params(zencodec::encode::EncodeParamsError),
+    /// A perceptual quality metric or cue model failed during `zenpsy` RDO.
+    #[cfg(feature = "zenpsy")]
+    Metric(zenpsy_api::MetricError),
     /// A builder knob was set that this encoder records but does not consume,
     /// where ignoring it would silently emit output the caller did not ask for.
     UnsupportedConfig(&'static str),
@@ -255,6 +268,8 @@ impl core::fmt::Display for EncodeError {
             }
             #[cfg(feature = "zencodec")]
             Self::Params(error) => error.fmt(f),
+            #[cfg(feature = "zenpsy")]
+            Self::Metric(error) => error.fmt(f),
         }
     }
 }
@@ -269,6 +284,8 @@ impl core::error::Error for EncodeError {
             Self::Mux(error) => Some(error),
             #[cfg(feature = "zencodec")]
             Self::Params(error) => Some(error),
+            #[cfg(feature = "zenpsy")]
+            Self::Metric(error) => Some(error),
             _ => None,
         }
     }
@@ -286,6 +303,20 @@ pub(crate) fn buffer_error(error: At<zenpixels::BufferError>) -> At<EncodeError>
 pub(crate) fn mux_error(error: At<zenavif_serialize::SerializeError>) -> At<EncodeError> {
     error
         .map_error(EncodeError::Mux)
+        .at()
+        .at_crate(crate::at_crate_info())
+}
+
+#[cfg(feature = "zenpsy")]
+pub(crate) fn metric_error(error: At<zenpsy_api::MetricError>) -> At<EncodeError> {
+    if let Some(reason) = zenpsy_api::stop_reason(&error) {
+        return error
+            .map_error(|_| EncodeError::Cancelled(reason))
+            .at()
+            .at_crate(crate::at_crate_info());
+    }
+    error
+        .map_error(EncodeError::Metric)
         .at()
         .at_crate(crate::at_crate_info())
 }
@@ -799,12 +830,17 @@ impl AvifEncoder {
         (qp.round() as u8).min(63)
     }
 
-    fn resolved_qp(&self) -> u8 {
+    pub(crate) fn resolved_qp(&self) -> u8 {
         if self.lossless {
             0
         } else {
             Self::quality_to_qp(self.quality)
         }
+    }
+
+    #[cfg(feature = "zenpsy")]
+    pub(crate) fn policy_setting(&self) -> Option<EncodingPolicy> {
+        self.policy
     }
 
     /// Build the `EncodePipeline` every entry point shares, at the image's
@@ -817,7 +853,7 @@ impl AvifEncoder {
     ///
     /// Every live builder knob is applied here, once, so the mono and 4:2:0
     /// entry points cannot drift apart in what they honour.
-    fn build_pipeline<'stop>(
+    pub(crate) fn build_pipeline<'stop>(
         &self,
         width: u32,
         height: u32,
@@ -1123,7 +1159,7 @@ impl AvifEncoder {
         })
     }
 
-    #[cfg(feature = "avif-container")]
+    #[cfg(any(feature = "avif-container", feature = "zenpsy"))]
     pub(crate) fn packed_stop<'a>(&'a self, stop: &'a dyn enough::Stop) -> impl enough::Stop + 'a {
         almost_enough::OrStop::new(self.stop.as_ref(), stop)
     }
@@ -1370,7 +1406,7 @@ impl AvifEncoder {
 
     /// Map a pipeline error onto this crate's error enum, PRESERVING the
     /// category.
-    fn from_pipeline_error(error: At<svtav1_types::EncodeError>) -> At<EncodeError> {
+    pub(crate) fn from_pipeline_error(error: At<svtav1_types::EncodeError>) -> At<EncodeError> {
         use svtav1_types::EncodeError as PipelineError;
         error
             .map_error(|kind| match kind {

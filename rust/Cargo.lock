@@ -572,6 +572,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "linear-srgb"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f0875925502bc058e2420f09a1bf5ec90f27f73837e8ba8f485c999f3933729"
+dependencies = [
+ "archmage",
+ "magemath",
+ "magetypes",
+ "num-traits",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1842,6 +1854,8 @@ dependencies = [
  "how-far",
  "how-far-along",
  "iai-callgrind",
+ "linear-srgb 0.7.1",
+ "magemath",
  "png",
  "rav1d-safe",
  "re_mp4",
@@ -1855,6 +1869,7 @@ dependencies = [
  "zencodec",
  "zengif",
  "zenpixels 0.6.0",
+ "zenpsy-api",
 ]
 
 [[package]]
@@ -1975,7 +1990,7 @@ dependencies = [
  "enough",
  "garb",
  "gif",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "rgb",
  "thiserror 2.0.21",
  "whereat",
@@ -2011,6 +2026,18 @@ dependencies = [
  "bytemuck",
  "whereat",
  "zenhash",
+]
+
+[[package]]
+name = "zenpsy-api"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daa785df9bd403ca91cb35d4eaf7ad1a9d8c07cf57f3760b6f922f6cedf6a3f1"
+dependencies = [
+ "enough",
+ "how-far",
+ "whereat",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
