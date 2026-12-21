@@ -79,6 +79,7 @@ impl EncodePipeline<'_> {
             qm_levels,
             seq_tools,
         } = *fs;
+        let mut filter_refiner = self.filter_refiner.take();
         // Frame-boundary marker in the PACKTREE file: the dump appends one
         // record per coded leaf with no frame tag, which made a multi-frame
         // ptree unusable — a frame-1 divergence could not be split from
@@ -200,6 +201,8 @@ impl EncodePipeline<'_> {
         let postfilter_consumed = seq_tools.enable_restoration
             || crate::cdef::allintra_preset_uses_cdef_search(self.speed_config.preset)
             || self.recon_output
+            || self.recon_only_probe
+            || filter_refiner.is_some()
             // A later frame may predict from this recon via the DPB. Only an
             // all-key sequence (`intra_period == 1`) provably has no such
             // reader — every `self.dpb.get(..)` site is gated on `!is_key`.
@@ -832,6 +835,33 @@ impl EncodePipeline<'_> {
                 s.1 = 0;
             }
         }
+        if !coded_lossless
+            && cdef_params.any(chroma.is_none())
+            && let Some(refiner) = filter_refiner.as_deref_mut()
+        {
+            let ctx = crate::pipeline::CdefRefineCtx {
+                y8: &recon,
+                u8: &u_recon,
+                v8: &v_recon,
+                hbd: recon10
+                    .as_ref()
+                    .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                deblock_geom: &deblock_geom,
+                filter_chroma,
+                w,
+                h,
+                acw,
+                ach,
+                true_width: self.true_width as usize,
+                true_height: self.true_height as usize,
+                bit_depth: self.bit_depth,
+                chroma_format: self.chroma_format,
+                color_description: self.color_description,
+                base_qindex,
+                stop: &stop,
+            };
+            refiner.refine_cdef(&ctx, &mut cdef_params)?;
+        }
         // C `cdef_process.c:699-702`: whatever the pick left, a frame whose
         // signalled strengths are all zero (and `nb_cdef_strengths == 1`)
         // records `cdef_dist_dev = 0` — "no filtering happened" — which is
@@ -985,6 +1015,7 @@ impl EncodePipeline<'_> {
             &mut output_restoration,
             &mut lr_unit_size,
             &mut lr_stats,
+            filter_refiner.as_deref_mut(),
         )?;
 
         // The ONE bit-producing walk — C order (rest_process before the EC
@@ -994,7 +1025,7 @@ impl EncodePipeline<'_> {
         // cases holds: LR syntax (`walk_rest_info`), CDEF syntax
         // (`cdef_params.bits > 0`), both, or neither — the old code ran up
         // to three walks for the same matrix.
-        if postfilter_consumed {
+        if postfilter_consumed && !self.recon_only_probe {
             let cdef_walk_opt = (cdef_params.bits > 0).then_some(&cdef_params);
             let (tile_f, _geom_f, u_f, v_f, tsb_f) =
                 run_entropy_walk(walk_rest_info.as_ref(), cdef_walk_opt, false)?;
@@ -1098,29 +1129,33 @@ impl EncodePipeline<'_> {
         // Signaling and application must agree on every one of those or the
         // recon desyncs from a conforming decoder.
         let show_frame = inter_signal.as_ref().is_none_or(|it| it.show_frame);
-        let bitstream = self.assemble_bitstream(
-            chroma,
-            is_key,
-            frame_tx_mode_select,
-            base_qindex,
-            tile_rows_log2,
-            tile_cols_log2,
-            chroma_deltas,
-            delta_q_res_signal,
-            lf_sharp_eff,
-            qm_levels,
-            &film_grain,
-            is_single_frame,
-            seq_tools,
-            tile_data,
-            tile_size_bytes_minus_1,
-            lf_levels,
-            &cdef_params,
-            lr_signal,
-            sc_signal,
-            inter_signal,
-            frame_metadata,
-        );
+        let bitstream = if self.recon_only_probe {
+            Vec::new()
+        } else {
+            self.assemble_bitstream(
+                chroma,
+                is_key,
+                frame_tx_mode_select,
+                base_qindex,
+                tile_rows_log2,
+                tile_cols_log2,
+                chroma_deltas,
+                delta_q_res_signal,
+                lf_sharp_eff,
+                qm_levels,
+                &film_grain,
+                is_single_frame,
+                seq_tools,
+                tile_data,
+                tile_size_bytes_minus_1,
+                lf_levels,
+                &cdef_params,
+                lr_signal,
+                sc_signal,
+                inter_signal,
+                frame_metadata,
+            )
+        };
 
         // C's deblock search truncates odd chroma dimensions. A decoder
         // filters the ceiling-sized plane. Replay the signaled filters on
@@ -1423,6 +1458,7 @@ impl EncodePipeline<'_> {
         // Step 8: Update rate control state
         update_rc_state(&mut self.rc_state, bitstream.len() as u64 * 8, pcs.qp);
 
+        self.filter_refiner = filter_refiner;
         self.frame_count += 1;
         Ok(bitstream)
     }

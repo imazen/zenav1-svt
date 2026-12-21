@@ -34,6 +34,7 @@ impl EncodePipeline<'_> {
         output_restoration: &mut Option<crate::restoration::FrameRestInfo>,
         last_lr_unit_size: &mut Option<usize>,
         last_lr_stats: &mut ([u8; 3], usize),
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> Result<(), whereat::prelude::At<EncodeError>> {
         if seq_tools.enable_restoration && !sc_derivation.allow_intrabc && !coded_lossless {
             // LOOP-RESTORATION LEVEL LADDERS — the `scs->allintra` fork
@@ -196,7 +197,7 @@ impl EncodePipeline<'_> {
                         }
                     }
                 }
-                let rest_info = match recon10.as_ref() {
+                let mut rest_info = match recon10.as_ref() {
                     Some((y10, u10, v10)) => {
                         let sh = (self.bit_depth - 8) as u32;
                         let widen_tight =
@@ -315,6 +316,47 @@ impl EncodePipeline<'_> {
                                 .map(|u| (u.rtype, u.wiener.vfilter, u.wiener.hfilter))
                                 .collect::<alloc::vec::Vec<_>>()
                         );
+                    }
+                }
+                if rest_info.any_non_none()
+                    && let Some(refiner) = filter_refiner
+                {
+                    let (pre_y, pre_u, pre_v) =
+                        recon8_pre_cdef.expect("pre-CDEF recon captured above");
+                    let ctx = crate::pipeline::LrRefineCtx {
+                        y8: recon,
+                        u8: u_recon,
+                        v8: v_recon,
+                        pre_cdef_y8: pre_y,
+                        pre_cdef_u8: pre_u,
+                        pre_cdef_v8: pre_v,
+                        hbd: recon10
+                            .as_ref()
+                            .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                        pre_cdef_hbd: recon10_pre_cdef
+                            .as_ref()
+                            .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                        filter_chroma,
+                        w,
+                        h: self.height as usize,
+                        cw,
+                        lr_true_w,
+                        lr_true_h,
+                        bit_depth: self.bit_depth,
+                        chroma_format: self.chroma_format,
+                        color_description: self.color_description,
+                        base_qindex,
+                        stop,
+                    };
+                    refiner.refine_restoration(&ctx, &mut rest_info)?;
+                    for pr in &mut rest_info.planes {
+                        if pr
+                            .units
+                            .iter()
+                            .all(|u| u.rtype == svtav1_dsp::restoration::RESTORE_NONE)
+                        {
+                            pr.frame_rtype = svtav1_dsp::restoration::RESTORE_NONE;
+                        }
                     }
                 }
                 if rest_info.any_non_none() {

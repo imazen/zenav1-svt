@@ -29,6 +29,9 @@ how-far = "0.1.0"
 zenpixels = { workspace = true }
 whereat = { workspace = true }
 zencodec = { version = "0.2.0", default-features = false, optional = true }
+zenpsy-api = { version = "0.1.2", default-features = false, optional = true }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["std", "transfer"], optional = true }
+magemath = { version = "0.1.1", default-features = false, features = ["std"], optional = true }
 
 # Container support requires Rust 1.93 through the serializer; the default
 # raw-AV1 build retains the workspace's Rust 1.98 minimum.
@@ -75,9 +78,10 @@ workspace = true
 
 [features]
 default = ["std", "avx512"]
-avx512 = ["zenav1-svt-dsp/avx512", "zenav1-svt-encoder/avx512"]
+avx512 = ["zenav1-svt-dsp/avx512", "zenav1-svt-encoder/avx512", "linear-srgb?/avx512", "magemath?/avx512"]
 avif-container = ["dep:zenavif-serialize"]
 zencodec = ["dep:zencodec"]
+zenpsy = ["dep:zenpsy-api", "dep:linear-srgb", "dep:magemath"]
 # The facade and its threading path always use std. Keep this feature as
 # a compatibility alias; disabling default features omits the AVX-512 tier.
 std = ["zenpixels/std"]
@@ -122,6 +126,11 @@ path = "tests/how_far_probe.rs"
 name = "profile2_12bit_avif"
 path = "tests/profile2_12bit_avif.rs"
 
+[[test]]
+name = "psy_rdo"
+path = "tests/psy_rdo.rs"
+required-features = ["zenpsy"]
+
 # The GIF -> animated AVIF example needs the container muxer; without the
 # feature the `rgba` module and `encode_rgba_animation` are compiled out, so a
 # default-feature workspace build must skip the example rather than fail on it.
@@ -146,4 +155,4 @@ name = "iai_encode"
 harness = false
 
 [package.metadata.docs.rs]
-features = ["std", "avx512", "avif-container", "fallible-alloc", "zencodec"]
+features = ["std", "avx512", "avif-container", "fallible-alloc", "zencodec", "zenpsy"]

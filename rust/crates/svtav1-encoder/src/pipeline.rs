@@ -1006,6 +1006,7 @@ impl<'stop> EncodePipeline<'stop> {
             &mut picture_qp,
             &stop,
         )?;
+        self.last_sb_qindex_plan = sb_plan.clone();
 
         // C `svt_av1_rc_init_sb_qindex`'s TPL arm (rc_aq.c:897-901): under
         // `aq_mode == 2 && tpl_ctrls.enable && ppcs->r0 != 0` — the r0 the
@@ -2337,7 +2338,7 @@ mod entry;
 
 mod planar;
 pub use crate::frame_geom::av1_frame_size_fits;
-pub use planar::av1_chroma_sample_position;
+pub use planar::{av1_chroma_sample_position, validate_planar_view};
 
 mod grain;
 
@@ -2376,6 +2377,15 @@ use frame_prep::*;
 
 mod state;
 pub use state::*;
+
+mod rdo_hooks;
+pub use crate::cdef::{CdefFbPrep, CdefPick, apply_cdef_frame, apply_cdef_frame_hbd};
+pub use crate::restoration::{
+    FrameRestInfo, apply_restoration_frame, apply_restoration_frame_bd, save_lr_boundaries,
+    save_lr_boundaries_bd,
+};
+pub use crate::sb_qindex::{SbQindexPlan, normalize_sb_delta_q};
+pub use rdo_hooks::{CdefRefineCtx, LrRefineCtx, PostFilterRdoRefiner, RdmultFactorsOverride};
 
 mod palette_cache;
 pub(crate) use palette_cache::*;

@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **226
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **227
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **9** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -153,6 +153,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | u/v planes must each cover ceil(w/2) x ceil(h/2) at u_stride/v_stride |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame reached header signalling without a picture decision — unreachable since run_picture_decision covers every intra_period != 1 config (defensive; remove the caller's is_key guard instead of emitting a header that disagrees with the encode) |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | an inter frame's mode-decision configuration is outside this port's envelope: sig_deriv_mode_decision_config_default declined a level (crate::inter_hdr_arm::md_config_inputs) |
+| `crates/svtav1-encoder/src/pipeline/frame_setup.rs` | sb_qindex_override has invalid length, delta_q_res, or base_qindex |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | C film grain requires 8/10-bit 4:2:0 |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | film grain sequence presence can change only on a key frame |
 | `crates/svtav1-encoder/src/pipeline/inter_md_stage.rs` | a picture-level MD search level is outside the range its C control table accepts (crate::inter_search_arm::frame_cfg) |

@@ -471,141 +471,545 @@ pub(crate) fn apply_cdef_frame_with_stop(
         (Vec::new(), Vec::new())
     };
 
-    let mut src = alloc::vec![0u16; k::CDEF_INBUF_SIZE];
-    let mut dir = [[0i32; 8]; 8];
-    let mut var = [[0i32; 8]; 8];
-
+    let mut prep = CdefFbPrep::new();
     for fbr in 0..nvfb {
         crate::stop_check(stop)?;
-        let vsize = 64.min(height - fbr * 64); // nvb << 2 in C mi units
         for fbc in 0..nhfb {
             if fbc > 0 && (fbc & 7) == 0 {
                 crate::stop_check(stop)?;
             }
-            let hsize = 64.min(width - fbc * 64);
-            // dlist: non-skip 8x8s of this (possibly partial) 64x64 unit,
-            // raster order (av1_cdef_compute_sb_list).
-            let mut dlist: Vec<(usize, usize)> = Vec::with_capacity(64);
-            for by in 0..vsize / 8 {
-                for bx in 0..hsize / 8 {
-                    if !geom.is_8x8_all_skip(fbr * 16 + by * 2, fbc * 16 + bx * 2) {
-                        dlist.push((by, bx));
-                    }
-                }
-            }
-            if dlist.is_empty() {
+            if !prep.prepare_8(&pre_y, width, height, geom, fbr, fbc) {
                 continue;
             }
-
-            // Per-fb strengths (libaom cdef_fb_col: mi cdef_strength ->
-            // cdef_strengths[idx]; strength/4, %4, sec 3 -> 4).
             let (fb_y, fb_uv) = params.fb_strengths(fbr, fbc);
-            let lvl_y = (fb_y / 4) as i32;
-            let mut sec_y = (fb_y % 4) as i32;
-            sec_y += i32::from(sec_y == 3);
-            let (lvl_uv, sec_uv) = if chroma_420 {
-                let l = (fb_uv / 4) as i32;
-                let mut s = (fb_uv % 4) as i32;
-                s += i32::from(s == 3);
-                (l, s)
-            } else {
-                (0, 0)
-            };
-            let zero_y = lvl_y == 0 && sec_y == 0;
-            let zero_uv = lvl_uv == 0 && sec_uv == 0;
-
-            // ---- Luma (pli 0): always prepared — the direction search
-            // runs here even at zero luma strength because chroma reuses
-            // dir[][] (libaom cdef_fb_col never skips plane 0).
-            build_src(
-                &mut src,
+            prep.apply_8_inner(
                 &pre_y,
+                &pre_u,
+                &pre_v,
+                y,
+                u,
+                v,
                 width,
                 height,
-                fbr * 64,
-                fbc * 64,
+                chroma_420,
+                damping,
+                fb_y,
+                fb_uv,
+                false,
+                Some(&mut stats),
+            );
+        }
+    }
+    Ok(stats)
+}
+
+/// Reusable per-64x64 filter-block CDEF preparation state (`dlist`, padded
+/// luma `src_y`, directions `dir`, and variances `var`).
+///
+/// Preparing once per filter block lets callers (both full-frame CDEF apply
+/// and Tier 3 perceptual CDEF strength search) test multiple `(fb_y, fb_uv)`
+/// candidates without reallocating working buffers or recomputing direction
+/// search.
+pub struct CdefFbPrep {
+    src_y: Vec<u16>,
+    src_uv: Vec<u16>,
+    dlist: Vec<(usize, usize)>,
+    dir: [[i32; 8]; 8],
+    var: [[i32; 8]; 8],
+    fbr: usize,
+    fbc: usize,
+    vsize: usize,
+    hsize: usize,
+}
+
+impl Default for CdefFbPrep {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CdefFbPrep {
+    /// Allocate reusable CDEF block scratch once for a frame.
+    pub fn new() -> Self {
+        Self {
+            src_y: alloc::vec![0u16; k::CDEF_INBUF_SIZE],
+            src_uv: alloc::vec![0u16; k::CDEF_INBUF_SIZE],
+            dlist: Vec::with_capacity(64),
+            dir: [[0i32; 8]; 8],
+            var: [[0i32; 8]; 8],
+            fbr: 0,
+            fbc: 0,
+            vsize: 0,
+            hsize: 0,
+        }
+    }
+
+    fn prepare_common<P: Copy + Into<u16>>(
+        &mut self,
+        pre_y: &[P],
+        width: usize,
+        height: usize,
+        geom: &DeblockGeom,
+        coeff_shift: i32,
+        fbr: usize,
+        fbc: usize,
+    ) -> bool {
+        let vsize = 64.min(height.saturating_sub(fbr * 64));
+        let hsize = 64.min(width.saturating_sub(fbc * 64));
+        if vsize == 0 || hsize == 0 {
+            return false;
+        }
+        self.dlist.clear();
+        for by in 0..vsize / 8 {
+            for bx in 0..hsize / 8 {
+                if !geom.is_8x8_all_skip(fbr * 16 + by * 2, fbc * 16 + bx * 2) {
+                    self.dlist.push((by, bx));
+                }
+            }
+        }
+        if self.dlist.is_empty() {
+            return false;
+        }
+        self.fbr = fbr;
+        self.fbc = fbc;
+        self.vsize = vsize;
+        self.hsize = hsize;
+
+        build_src(
+            &mut self.src_y,
+            pre_y,
+            width,
+            height,
+            fbr * 64,
+            fbc * 64,
+            vsize,
+            hsize,
+        );
+        let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
+        for &(by, bx) in &self.dlist {
+            let (d, vr) = k::cdef_find_dir(
+                &self.src_y[base + by * 8 * k::CDEF_BSTRIDE + bx * 8..],
+                k::CDEF_BSTRIDE,
+                coeff_shift,
+            );
+            self.dir[by][bx] = d as i32;
+            self.var[by][bx] = vr;
+        }
+        true
+    }
+
+    /// Prepare an 8-bit 64x64 filter block `(fbr, fbc)` from immutable pre-CDEF
+    /// luma. Returns `false` when the block is all-skip (CDEF is a no-op).
+    pub fn prepare_8(
+        &mut self,
+        pre_y: &[u8],
+        width: usize,
+        height: usize,
+        geom: &DeblockGeom,
+        fbr: usize,
+        fbc: usize,
+    ) -> bool {
+        self.prepare_common(pre_y, width, height, geom, 0, fbr, fbc)
+    }
+
+    /// Prepare a 10/12-bit 64x64 filter block `(fbr, fbc)` from immutable
+    /// pre-CDEF luma. Returns `false` when the block is all-skip.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_hbd(
+        &mut self,
+        pre_y: &[u16],
+        width: usize,
+        height: usize,
+        geom: &DeblockGeom,
+        bit_depth: u8,
+        fbr: usize,
+        fbc: usize,
+    ) -> bool {
+        self.prepare_common(pre_y, width, height, geom, (bit_depth - 8) as i32, fbr, fbc)
+    }
+
+    /// Apply candidate 8-bit CDEF strengths `(fb_y, fb_uv)` to the prepared
+    /// 64x64 block, first restoring the block's pre-CDEF samples in `(y, u, v)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_8(
+        &mut self,
+        pre_y: &[u8],
+        pre_u: &[u8],
+        pre_v: &[u8],
+        y: &mut [u8],
+        u: &mut [u8],
+        v: &mut [u8],
+        width: usize,
+        height: usize,
+        filter_chroma: bool,
+        damping: u8,
+        fb_y: u8,
+        fb_uv: u8,
+    ) {
+        self.apply_8_inner(
+            pre_y,
+            pre_u,
+            pre_v,
+            y,
+            u,
+            v,
+            width,
+            height,
+            filter_chroma,
+            damping as i32,
+            fb_y,
+            fb_uv,
+            true,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_8_inner(
+        &mut self,
+        pre_y: &[u8],
+        pre_u: &[u8],
+        pre_v: &[u8],
+        y: &mut [u8],
+        u: &mut [u8],
+        v: &mut [u8],
+        width: usize,
+        height: usize,
+        filter_chroma: bool,
+        damping: i32,
+        fb_y: u8,
+        fb_uv: u8,
+        restore_from_pre: bool,
+        mut stats: Option<&mut CdefStats>,
+    ) {
+        let (fbr, fbc, vsize, hsize) = (self.fbr, self.fbc, self.vsize, self.hsize);
+        if restore_from_pre {
+            restore_fb_planes(
+                pre_y,
+                pre_u,
+                pre_v,
+                y,
+                u,
+                v,
+                width,
+                height,
+                filter_chroma,
+                fbr,
+                fbc,
                 vsize,
                 hsize,
             );
-            let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
-            for &(by, bx) in &dlist {
-                let (d, vr) = k::cdef_find_dir(
-                    &src[base + by * 8 * k::CDEF_BSTRIDE + bx * 8..],
-                    k::CDEF_BSTRIDE,
-                    0,
-                );
-                dir[by][bx] = d as i32;
-                var[by][bx] = vr;
-            }
-            if !zero_y {
-                for &(by, bx) in &dlist {
-                    // pli 0: variance-adjusted primary strength.
-                    let t = k::adjust_strength(lvl_y, var[by][bx]);
-                    if t == 0 && sec_y == 0 {
-                        // libaom dispatches the enable-nothing variant,
-                        // which writes x back — a no-op on our buffer.
-                        continue;
-                    }
-                    let px = fbc * 64 + bx * 8;
-                    let py = fbr * 64 + by * 8;
-                    let doff = py * width + px;
+        }
+
+        let lvl_y = (fb_y / 4) as i32;
+        let mut sec_y = (fb_y % 4) as i32;
+        sec_y += i32::from(sec_y == 3);
+        let (lvl_uv, sec_uv) = if filter_chroma {
+            let l = (fb_uv / 4) as i32;
+            let mut s = (fb_uv % 4) as i32;
+            s += i32::from(s == 3);
+            (l, s)
+        } else {
+            (0, 0)
+        };
+        let zero_y = lvl_y == 0 && sec_y == 0;
+        let zero_uv = lvl_uv == 0 && sec_uv == 0;
+
+        let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
+        if !zero_y {
+            for &(by, bx) in &self.dlist {
+                let t = k::adjust_strength(lvl_y, self.var[by][bx]);
+                if t == 0 && sec_y == 0 {
+                    continue;
+                }
+                let px = fbc * 64 + bx * 8;
+                let py = fbr * 64 + by * 8;
+                let doff = py * width + px;
+                let ioff = base + by * 8 * k::CDEF_BSTRIDE + bx * 8;
+                let d = if lvl_y != 0 { self.dir[by][bx] } else { 0 };
+                if let Some(st) = stats.as_deref_mut() {
                     filter_and_count(
                         y,
                         doff,
                         width,
-                        &src,
-                        base + by * 8 * k::CDEF_BSTRIDE + bx * 8,
+                        &self.src_y,
+                        ioff,
                         t,
                         sec_y,
-                        if lvl_y != 0 { dir[by][bx] } else { 0 },
+                        d,
                         damping,
                         k::BLOCK_8X8,
-                        &mut stats,
+                        st,
+                    );
+                } else {
+                    k::cdef_filter_block(
+                        y,
+                        doff,
+                        width,
+                        &self.src_y,
+                        ioff,
+                        t,
+                        sec_y,
+                        d,
+                        damping,
+                        damping,
+                        k::BLOCK_8X8,
+                        0,
+                        1,
                     );
                 }
             }
+        }
 
-            // ---- Chroma (pli 1/2): plane blocks are 4x4 at 4:2:0 and
-            // 8x8 at 4:4:4 (Ratchet cdef_process.c:385-386), with luma dirs,
-            // no adjust_strength, damping - 1.
-            if chroma_420 && !zero_uv {
-                let ss = chroma_shift(width, height, u);
-                let (cw, ch) = (width >> ss, height >> ss);
-                let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
-                let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
-                for (pre_c, buf) in [(&pre_u, &mut *u), (&pre_v, &mut *v)] {
-                    build_src(
-                        &mut src,
-                        pre_c,
-                        cw,
-                        ch,
-                        fbr * fbstep,
-                        fbc * fbstep,
-                        vsize >> ss,
-                        hsize >> ss,
-                    );
-                    for &(by, bx) in &dlist {
-                        let px = fbc * fbstep + bx * bstep;
-                        let py = fbr * fbstep + by * bstep;
+        if filter_chroma && !zero_uv {
+            let ss = chroma_shift(width, height, u);
+            let (cw, ch) = (width >> ss, height >> ss);
+            let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
+            let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
+            for (pre_c, buf) in [(pre_u, &mut *u), (pre_v, &mut *v)] {
+                build_src(
+                    &mut self.src_uv,
+                    pre_c,
+                    cw,
+                    ch,
+                    fbr * fbstep,
+                    fbc * fbstep,
+                    vsize >> ss,
+                    hsize >> ss,
+                );
+                for &(by, bx) in &self.dlist {
+                    let px = fbc * fbstep + bx * bstep;
+                    let py = fbr * fbstep + by * bstep;
+                    let doff = py * cw + px;
+                    let ioff = base + by * bstep * k::CDEF_BSTRIDE + bx * bstep;
+                    let d = if lvl_uv != 0 { self.dir[by][bx] } else { 0 };
+                    if let Some(st) = stats.as_deref_mut() {
                         filter_and_count(
                             buf,
-                            py * cw + px,
+                            doff,
                             cw,
-                            &src,
-                            base + by * bstep * k::CDEF_BSTRIDE + bx * bstep,
+                            &self.src_uv,
+                            ioff,
                             lvl_uv,
                             sec_uv,
-                            if lvl_uv != 0 { dir[by][bx] } else { 0 },
+                            d,
                             damping - 1,
                             bsize,
-                            &mut stats,
+                            st,
+                        );
+                    } else {
+                        k::cdef_filter_block(
+                            buf,
+                            doff,
+                            cw,
+                            &self.src_uv,
+                            ioff,
+                            lvl_uv,
+                            sec_uv,
+                            d,
+                            damping - 1,
+                            damping - 1,
+                            bsize,
+                            0,
+                            1,
                         );
                     }
                 }
             }
         }
     }
-    Ok(stats)
+
+    /// Apply candidate 10/12-bit CDEF strengths `(fb_y, fb_uv)` to the prepared
+    /// 64x64 block, first restoring the block's pre-CDEF samples in `(y, u, v)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_hbd(
+        &mut self,
+        pre_y: &[u16],
+        pre_u: &[u16],
+        pre_v: &[u16],
+        y: &mut [u16],
+        u: &mut [u16],
+        v: &mut [u16],
+        width: usize,
+        height: usize,
+        filter_chroma: bool,
+        damping: u8,
+        bit_depth: u8,
+        fb_y: u8,
+        fb_uv: u8,
+    ) {
+        let coeff_shift = (bit_depth - 8) as i32;
+        self.apply_hbd_inner(
+            pre_y,
+            pre_u,
+            pre_v,
+            y,
+            u,
+            v,
+            width,
+            height,
+            filter_chroma,
+            damping as i32 + coeff_shift,
+            coeff_shift,
+            fb_y,
+            fb_uv,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_hbd_inner(
+        &mut self,
+        pre_y: &[u16],
+        pre_u: &[u16],
+        pre_v: &[u16],
+        y: &mut [u16],
+        u: &mut [u16],
+        v: &mut [u16],
+        width: usize,
+        height: usize,
+        filter_chroma: bool,
+        damping: i32,
+        coeff_shift: i32,
+        fb_y: u8,
+        fb_uv: u8,
+        restore_from_pre: bool,
+    ) {
+        let (fbr, fbc, vsize, hsize) = (self.fbr, self.fbc, self.vsize, self.hsize);
+        if restore_from_pre {
+            restore_fb_planes(
+                pre_y,
+                pre_u,
+                pre_v,
+                y,
+                u,
+                v,
+                width,
+                height,
+                filter_chroma,
+                fbr,
+                fbc,
+                vsize,
+                hsize,
+            );
+        }
+
+        let lvl_y = ((fb_y / 4) as i32) << coeff_shift;
+        let sec_y = {
+            let mut s = (fb_y % 4) as i32;
+            s += i32::from(s == 3);
+            s << coeff_shift
+        };
+        let (lvl_uv, sec_uv) = if filter_chroma {
+            let l = ((fb_uv / 4) as i32) << coeff_shift;
+            let mut s = (fb_uv % 4) as i32;
+            s += i32::from(s == 3);
+            (l, s << coeff_shift)
+        } else {
+            (0, 0)
+        };
+        let zero_y = lvl_y == 0 && sec_y == 0;
+        let zero_uv = lvl_uv == 0 && sec_uv == 0;
+
+        let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
+        if !zero_y {
+            for &(by, bx) in &self.dlist {
+                let t = k::adjust_strength(lvl_y, self.var[by][bx]);
+                if t == 0 && sec_y == 0 {
+                    continue;
+                }
+                let px = fbc * 64 + bx * 8;
+                let py = fbr * 64 + by * 8;
+                svtav1_dsp::hbd::cdef_filter_block_hbd(
+                    y,
+                    py * width + px,
+                    width,
+                    &self.src_y,
+                    base + by * 8 * k::CDEF_BSTRIDE + bx * 8,
+                    t,
+                    sec_y,
+                    if lvl_y != 0 { self.dir[by][bx] } else { 0 },
+                    damping,
+                    damping,
+                    k::BLOCK_8X8,
+                    coeff_shift,
+                    1,
+                );
+            }
+        }
+
+        if filter_chroma && !zero_uv {
+            let ss = chroma_shift(width, height, u);
+            let (cw, ch) = (width >> ss, height >> ss);
+            let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
+            let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
+            for (pre_c, buf) in [(pre_u, &mut *u), (pre_v, &mut *v)] {
+                build_src(
+                    &mut self.src_uv,
+                    pre_c,
+                    cw,
+                    ch,
+                    fbr * fbstep,
+                    fbc * fbstep,
+                    vsize >> ss,
+                    hsize >> ss,
+                );
+                for &(by, bx) in &self.dlist {
+                    let px = fbc * fbstep + bx * bstep;
+                    let py = fbr * fbstep + by * bstep;
+                    svtav1_dsp::hbd::cdef_filter_block_hbd(
+                        buf,
+                        py * cw + px,
+                        cw,
+                        &self.src_uv,
+                        base + by * bstep * k::CDEF_BSTRIDE + bx * bstep,
+                        lvl_uv,
+                        sec_uv,
+                        if lvl_uv != 0 { self.dir[by][bx] } else { 0 },
+                        damping - 1,
+                        damping - 1,
+                        bsize,
+                        coeff_shift,
+                        1,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restore_fb_planes<P: Copy>(
+    pre_y: &[P],
+    pre_u: &[P],
+    pre_v: &[P],
+    y: &mut [P],
+    u: &mut [P],
+    v: &mut [P],
+    width: usize,
+    height: usize,
+    filter_chroma: bool,
+    fbr: usize,
+    fbc: usize,
+    vsize: usize,
+    hsize: usize,
+) {
+    for row in 0..vsize {
+        let off = (fbr * 64 + row) * width + fbc * 64;
+        y[off..off + hsize].copy_from_slice(&pre_y[off..off + hsize]);
+    }
+    if filter_chroma {
+        let ss = chroma_shift(width, height, u);
+        let cw = width >> ss;
+        let fbstep = 64usize >> ss;
+        let ch_rows = vsize >> ss;
+        let ch_cols = hsize >> ss;
+        for row in 0..ch_rows {
+            let off = (fbr * fbstep + row) * cw + fbc * fbstep;
+            u[off..off + ch_cols].copy_from_slice(&pre_u[off..off + ch_cols]);
+            v[off..off + ch_cols].copy_from_slice(&pre_v[off..off + ch_cols]);
+        }
+    }
 }
 
 /// Build one plane's padded fb source: `src[r][c]` = snapshot pixel when
@@ -729,131 +1133,33 @@ pub(crate) fn apply_cdef_frame_hbd_with_stop(
         (Vec::new(), Vec::new())
     };
 
-    let mut src = alloc::vec![0u16; k::CDEF_INBUF_SIZE];
-    let mut dir = [[0i32; 8]; 8];
-    let mut var = [[0i32; 8]; 8];
-
+    let mut prep = CdefFbPrep::new();
     for fbr in 0..nvfb {
         crate::stop_check(stop)?;
-        let vsize = 64.min(height - fbr * 64);
         for fbc in 0..nhfb {
             if fbc > 0 && (fbc & 7) == 0 {
                 crate::stop_check(stop)?;
             }
-            let hsize = 64.min(width - fbc * 64);
-            let mut dlist: Vec<(usize, usize)> = Vec::with_capacity(64);
-            for by in 0..vsize / 8 {
-                for bx in 0..hsize / 8 {
-                    if !geom.is_8x8_all_skip(fbr * 16 + by * 2, fbc * 16 + bx * 2) {
-                        dlist.push((by, bx));
-                    }
-                }
-            }
-            if dlist.is_empty() {
+            if !prep.prepare_hbd(&pre_y, width, height, geom, bit_depth, fbr, fbc) {
                 continue;
             }
-
             let (fb_y, fb_uv) = params.fb_strengths(fbr, fbc);
-            let lvl_y = ((fb_y / 4) as i32) << coeff_shift;
-            let sec_y = {
-                let mut s = (fb_y % 4) as i32;
-                s += i32::from(s == 3);
-                s << coeff_shift
-            };
-            let (lvl_uv, sec_uv) = if chroma_420 {
-                let l = ((fb_uv / 4) as i32) << coeff_shift;
-                let mut s = (fb_uv % 4) as i32;
-                s += i32::from(s == 3);
-                (l, s << coeff_shift)
-            } else {
-                (0, 0)
-            };
-            let zero_y = lvl_y == 0 && sec_y == 0;
-            let zero_uv = lvl_uv == 0 && sec_uv == 0;
-
-            build_src(
-                &mut src,
+            prep.apply_hbd_inner(
                 &pre_y,
+                &pre_u,
+                &pre_v,
+                y,
+                u,
+                v,
                 width,
                 height,
-                fbr * 64,
-                fbc * 64,
-                vsize,
-                hsize,
+                chroma_420,
+                damping,
+                coeff_shift,
+                fb_y,
+                fb_uv,
+                false,
             );
-            let base = k::CDEF_VBORDER * k::CDEF_BSTRIDE + k::CDEF_HBORDER;
-            for &(by, bx) in &dlist {
-                let (d, vr) = k::cdef_find_dir(
-                    &src[base + by * 8 * k::CDEF_BSTRIDE + bx * 8..],
-                    k::CDEF_BSTRIDE,
-                    coeff_shift,
-                );
-                dir[by][bx] = d as i32;
-                var[by][bx] = vr;
-            }
-            if !zero_y {
-                for &(by, bx) in &dlist {
-                    let t = k::adjust_strength(lvl_y, var[by][bx]);
-                    if t == 0 && sec_y == 0 {
-                        continue;
-                    }
-                    let px = fbc * 64 + bx * 8;
-                    let py = fbr * 64 + by * 8;
-                    svtav1_dsp::hbd::cdef_filter_block_hbd(
-                        y,
-                        py * width + px,
-                        width,
-                        &src,
-                        base + by * 8 * k::CDEF_BSTRIDE + bx * 8,
-                        t,
-                        sec_y,
-                        if lvl_y != 0 { dir[by][bx] } else { 0 },
-                        damping,
-                        damping,
-                        k::BLOCK_8X8,
-                        coeff_shift,
-                        1,
-                    );
-                }
-            }
-
-            if chroma_420 && !zero_uv {
-                let ss = chroma_shift(width, height, u);
-                let (cw, ch) = (width >> ss, height >> ss);
-                let (fbstep, bstep) = (64usize >> ss, 8usize >> ss);
-                let bsize = if ss == 0 { k::BLOCK_8X8 } else { k::BLOCK_4X4 };
-                for (pre_c, buf) in [(&pre_u, &mut *u), (&pre_v, &mut *v)] {
-                    build_src(
-                        &mut src,
-                        pre_c,
-                        cw,
-                        ch,
-                        fbr * fbstep,
-                        fbc * fbstep,
-                        vsize >> ss,
-                        hsize >> ss,
-                    );
-                    for &(by, bx) in &dlist {
-                        let px = fbc * fbstep + bx * bstep;
-                        let py = fbr * fbstep + by * bstep;
-                        svtav1_dsp::hbd::cdef_filter_block_hbd(
-                            buf,
-                            py * cw + px,
-                            cw,
-                            &src,
-                            base + by * bstep * k::CDEF_BSTRIDE + bx * bstep,
-                            lvl_uv,
-                            sec_uv,
-                            if lvl_uv != 0 { dir[by][bx] } else { 0 },
-                            damping - 1,
-                            damping - 1,
-                            bsize,
-                            coeff_shift,
-                            1,
-                        );
-                    }
-                }
-            }
         }
     }
 
