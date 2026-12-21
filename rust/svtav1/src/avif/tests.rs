@@ -26,6 +26,27 @@ fn defaults() {
 }
 
 #[test]
+fn ratchet_10_bit_yuv444_still_preflight_accepts_m9() {
+    let encoder = AvifEncoder::new()
+        .with_reference(SvtReference::Ratchet)
+        .with_speed(NativePreset::new(9).unwrap())
+        .with_chroma_subsampling(ChromaSubsampling::Yuv444)
+        .with_bit_depth(10);
+    let validate = |encoder: AvifEncoder| {
+        encoder.validate_configuration_for_input(65, 51, StillInputFormat::Yuv444)
+    };
+    validate(encoder.clone()).unwrap();
+    for speed in [7u8, 8, 9, 10] {
+        validate(encoder.clone().with_speed(speed)).unwrap();
+    }
+    validate(encoder.clone().with_speed(NativePreset::new(10).unwrap())).unwrap();
+    let parity = encoder.with_policy(EncodingPolicy::SvtParity(SvtReference::Ratchet));
+    assert!(validate(parity.clone()).is_err());
+    validate(parity.clone().with_lossless(true)).unwrap();
+    validate(parity.with_speed(NativePreset::new(8).unwrap())).unwrap();
+}
+
+#[test]
 fn fast_decode_still_signals_filters_and_decodes() {
     use rav1d_safe::{Decoder, InloopFilters, Planes, Settings};
 

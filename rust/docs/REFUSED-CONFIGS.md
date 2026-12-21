@@ -2,9 +2,9 @@
 
 # Configs this encoder refuses
 
-**10 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **221
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
-refusals, **8** name a configuration C v4.3.1 actually encodes — the
+refusals, **9** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
 `[C: ...]` marker at all.
 
@@ -40,12 +40,13 @@ itself and verified by `tools/c_envelope_probe.sh`:
 
 | where | C? | refusal |
 |---|---|---|
-| `crates/svtav1-encoder/src/pipeline.rs` | Mainline rejects; Ratchet accepts 4:4:4 at sb_size 64 | ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames and native 10-bit Ratchet stills (hbd_mds != 0, preset <= 8 or coded-lossless) at sb_size 64 without superres: unported 10-bit 444 routes and chroma superres remain refused (IntraBC is disabled by derivation on 4:4:4; Ratchet C forces sb_size 64 for 4:4:4 at enc_handle.c:4220-4222) |
+| `crates/svtav1-encoder/src/pipeline.rs` | Mainline rejects; Ratchet accepts 4:4:4 at sb_size 64 | ChromaFormat::Yuv444 is decoder-verified only for 8-bit frames and native 10-bit Ratchet stills (hbd_mds != 0) at sb_size 64 without superres: unported 10-bit 444 routes and chroma superres remain refused (IntraBC is disabled by derivation on 4:4:4; Ratchet C forces sb_size 64 for 4:4:4 at enc_handle.c:4220-4222) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) inter frames are not implemented outside 8-bit 4:2:0: the 10-bit path mis-predicts intra per-block vs the decoder's per-TXB rule and the monochrome / 4:4:4 arms have no inter WHT residual path — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | QP 0 (coded-lossless) with superres is not implemented (the frame is not AllLossless at the upscaled size) — use QP >= 1 |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | global motion is not implemented for this frame: C's svt_aom_global_motion_estimation would search (global_me.c:190), and this port could not run the search — the picture-analysis reference for a (list, ref) slot the search needs is missing, or the derived downsample level is not GM_FULL (crate::port_global_me::GmSearchError) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts | tune 5 (VMAF) on 10-bit random-access inputs is not implemented (unsharp preprocessing targets 8-bit luma only) |
 | `crates/svtav1-encoder/src/pipeline/config_check.rs` | accepts VBR only outside LOW_DELAY, enc_settings.c:177 | VBR rate control is not implemented: the ported two-pass arm (`svt_aom_process_rc_stat`/`av1_set_target_rate`, pass2_strategy.c) needs first-pass statistics, and firstpass.c is not ported — wiring VBR without them would emit CRF-shaped output under a bitrate label. Use RcMode::Cbr (LOW_DELAY) or RcMode::Cqp/Crf |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | accepts | ChromaFormat::Yuv444 native 10-bit lossy stills are not implemented above native preset 9 |
 | `crates/svtav1-encoder/src/pipeline/frame_output.rs` | accepts | an inter frame header field is not implemented for this configuration: use_ref_frame_mvs at mfmv_level >= 2 needs the TPL r0 and the references' own is_mfmv_used (crate::inter_hdr_arm:: InterHdrError), which this pipeline does not carry to the header; reached only with TPL on (random access, aq_mode 2) |
 | `crates/svtav1-encoder/src/pipeline/grain.rs` | accepts | film-grain denoise with 10-bit superres is not implemented: the native-input u8 canvas exists only after the u16 downscale, which runs after denoise — C's packed-buffer order has no u16 equivalent here |
 | `crates/svtav1-encoder/src/pipeline/ra.rs` | accepts | pred_structure RandomAccess with superres is not implemented: references at a different coded width inside the window need decoder verification first |
@@ -92,7 +93,6 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/hdr_mode.rs` | variance_octile must be between 1 and 8 |
 | `crates/svtav1-encoder/src/hdr_mode.rs` | QM levels must be at most 15 |
 | `crates/svtav1-encoder/src/pipeline.rs` | AV1 sequence header dimensions must be in 1..=65536 |
-| `crates/svtav1-encoder/src/pipeline.rs` | ChromaFormat::Yuv444 native 10-bit Ratchet stills are decoder-verified only for preset <= 8 or coded-lossless (QP 0): the preset >= 9 lossy 10-bit post-pass is 4:2:0-only (Mainline C refuses non-4:2:0 at verify_settings, enc_settings.c:542; Ratchet C accepts 4:4:4 at enc_settings.c:548-558) |
 | `crates/svtav1-encoder/src/pipeline.rs` | cand_reduction_level is outside C's set_cand_reduction_ctrls switch (crate::inter_hdr_arm::enc_dec_cand_reduction) |
 | `crates/svtav1-encoder/src/pipeline.rs` | chroma_q_override changed U/V separation after the key frame; the sequence header fixes separate_uv_delta_q until the next key frame |
 | `crates/svtav1-encoder/src/pipeline.rs` | coded-lossless frames require zero chroma quantizer deltas |
@@ -131,7 +131,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:2:2 planes: y over true dims and u/v over (true_w+1)/2 x true_h at their own strides |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 hbd planes must each cover the true dims at their own strides |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | 4:4:4 planes must each cover the true dims at their own strides |
-| `crates/svtav1-encoder/src/pipeline/entry.rs` | ChromaFormat::Yuv444 native 10-bit input is decoder-verified only for Ratchet stills (hbd_mds != 0, sb_size 64, no superres, preset <= 8 or coded-lossless) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | ChromaFormat::Yuv444 native 10-bit input is decoder-verified only for Ratchet stills (hbd_mds != 0, sb_size 64, no superres) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | encode_frame_420 requires the pipeline to be built with with_chroma_420(true) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd luma plane must cover the true dims at y_stride |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | hbd planes must cover the input dims (y at y_stride, u/v at u_stride/v_stride over w/2; FULL width under superres) |
@@ -232,7 +232,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/animation.rs` | premultiplied animation requires alpha |
 | `svtav1/src/animation.rs` | repeated animation duration overflow |
 | `svtav1/src/animation.rs` | rotation must be 0..=3 and mirror axis must be 0..=1 |
-| `svtav1/src/avif.rs` | 10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 and preset <= 8 or coded-lossless |
+| `svtav1/src/avif.rs` | 10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0 |
 | `svtav1/src/avif.rs` | AV1 metadata encoding supports HDR CLL, HDR MDCV and ITU-T T.35 only |
 | `svtav1/src/avif.rs` | AV1 metadata payload must not be empty |
 | `svtav1/src/avif.rs` | AV1 sequence headers support at most 65536 pixels per axis |
@@ -244,6 +244,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `svtav1/src/avif.rs` | SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen |
 | `svtav1/src/avif.rs` | SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656] |
 | `svtav1/src/avif.rs` | SvtParity: C SVT supports 4:2:0 only; monochrome is a Rust extension |
+| `svtav1/src/avif.rs` | SvtParity: native 10-bit 4:4:4 lossy M9 differs from Ratchet C on some inputs even though decoded pixels match encoder reconstruction |
 | `svtav1/src/avif.rs` | a monochrome still has no chroma quantizer to override |
 | `svtav1/src/avif.rs` | bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init) |
 | `svtav1/src/avif.rs` | chroma plane is shorter than (chroma_h - 1) * stride + chroma_w |

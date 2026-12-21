@@ -126,10 +126,8 @@ impl EncodePipeline<'_> {
                 bit_depth,
                 preset,
                 hbd_mds,
-                chroma.is_some(),
+                chroma.is_some().then_some(fmt),
                 is_key,
-                w,
-                h,
             );
             // `pcs->hbd_md` gates only the MD quantization depth
             // (`is_islice ? 2 : 0` at M6+, `is_base ? 2 : 0` at M0..M5 —

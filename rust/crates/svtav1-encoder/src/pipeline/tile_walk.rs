@@ -202,13 +202,9 @@ pub(super) fn encode_tile_rows(
     md_frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
     mv_map: &[svtav1_types::motion::Mv],
     mv_map_stride: usize,
-    chroma_420: bool,
-    // The frame's chroma format — the `ss_x`/`ss_y` base for every
-    // chroma-geometry derivation below (chroma canvas dims, tile-clip
-    // origins, EntropyCtx sizing). `chroma_420` stays as the "chroma
-    // planes are present AND this is the C-parity surface" flag; a
-    // non-420 format threads through here while `chroma_420` stays
-    // false so the funnel (which is 4:2:0-only) never arms.
+    filter_chroma: bool,
+    // The format supplies geometry even when chroma filtering and the
+    // corresponding mode-decision funnel are disabled.
     chroma_format: svtav1_types::chroma::ChromaFormat,
     c_quant: Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>,
     chroma_src: Option<(&[u8], &[u8])>,
@@ -369,7 +365,7 @@ pub(super) fn encode_tile_rows(
             md_frame_cdfs,
             mv_map,
             mv_map_stride,
-            chroma_420,
+            filter_chroma,
             chroma_format,
             &c_quant,
             bit_depth,

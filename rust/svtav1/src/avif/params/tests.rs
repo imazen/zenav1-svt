@@ -341,9 +341,35 @@ fn lossless_alias_uses_the_native_10bit_444_path_at_m9() {
         assert_eq!(point.effective_fidelity(), Some(Fidelity::Lossless));
         assert_eq!(encoder.encode_planar(&view).unwrap().data, expected.data);
     }
+    let (lossy_encoder, lossy_point) = apply(
+        template.clone(),
+        &EncodeParams::new().with_fidelity(Fidelity::codec_quality(99.0)),
+    )
+    .expect("Ratchet 10-bit 4:4:4 M9 lossy is accepted under default policy");
+    assert_eq!(
+        lossy_point.effective_fidelity(),
+        Some(Fidelity::codec_quality(99.0))
+    );
+    assert!(!lossy_encoder.encode_planar(&view).unwrap().data.is_empty());
+
+    let parity = template.with_policy(super::super::EncodingPolicy::SvtParity(
+        SvtReference::Ratchet,
+    ));
+    let (parity_lossless, parity_point) = apply(
+        parity.clone(),
+        &EncodeParams::new()
+            .with_fidelity(Fidelity::codec_quality(99.5))
+            .with_conflict_policy(ConflictPolicy::SnapToSupported),
+    )
+    .expect("SvtParity still accepts M9 lossless aliases");
+    assert_eq!(parity_point.effective_fidelity(), Some(Fidelity::Lossless));
+    assert_eq!(
+        parity_lossless.encode_planar(&view).unwrap().data,
+        expected.data
+    );
     assert!(matches!(
         apply(
-            template,
+            parity,
             &EncodeParams::new().with_fidelity(Fidelity::codec_quality(99.0))
         )
         .as_ref()

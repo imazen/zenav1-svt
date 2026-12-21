@@ -705,8 +705,12 @@ impl EncodePipeline<'_> {
         {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "ChromaFormat::Yuv444 native 10-bit input is decoder-verified only \
-                 for Ratchet stills (hbd_mds != 0, sb_size 64, no superres, \
-                 preset <= 8 or coded-lossless)",
+                 for Ratchet stills (hbd_mds != 0, sb_size 64, no superres)",
+            )));
+        }
+        if self.speed_config.preset > 9 && self.rc_config.qp != 0 {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "ChromaFormat::Yuv444 native 10-bit lossy stills are not implemented above native preset 9 [C: accepts]",
             )));
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);

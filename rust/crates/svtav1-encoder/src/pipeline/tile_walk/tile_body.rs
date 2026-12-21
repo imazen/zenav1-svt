@@ -74,7 +74,7 @@ pub(super) fn encode_one_tile_body(
     md_frame_cdfs: Option<&crate::port_frame_cdf::FrameCdfs>,
     mv_map: &[svtav1_types::motion::Mv],
     mv_map_stride: usize,
-    chroma_420: bool,
+    filter_chroma: bool,
     chroma_format: svtav1_types::chroma::ChromaFormat,
     c_quant: &Option<alloc::sync::Arc<crate::quant::CodingQuantCfg>>,
     bit_depth: u8,
@@ -163,7 +163,7 @@ pub(super) fn encode_one_tile_body(
     // `rate_arm::update_cdf_level` rather than spelled as a preset range
     // (see the `funnel_chain` binding below and docs/rate-arm-port-map.md).
     // eff-M9 (intra_level 8) arms the is_dc_only gate inside the funnel.
-    let use_funnel = chroma_420 && chroma_src.is_some() && c_quant.is_some();
+    let use_funnel = filter_chroma && chroma_src.is_some() && c_quant.is_some();
     // The detector has already run on this immutable source for the frame.
     // Copy its small result instead of scanning the full picture per tile.
     let tile_sc = frame_sc;
@@ -423,7 +423,7 @@ pub(super) fn encode_one_tile_body(
         let mut e = EntropyCtx::new(
             w / 4,
             h / 4,
-            chroma_420,
+            filter_chroma,
             walk_tx_mode_select,
             tile_sc.allow_screen_content_tools,
             bit_depth,
@@ -843,7 +843,7 @@ pub(super) fn encode_one_tile_body(
     // re-encode path. IntraBC references use their own reconstruction in C.
     let mut enc_y_recon = if use_funnel
         && bit_depth == 8
-        && chroma_420
+        && filter_chroma
         && reference == crate::reference::SvtReference::Ratchet
         && matches!(sc_arm, crate::sc_detect::ScArm::Allintra)
         && hdr_noise_norm > 0
@@ -899,13 +899,9 @@ pub(super) fn encode_one_tile_body(
         bit_depth,
         md_preset,
         hbd_mds,
-        chroma_420,
-        // C `pcs->slice_type == I_SLICE`. `inter_md` is `Some` on exactly
-        // the frames that carry a reference, so its absence IS the I-slice
-        // test at this layer.
+        filter_chroma.then_some(chroma_format),
+        // `inter_md` is absent on C's I-slice.
         inter_md.is_none(),
-        w,
-        h,
     );
     // The `preset >= 9` arm needs the resolved `pic_hbd_md`: automatic `-1`
     // derives `pcs->hbd_md = is_islice ? 2 : 0` at M6+, while an explicit
@@ -1131,7 +1127,7 @@ pub(super) fn encode_one_tile_body(
     // the SB extent the recon working buffers are sized to.
     part_config.aligned_w = w;
     part_config.aligned_h = h;
-    if chroma_420 {
+    if filter_chroma {
         // 4:2:0 policy: min luma block dim 8, so every coded block is a
         // chroma reference with chroma dims exactly (w/2, h/2) >= 4.
         part_config.min_block_dim = 8;
@@ -1144,7 +1140,7 @@ pub(super) fn encode_one_tile_body(
     // with the C edge filter) routes this preset, D45..D203 candidates
     // must not be emitted — V (exactly 90) and H (exactly 180) are
     // skipped by the decoder's filter and stay recon-exact.
-    if md_preset == 5 && chroma_420 && ref_frame_data.is_none() {
+    if md_preset == 5 && filter_chroma && ref_frame_data.is_none() {
         part_config.enable_directional = false;
     }
     // Frame-level C-exact coding quantizer (still path — quant.rs).

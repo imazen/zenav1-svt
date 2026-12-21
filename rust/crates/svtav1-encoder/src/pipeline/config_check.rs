@@ -77,7 +77,6 @@ impl EncodePipeline<'_> {
         if self.bit_depth != 10 {
             return false;
         }
-        let (w, h) = (self.width as usize, self.height as usize);
         // Monochrome builds no funnel (`use_funnel` requires 4:2:0). The
         // native level pass carries real coefficient contexts and the coded
         // parent partition's directional availability at every preset. The
@@ -109,10 +108,8 @@ impl EncodePipeline<'_> {
                 self.bit_depth,
                 preset,
                 self.hdr.hbd_mds,
-                chroma_420,
+                Some(svtav1_types::chroma::ChromaFormat::Yuv420),
                 true,
-                w,
-                h,
             )
     }
 
