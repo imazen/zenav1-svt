@@ -95,6 +95,8 @@ impl Native444EncDec {
         mut context: Option<CoeffFc>,
         stop: &dyn enough::Stop,
     ) -> crate::EncodeResult<()> {
+        let bd = frame.bit_depth;
+        let mid = 1u16 << (bd - 1);
         let sb_size = frame.sb_mi_size * 4;
         let (x, y) = origin;
         let y_stride = frame.frame_w_px;
@@ -102,7 +104,7 @@ impl Native444EncDec {
         let y_h = sb_size.min(frame.frame_h_px.saturating_sub(y));
         for r in 0..y_h {
             let off = (y + r) * y_stride + x;
-            self.recon[0][off..off + y_w].fill(512);
+            self.recon[0][off..off + y_w].fill(mid);
         }
         let c_stride = src.c_stride;
         if c_stride != 0 {
@@ -112,7 +114,7 @@ impl Native444EncDec {
             for plane in &mut self.recon[1..] {
                 for r in 0..c_h {
                     let off = (y + r) * c_stride + x;
-                    plane[off..off + c_w].fill(512);
+                    plane[off..off + c_w].fill(mid);
                 }
             }
         }
@@ -125,7 +127,7 @@ impl Native444EncDec {
             plane.enter_sb(x, y, sb_size, tile_mi);
         }
         let mut qt =
-            crate::quant::build_quant_table_bd_sharp(frame.quant_qindex(0), 10, frame.sharpness);
+            crate::quant::build_quant_table_bd_sharp(frame.quant_qindex(0), bd, frame.sharpness);
         qt.qm_level = frame.qm_levels[0];
         qt.qmpsnr = frame.qmpsnr;
         qt.allintra = frame.allintra;
@@ -145,7 +147,7 @@ impl Native444EncDec {
             edge_filter: frame.cfg.edge_filter,
             frame_w: frame.frame_w_px,
             frame_h: frame.frame_h_px,
-            bd: 10,
+            bd,
             qm_level: frame.qm_levels[0],
             ssim_rdmult: None,
             inter_refs: None,
@@ -154,7 +156,7 @@ impl Native444EncDec {
             stop,
         };
         let chroma_qt = core::array::from_fn(|plane| {
-            let mut qt = frame.chroma_quant_table_bd_sharp(plane + 1, 10, frame.sharpness);
+            let mut qt = frame.chroma_quant_table_bd_sharp(plane + 1, bd, frame.sharpness);
             qt.qm_level = frame.qm_levels[plane + 1];
             qt.qmpsnr = frame.qmpsnr;
             qt.allintra = frame.allintra;
@@ -282,7 +284,7 @@ impl Superblock<'_, '_> {
                 w / 4,
                 h / 4,
             );
-            sb.lambda = (f64::from(s.pic_full10) * scale + 0.5) as u64;
+            sb.lambda = (s.pic_full10 as f64 * scale + 0.5) as u64;
         }
         let uv_filter = self.state.modes.filt_type_uv(x, y);
         bd10_reencode_node(
@@ -353,6 +355,7 @@ impl Superblock<'_, '_> {
                 let delta = if cfl { 0 } else { d.uv_angle_delta };
                 let recon = &mut self.state.recon[plane + 1];
                 let stride = self.src.c_stride;
+                let bd = self.luma.bd;
                 if count == 1 {
                     predict_unit_hbd(
                         recon,
@@ -368,7 +371,7 @@ impl Superblock<'_, '_> {
                         self.frame.cfg.edge_filter,
                         uv_filter,
                         &mut pred,
-                        10,
+                        bd,
                     );
                 } else {
                     predict_unit_overlay_hbd(
@@ -390,7 +393,7 @@ impl Superblock<'_, '_> {
                         self.frame.cfg.edge_filter,
                         uv_filter,
                         &mut pred,
-                        10,
+                        bd,
                     );
                 }
                 if cfl {
@@ -398,7 +401,7 @@ impl Superblock<'_, '_> {
                     base.extend_from_slice(&pred);
                     let alpha = cfl_idx_to_alpha(d.cfl_alpha_idx, d.cfl_alpha_signs, plane);
                     svtav1_dsp::hbd::cfl_predict_hbd(
-                        &ac, &base, tw, &mut pred, tw, alpha, 10, tw, th,
+                        &ac, &base, tw, &mut pred, tw, alpha, bd, tw, th,
                     );
                 }
                 let neighbors = &mut self.state.quant_neighbors[plane + 1];
@@ -427,7 +430,7 @@ impl Superblock<'_, '_> {
                     false,
                     self.luma.rates,
                     sb.rdoq_level != 0,
-                    10,
+                    bd,
                     qt.qm_level,
                     None,
                     TxGate {
@@ -530,9 +533,10 @@ impl Superblock<'_, '_> {
         };
         let [u, v] = uv_levels;
         let [ur, vr] = uv_recon;
+        let shift = u32::from(self.frame.bit_depth - 8);
         let narrow = |samples: Vec<u16>| -> crate::EncodeResult<Vec<u8>> {
             let mut out = try_with_capacity!(samples.len())?;
-            out.extend(samples.into_iter().map(|x| (x >> 2) as u8));
+            out.extend(samples.into_iter().map(|x| (x >> shift) as u8));
             Ok(out)
         };
         d.chroma_dec = Some((

@@ -35,7 +35,7 @@ use crate::port_md::lpd1::{
     BlockPlanes, ComponentType, Neighbours, Plane, SkipLumaOutcome, SkipRdInputs, UvGeom,
     blk_skip_luma_rd, chroma_complexity_check, should_perform_tx,
 };
-use crate::port_md::lpd1_loop::MAX_MODE_COST;
+use crate::port_md::lpd1_loop::max_mode_cost_for_bd;
 
 /// Per-superblock Light-PD1 context — everything `evaluate_leaf`'s light
 /// lane reads that is not already on [`FunnelCtx`]. Built once per SB by the
@@ -166,7 +166,7 @@ fn light_mds0(
                 elim.dc_only_th
             }) * area;
             if best_dist < th {
-                c.fast_cost = MAX_MODE_COST;
+                c.fast_cost = max_mode_cost_for_bd(fx.frame.bit_depth);
                 continue;
             }
         }
@@ -174,7 +174,7 @@ fn light_mds0(
         if best_cost != u64::MAX {
             let dcost = rdcost(lambda, 0, var << 4);
             if dcost > best_cost {
-                c.fast_cost = MAX_MODE_COST;
+                c.fast_cost = max_mode_cost_for_bd(fx.frame.bit_depth);
                 continue;
             }
         }

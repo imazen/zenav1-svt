@@ -468,19 +468,16 @@ fn ac_qlookup_10(_qindex: u8) -> i16 {
     unimplemented!("bd10 AC qlookup lives in svtav1_encoder::bd10 (FFI-verified); share it here")
 }
 
-/// bd12 is OUT OF SCOPE for this port (docs/bd10-port-map.md: "bd 8 or 10
-/// only"); kept only so `dc_quant_qtx`'s switch shape matches C's real
-/// 3-arm dispatch. PORT-NOTE(unverified): never intended to be transcribed
-/// under this task.
+/// AV1 12-bit DC qlookup (`dc_qlookup_12_QTX`, 256 entries).
 #[allow(dead_code)]
-fn dc_qlookup_12(_qindex: u8) -> i16 {
-    unimplemented!("bd12 out of scope per docs/bd10-port-map.md")
+fn dc_qlookup_12(qindex: u8) -> i16 {
+    crate::quant_tables_12::DC_QLOOKUP_12[qindex as usize]
 }
 
-/// See [`dc_qlookup_12`].
+/// AV1 12-bit AC qlookup (`ac_qlookup_12_QTX`, 256 entries).
 #[allow(dead_code)]
-fn ac_qlookup_12(_qindex: u8) -> i16 {
-    unimplemented!("bd12 out of scope per docs/bd10-port-map.md")
+fn ac_qlookup_12(qindex: u8) -> i16 {
+    crate::quant_tables_12::AC_QLOOKUP_12[qindex as usize]
 }
 
 // -----------------------------------------------------------------------------

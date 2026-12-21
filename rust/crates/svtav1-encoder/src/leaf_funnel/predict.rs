@@ -371,9 +371,9 @@ fn hadamard_satd_hbd_into(
                 }
             }
             match tx {
-                // `1e3da1d7` leaves TX_4X4 on `svt_aom_hadamard_4x4` in both
-                // arms — no highbd 4x4 kernel exists.
-                4 => svtav1_dsp::hadamard::aom_hadamard_4x4(res, tx, coeff),
+                // Exact match to `aom_hadamard_4x4` for bd <= 10 (max |val| <= 4092)
+                // and overflow-free at bd == 12.
+                4 => svtav1_dsp::hadamard::aom_highbd_hadamard_4x4(res, tx, coeff),
                 8 => svtav1_dsp::hadamard::aom_highbd_hadamard_8x8(res, tx, coeff),
                 16 => svtav1_dsp::hadamard::aom_highbd_hadamard_16x16(res, tx, coeff),
                 32 => svtav1_dsp::hadamard::aom_highbd_hadamard_32x32(res, tx, coeff),

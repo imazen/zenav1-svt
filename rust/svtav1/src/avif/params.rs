@@ -62,7 +62,8 @@ impl SvtEncodeParams {
         self
     }
 
-    /// Set the output bit depth. The still encoder supports 8 and 10.
+    /// Set the output bit depth. The still encoder supports 8, 10, and 12
+    /// (12-bit Profile 2 stills require [`super::EncodingPolicy::Zen`]).
     pub const fn with_bit_depth(mut self, bit_depth: u8) -> Self {
         self.bit_depth = Some(bit_depth);
         self

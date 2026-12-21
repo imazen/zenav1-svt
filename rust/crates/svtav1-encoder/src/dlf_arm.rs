@@ -265,10 +265,8 @@ pub fn pick_filter_level_by_q(i: &DlfPickInputs<'_>) -> LfLevels {
             }
         }
         10 => (q * 20723 + 4060632 + (1 << 19)) >> 20,
-        // bd12 is out of scope for this port (docs/bd10-port-map.md); C's arm
-        // is `ROUND_POWER_OF_TWO(q * 20723 + 16242526, 22)` with the bd12 AC
-        // qlookup.
-        _ => unreachable!("bit_depth must be 8 or 10 (bd12 out of scope, bd10-port-map.md)"),
+        12 => (q * 20723 + 16_242_526 + (1 << 21)) >> 22,
+        _ => unreachable!("bit_depth must be 8, 10, or 12"),
     };
     if i.bit_depth != 8 && i.frame_type_is_key {
         filt_guess -= 4;
@@ -441,7 +439,8 @@ fn ac_quant_qtx(qindex: u8, bit_depth: u8) -> i32 {
     match bit_depth {
         8 => i32::from(svtav1_dsp::quant_tables::AC_QLOOKUP_8[qindex as usize]),
         10 => i32::from(crate::bd10::AC_QLOOKUP_10[qindex as usize]),
-        _ => unreachable!("bit_depth must be 8 or 10 (bd12 out of scope, bd10-port-map.md)"),
+        12 => i32::from(crate::bd10::ac_qlookup_12(qindex)),
+        _ => unreachable!("bit_depth must be 8, 10, or 12"),
     }
 }
 

@@ -81,6 +81,10 @@ path = "tests/fp_determinism.rs"
 name = "c_parity_tpl_neigh"
 path = "tests/c_parity_tpl_neigh.rs"
 
+[[test]]
+name = "profile2_12bit_gate"
+path = "tests/profile2_12bit_gate.rs"
+
 [package.metadata.docs.rs]
 features = ["std", "avx512", "fallible-alloc"]
 

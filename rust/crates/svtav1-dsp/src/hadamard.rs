@@ -531,6 +531,47 @@ pub fn aom_hadamard_4x4(src_diff: &[i16], src_stride: usize, coeff: &mut [i32]) 
     }
 }
 
+/// High-bit-depth 4x4 Hadamard with both passes in `i32` (matches
+/// [`aom_hadamard_4x4`] exactly whenever intermediates fit `i16` and never
+/// overflows on 12-bit or wide residuals).
+pub fn aom_highbd_hadamard_4x4(src_diff: &[i16], src_stride: usize, coeff: &mut [i32]) {
+    let mut buffer = [0i32; 16];
+    let mut buffer2 = [0i32; 16];
+    for idx in 0..4 {
+        let a0 = i32::from(src_diff[idx]);
+        let a1 = i32::from(src_diff[idx + src_stride]);
+        let a2 = i32::from(src_diff[idx + 2 * src_stride]);
+        let a3 = i32::from(src_diff[idx + 3 * src_stride]);
+        let b0 = (a0 + a1) >> 1;
+        let b1 = (a0 - a1) >> 1;
+        let b2 = (a2 + a3) >> 1;
+        let b3 = (a2 - a3) >> 1;
+        buffer[idx * 4] = b0 + b2;
+        buffer[idx * 4 + 1] = b1 + b3;
+        buffer[idx * 4 + 2] = b0 - b2;
+        buffer[idx * 4 + 3] = b1 - b3;
+    }
+    for idx in 0..4 {
+        let a0 = buffer[idx];
+        let a1 = buffer[idx + 4];
+        let a2 = buffer[idx + 8];
+        let a3 = buffer[idx + 12];
+        let b0 = (a0 + a1) >> 1;
+        let b1 = (a0 - a1) >> 1;
+        let b2 = (a2 + a3) >> 1;
+        let b3 = (a2 - a3) >> 1;
+        buffer2[idx * 4] = b0 + b2;
+        buffer2[idx * 4 + 1] = b1 + b3;
+        buffer2[idx * 4 + 2] = b0 - b2;
+        buffer2[idx * 4 + 3] = b1 - b3;
+    }
+    for i in 0..4 {
+        for j in 0..4 {
+            coeff[i * 4 + j] = buffer2[j * 4 + i];
+        }
+    }
+}
+
 /// C `svt_aom_hadamard_8x8_c`: 2D 8x8 Hadamard of an int16 residual block
 /// (stride `src_stride`) into 64 int32 coefficients. No scaling.
 ///

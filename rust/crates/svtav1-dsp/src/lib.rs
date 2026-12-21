@@ -76,6 +76,7 @@ pub mod port_wedge_search;
 pub mod quant;
 pub mod quant_coding;
 pub mod quant_tables;
+pub mod quant_tables_12;
 pub mod residual;
 pub mod resize;
 pub mod restoration;

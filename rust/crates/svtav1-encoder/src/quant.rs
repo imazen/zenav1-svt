@@ -210,7 +210,11 @@ pub fn build_quant_table_bd_sharp(qindex: u8, bd: u8, sharpness: i8) -> QuantTab
             crate::bd10::dc_qlookup_10(qindex) as i32,
             crate::bd10::ac_qlookup_10(qindex) as i32,
         ),
-        _ => unreachable!("build_quant_table_bd: only bd 8/10 supported (bd12 out of scope)"),
+        12 => (
+            crate::bd10::dc_qlookup_12(qindex) as i32,
+            crate::bd10::ac_qlookup_12(qindex) as i32,
+        ),
+        _ => unreachable!("build_quant_table_bd: bit depth must be 8, 10, or 12"),
     };
     // svt_aom_get_qzbin_factor: q==0 -> 64; else dc < th ? 84 : 80 with
     // th = 148 (bd8) / 592 (bd10). crate::bd10::qzbin_factor encodes both.
@@ -1048,14 +1052,22 @@ pub fn rdoq_rdmult(lambda: u32, plane_type: usize) -> i64 {
 /// on a video frame.
 pub fn rdoq_rdmult_sharp(lambda: u32, plane_type: usize, sharpness: i8, light_rdoq: bool) -> i64 {
     rdoq_rdmult_full(
-        lambda, plane_type, sharpness, light_rdoq, false, true, false,
+        u64::from(lambda),
+        plane_type,
+        sharpness,
+        light_rdoq,
+        false,
+        true,
+        false,
     )
 }
 
 /// Full form incl. the sharp-tx `rweight = 0` path (C full_loop.c:1075).
+/// Takes `u64` lambda so 12-bit high-QP lambdas (~1.6e10 > `u32::MAX`) do not
+/// truncate; 8/10-bit callers widen their `u32` lambda losslessly.
 #[allow(clippy::too_many_arguments)]
 pub fn rdoq_rdmult_full(
-    lambda: u32,
+    lambda: u64,
     plane_type: usize,
     sharpness: i8,
     light_rdoq: bool,
@@ -2008,7 +2020,7 @@ pub fn quantize_inv_quantize_still(
             txb_costs: cfg.costs.txb(txs_ctx, plane_type),
             eob_costs: &cfg.costs.eob[coeff_c::TXSIZE_LOG2_MINUS4[c_tx_size]][plane_type],
             rdmult: rdoq_rdmult_full(
-                cfg.lambda,
+                u64::from(cfg.lambda),
                 plane_type,
                 cfg.sharpness,
                 light_rdoq,

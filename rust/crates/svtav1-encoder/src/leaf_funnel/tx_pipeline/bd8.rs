@@ -758,7 +758,7 @@ pub(in super::super) fn tx_unit_inner(
             (pw * ph) as u32,
         );
         let o_rdmult = crate::quant::rdoq_rdmult_full(
-            frame.lambda as u32,
+            frame.lambda,
             plane_type,
             frame.sharpness,
             light_rdoq,

@@ -456,10 +456,10 @@ impl EncodePipeline<'_> {
         if let Some(e) = self.ra_entry_error("try_encode_frame_420_hbd") {
             return Err(e);
         }
-        if self.bit_depth != 10 {
+        if !matches!(self.bit_depth, 10 | 12) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "try_encode_frame_420_hbd requires with_bit_depth(10) (8-bit sources use \
-                 encode_frame_420; 12-bit is outside C's shipping envelope)",
+                "try_encode_frame_420_hbd requires with_bit_depth(10) or with_bit_depth(12) \
+                 (8-bit sources use encode_frame_420)",
             )));
         }
         if !self.hbd_source_consumed(true) {
@@ -691,9 +691,9 @@ impl EncodePipeline<'_> {
         if let Some(e) = self.ra_entry_error("try_encode_frame_444_hbd") {
             return Err(e);
         }
-        if self.bit_depth != 10 {
+        if !matches!(self.bit_depth, 10 | 12) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "try_encode_frame_444_hbd requires with_bit_depth(10)",
+                "try_encode_frame_444_hbd requires with_bit_depth(10) or with_bit_depth(12)",
             )));
         }
         if self.reference != crate::reference::SvtReference::Ratchet
@@ -704,13 +704,13 @@ impl EncodePipeline<'_> {
             || !self.hbd_source_consumed(false)
         {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "ChromaFormat::Yuv444 native 10-bit input is decoder-verified only \
+                "ChromaFormat::Yuv444 native 10/12-bit input is decoder-verified only \
                  for Ratchet stills (hbd_mds != 0, sb_size 64, no superres)",
             )));
         }
         if self.speed_config.preset > 9 && self.rc_config.qp != 0 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "ChromaFormat::Yuv444 native 10-bit lossy stills are not implemented above native preset 9 [C: accepts]",
+                "ChromaFormat::Yuv444 native 10/12-bit lossy stills are not implemented above native preset 9 [C: accepts]",
             )));
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
@@ -823,9 +823,9 @@ impl EncodePipeline<'_> {
         if let Some(why) = self.color_config_error(true) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
         }
-        if self.bit_depth != 10 {
+        if !matches!(self.bit_depth, 10 | 12) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "try_encode_frame_hbd requires with_bit_depth(10)",
+                "try_encode_frame_hbd requires with_bit_depth(10) or with_bit_depth(12)",
             )));
         }
         if !self.hbd_source_consumed(false) {

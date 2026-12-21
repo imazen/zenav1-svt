@@ -1216,11 +1216,12 @@ impl EncodePipeline<'_> {
             alloc::vec::Vec<u8>,
         )> = recon10.as_ref().map(|(y10, u10, v10)| {
             // Monochrome carries empty chroma planes — keep them empty.
+            let shift = u32::from(self.bit_depth.saturating_sub(8));
             let down = |p: &[u16], n: usize| -> alloc::vec::Vec<u8> {
                 if p.is_empty() {
                     alloc::vec::Vec::new()
                 } else {
-                    p[..n].iter().map(|&s| (s >> 2) as u8).collect()
+                    p[..n].iter().map(|&s| (s >> shift) as u8).collect()
                 }
             };
             let cn = acw * ach;

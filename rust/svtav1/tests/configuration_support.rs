@@ -1,8 +1,10 @@
-use zenav1_svt::avif::{AvifEncoder, ChromaSubsampling, StillInputFormat};
+use zenav1_svt::avif::{
+    AvifEncoder, ChromaSubsampling, EncodingPolicy, StillInputFormat, SvtReference,
+};
 
 #[test]
 fn support_preserves_native_mono_and_lossless_extensions() {
-    for depth in [8, 10] {
+    for depth in [8, 10, 12] {
         for speed in [1, 6, 10] {
             AvifEncoder::new()
                 .with_bit_depth(depth)
@@ -27,7 +29,10 @@ fn support_preserves_native_mono_and_lossless_extensions() {
 fn query_and_encoder_reject_unimplemented_formats() {
     let y = vec![100; 8 * 8];
     for config in [
-        AvifEncoder::new().with_bit_depth(12),
+        AvifEncoder::new().with_bit_depth(16),
+        AvifEncoder::new()
+            .with_policy(EncodingPolicy::SvtParity(SvtReference::Mainline431))
+            .with_bit_depth(12),
         AvifEncoder::new()
             .with_chroma_subsampling(ChromaSubsampling::Yuv444)
             .with_bit_depth(10),

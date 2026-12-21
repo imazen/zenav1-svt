@@ -477,7 +477,7 @@ impl EncodePipeline<'_> {
                             full_10bit = ((u64::from(full_10bit) * u64::from(lw)) >> 7) as u32;
                         }
                         // `*full_lambda *= 16` on C's `uint32_t` wraps.
-                        let full_10bit = full_10bit.wrapping_mul(16);
+                        let full_10bit = u64::from(full_10bit.wrapping_mul(16));
                         #[cfg(feature = "std")]
                         if crate::dbgenv::lamdump() {
                             std::eprintln!(

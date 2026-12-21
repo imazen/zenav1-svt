@@ -384,6 +384,7 @@ pub fn get_deltaq_offset(bit_depth: u8, qindex: i32, beta: f64, is_intra: bool) 
         match bit_depth {
             8 => i32::from(svtav1_dsp::quant_tables::DC_QLOOKUP_8[i]),
             10 => i32::from(crate::bd10::DC_QLOOKUP_10[i]),
+            12 => i32::from(crate::bd10::dc_qlookup_12(i as u8)),
             _ => unreachable!("get_deltaq_offset: bit depth {bit_depth}"),
         }
     };

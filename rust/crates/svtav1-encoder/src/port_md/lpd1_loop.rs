@@ -62,6 +62,22 @@ use svtav1_types::motion::Mv;
 /// candidate's fast cost is set to when an early exit abandons it.
 pub const MAX_MODE_COST: u64 = 13_754_408_443_200 * 8;
 
+/// Depth-aware "never pick this" RD-cost sentinel.
+///
+/// At 8/10-bit this is C's exact [`MAX_MODE_COST`] (~`1.10e14`) for parity.
+/// At 12-bit, `full_lambda_md` scales by `256x` (`> 2.5e11` at QP 63) and a
+/// full-swing block distortion can push legitimate RD costs past `1.10e14`,
+/// so we raise the sentinel to `u64::MAX / 256` (~`7.20e16`), which remains
+/// safe when multiplied by `100` in the MDS3 inter-vs-intra gate.
+#[inline]
+pub(crate) const fn max_mode_cost_for_bd(bd: u8) -> u64 {
+    if bd > 10 {
+        u64::MAX / 256
+    } else {
+        MAX_MODE_COST
+    }
+}
+
 /// C `CandEliminationCtlrs` (md_process.h:523-533), the fields the LPD1
 /// fast loop reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

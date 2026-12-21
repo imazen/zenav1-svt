@@ -442,6 +442,104 @@ pub(crate) fn kf_full_lambda_bd10_pic(qindex: u8) -> u32 {
     kf_full_lambda_bd10_unweighted(qindex) * 16
 }
 
+/// 12-bit unweighted KF rdmult (no `lambda_weight`, no `* 256` spatial
+/// scaling) — used by the 12-bit CDEF search (which normalizes distortion
+/// via `>> 2 * coeff_shift` back to the 8-bit scale).
+pub(crate) fn kf_full_lambda_bd12_unweighted(qindex: u8) -> u64 {
+    let q = crate::bd10::dc_qlookup_12(qindex) as i64;
+    let mut rdmult = ((3.3 + 0.0015 * q as f64) * q as f64 * q as f64) as i64;
+    rdmult = (rdmult + 128) >> 8; // ROUND_POWER_OF_TWO(_, 8) — EB_TWELVE_BIT
+    rdmult = rdmult.max(1);
+    ((rdmult * 128) >> 7) as u64
+}
+
+/// 12-bit picture full lambda (`* 256`, `2^(2*(12-8))`) — used by the 12-bit
+/// Loop Restoration search whose SSE is in raw 12-bit sample domain.
+pub(crate) fn kf_full_lambda_bd12_pic(qindex: u8) -> u64 {
+    kf_full_lambda_bd12_unweighted(qindex) * crate::bd10::FULL_LAMBDA_BD12_MULT
+}
+
+/// 12-bit KF full MD lambda (`u64` — reaches ~1.61e10 at `qindex = 255`).
+pub(crate) fn kf_full_lambda_bd12(qindex: u8, picture_qp: u32, preset: i8) -> u64 {
+    let mut lambda = kf_full_lambda_bd12_unweighted(qindex);
+    let lambda_weight = frame_lambda_weight_for_preset(preset, picture_qp, false, 0);
+    if lambda_weight != 0 {
+        lambda = (lambda * u64::from(lambda_weight)) >> 7;
+    }
+    lambda * crate::bd10::FULL_LAMBDA_BD12_MULT
+}
+
+/// 12-bit tuned KF full MD lambda with `alt_lambda_factors`, per-SB delta-q
+/// `stats_factor`, and optional `lambda_weight_override`.
+pub(crate) fn kf_full_lambda_bd12_tuned(
+    qindex: u8,
+    picture_qp: u32,
+    alt_lambda_factors: bool,
+    qdiff_vs_base: i32,
+    lambda_weight_override: Option<u32>,
+) -> u64 {
+    let q = crate::bd10::dc_qlookup_12(qindex) as i64;
+    let mut rdmult = ((3.3 + 0.0015 * q as f64) * q as f64 * q as f64) as i64;
+    rdmult = (rdmult + 128) >> 8; // ROUND_POWER_OF_TWO(_, 8) — EB_TWELVE_BIT
+    rdmult = rdmult.max(1);
+    let ftf: i64 = if alt_lambda_factors { 140 } else { 128 };
+    rdmult = (rdmult * ftf) >> 7;
+    let stats_factor: i64 = if qdiff_vs_base < 0 {
+        if qdiff_vs_base <= -8 { 90 } else { 115 }
+    } else if qdiff_vs_base > 0 {
+        if qdiff_vs_base <= 8 { 135 } else { 150 }
+    } else {
+        128
+    };
+    rdmult = (rdmult * stats_factor) >> 7;
+    let mut lambda = rdmult.max(1) as u64;
+    let lambda_weight: u32 =
+        lambda_weight_override.unwrap_or_else(|| frame_lambda_weight(picture_qp, false, 0));
+    if lambda_weight != 0 {
+        lambda = (lambda * u64::from(lambda_weight)) >> 7;
+    }
+    lambda * crate::bd10::FULL_LAMBDA_BD12_MULT
+}
+
+/// Bit-depth dispatch for HBD (10- or 12-bit) KF full MD lambda.
+/// `bit_depth == 10` delegates to [`kf_full_lambda_bd10`] byte-identically.
+pub(crate) fn kf_full_lambda_hbd(bit_depth: u8, qindex: u8, picture_qp: u32, preset: i8) -> u64 {
+    if bit_depth == 12 {
+        kf_full_lambda_bd12(qindex, picture_qp, preset)
+    } else {
+        u64::from(kf_full_lambda_bd10(qindex, picture_qp, preset))
+    }
+}
+
+/// Bit-depth dispatch for HBD (10- or 12-bit) tuned KF full MD lambda.
+/// `bit_depth == 10` delegates to [`kf_full_lambda_bd10_tuned`] byte-identically.
+pub(crate) fn kf_full_lambda_hbd_tuned(
+    bit_depth: u8,
+    qindex: u8,
+    picture_qp: u32,
+    alt_lambda_factors: bool,
+    qdiff_vs_base: i32,
+    lambda_weight_override: Option<u32>,
+) -> u64 {
+    if bit_depth == 12 {
+        kf_full_lambda_bd12_tuned(
+            qindex,
+            picture_qp,
+            alt_lambda_factors,
+            qdiff_vs_base,
+            lambda_weight_override,
+        )
+    } else {
+        u64::from(kf_full_lambda_bd10_tuned(
+            qindex,
+            picture_qp,
+            alt_lambda_factors,
+            qdiff_vs_base,
+            lambda_weight_override,
+        ))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Depth-set cap + PD0-level detector
 // ---------------------------------------------------------------------------

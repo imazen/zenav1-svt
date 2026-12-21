@@ -22,11 +22,25 @@ pub fn fwd_txfm2d_dispatch(
     tx_size: TxSize,
     tx_type: TxType,
 ) -> bool {
+    fwd_txfm2d_dispatch_bd(input, output, stride, tx_size, tx_type, 8)
+}
+
+/// Bit-depth-aware [`fwd_txfm2d_dispatch`]: `bd <= 10` matches
+/// [`fwd_txfm2d_dispatch`] byte-identically; `bd == 12` bypasses 32-bit
+/// forward SIMD butterflies and runs scalar `i64`-butterfly `fwd_txfm2d_core`.
+pub fn fwd_txfm2d_dispatch_bd(
+    input: &[i16],
+    output: &mut [TranLow],
+    stride: usize,
+    tx_size: TxSize,
+    tx_type: TxType,
+    bd: u8,
+) -> bool {
     let (col_1d, row_1d) = tx_type_to_1d(tx_type);
     let (w, h) = tx_size_dims(tx_size);
     let (ud_flip, lr_flip) = flip_cfg(tx_type);
-    fwd_txfm2d_c_exact(
-        input, output, stride, w, h, col_1d, row_1d, ud_flip, lr_flip,
+    fwd_txfm2d_c_exact_bd(
+        input, output, stride, w, h, col_1d, row_1d, ud_flip, lr_flip, bd,
     )
 }
 

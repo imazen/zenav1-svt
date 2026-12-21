@@ -67,7 +67,7 @@ impl EncodePipeline<'_> {
         ssim_rdmult: Option<&crate::tune::SsimRdmult>,
         all_trees: &mut [crate::partition::PartitionTree],
     ) -> Result<(), whereat::prelude::At<EncodeError>> {
-        if bit_depth == 10 {
+        if matches!(bit_depth, 10 | 12) {
             // Match the directional edge filtering signaled in the sequence
             // header when rebuilding native predictors.
             let bd10_edge_filter = seq_tools.enable_intra_edge_filter;
@@ -213,15 +213,20 @@ impl EncodePipeline<'_> {
                 // chain with the KF base multiplier (3.3) — equal to
                 // `lambda_assign` here once `pcs->lambda_weight` is 0, which
                 // is every measured key-frame cell; keep the proven call.
-                let lambda_bd10 = u64::from(if is_key || coded_lossless {
-                    crate::pd0::kf_full_lambda_bd10(base_qindex, picture_qp as u32, preset)
+                let lambda_bd10 = if is_key || coded_lossless {
+                    crate::pd0::kf_full_lambda_hbd(
+                        bit_depth,
+                        base_qindex,
+                        picture_qp as u32,
+                        preset,
+                    )
                 } else {
                     // `ed_ctx->md_ctx->full_lambda_md[EB_10_BIT_MD]` — the
                     // `av1_lambda_assign_md` chain, NOT `pic_full_lambda`:
                     // coding_loop.c:436 hands the encode-pass quantizer the
                     // MD lambda, so `lambda_weight`/`lambda_mod_intra` DO
                     // apply (at q40 the weight is 150 → λ ×1.17).
-                    crate::pd0::inter_full_lambda_bd10(
+                    u64::from(crate::pd0::inter_full_lambda_bd10(
                         base_qindex,
                         md_lambda_base_update_type
                             .expect("an inter frame always has a picture decision"),
@@ -235,8 +240,8 @@ impl EncodePipeline<'_> {
                             tune == crate::tune::TUNE_IQ,
                             lw_bump,
                         ),
-                    )
-                });
+                    ))
+                };
                 // `ed_ctx->md_skip_blk` (coding_loop.c:387/464): C's encode
                 // pass force-zeroes every TU — luma AND chroma — when MD
                 // committed the block as skip. The chroma pass runs after the
@@ -276,7 +281,8 @@ impl EncodePipeline<'_> {
                                     full_8bit: 0,
                                     fast_8bit: 0,
                                     me_qdiff: qdiff,
-                                    full_10bit: crate::pd0::kf_full_lambda_bd10_tuned(
+                                    full_10bit: crate::pd0::kf_full_lambda_hbd_tuned(
+                                        bit_depth,
                                         sbq,
                                         picture_qp as u32,
                                         md_alt_lambda_factors,

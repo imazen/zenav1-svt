@@ -1816,10 +1816,11 @@ pub(super) fn residual_sad(
     sad
 }
 
-/// Pristine C `svt_aom_highbd_10_variance{W}x{H}_c` (svt_psnr.c).
+/// Pristine C `svt_aom_highbd_{10,12}_variance{W}x{H}_c` (svt_psnr.c).
 /// Normalize SSE and the signed residual sum separately, before subtracting.
 /// C's UV call order is prediction minus source; the signed rounding makes
 /// reversing those operands observably different for some residuals.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn residual_variance_hbd(
     src: &[u16],
     src_stride: usize,
@@ -1828,6 +1829,7 @@ pub(super) fn residual_variance_hbd(
     pred: &[u16],
     w: usize,
     h: usize,
+    bd: u8,
 ) -> u64 {
     let mut sum = 0i64;
     let mut sse = 0i64;
@@ -1838,8 +1840,17 @@ pub(super) fn residual_variance_hbd(
             sse += diff * diff;
         }
     }
-    let sum = (sum + 2) >> 2;
-    let sse = (sse + 8) >> 4;
+    let sh = u32::from(bd.saturating_sub(8));
+    let sum = if sh > 0 {
+        (sum + (1i64 << (sh - 1))) >> sh
+    } else {
+        sum
+    };
+    let sse = if sh > 0 {
+        (sse + (1i64 << (2 * sh - 1))) >> (2 * sh)
+    } else {
+        sse
+    };
     (sse - sum * sum / (w * h) as i64).max(0) as u64
 }
 

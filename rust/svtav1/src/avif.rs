@@ -619,13 +619,14 @@ impl AvifEncoder {
         self.speed.resolved_native_preset()
     }
 
-    /// Return the configured bit depth (`8` or `10` are encodable).
+    /// Return the configured bit depth (`8`, `10`, or `12` are encodable).
     pub const fn bit_depth(&self) -> u8 {
         self.bit_depth
     }
 
-    /// Set the bit depth. **8 and 10 are the only encodable depths**; every
-    /// other value is recorded verbatim here and refused as a typed
+    /// Set the bit depth. **8, 10, and 12 are the encodable depths** (12-bit
+    /// Profile 2 stills require [`EncodingPolicy::Zen`]); every other value is
+    /// recorded verbatim here and refused as a typed
     /// [`EncodeError::UnsupportedConfig`] when the encoder is validated or used.
     ///
     /// This deliberately does NOT coerce. It used to map every depth but
@@ -1098,7 +1099,7 @@ impl AvifEncoder {
         self.validate_configuration_for_input(width, height, StillInputFormat::Yuv444)?;
         if self.bit_depth != 8 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB for 10-bit 4:4:4",
+                "encode_yuv444 takes 8-bit &[u8] planes; use encode_planar with BitPacking::U10_LSB or BitPacking::U12_LSB for 10/12-bit 4:4:4",
             )));
         }
         let mut pipeline = self
@@ -1504,6 +1505,11 @@ impl AvifEncoder {
                     "SvtParity: C SVT refuses tune 5 (VMAF) on all-intra stills [enc_settings.c:656]",
                 )));
             }
+            if self.bit_depth == 12 {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "SvtParity: C SVT refuses 12-bit encoding at encoder init (enc_settings.c:513); select EncodingPolicy::Zen",
+                )));
+            }
         }
         if self.tune == SvtTune::Vmaf && self.bit_depth != 8 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -1559,9 +1565,14 @@ impl AvifEncoder {
         &self,
         hdr: &svtav1_encoder::hdr_mode::HdrForkConfig,
     ) -> Result<(), At<EncodeError>> {
-        if !matches!(self.bit_depth, 8 | 10) {
+        if !matches!(self.bit_depth, 8 | 10 | 12) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "bit depth must be 8 or 10 (C v4.3.1 rejects every other depth at encoder init)",
+                "bit depth must be 8, 10, or 12 (12-bit Profile 2 stills require EncodingPolicy::Zen; C v4.3.1 rejects depths outside 8/10)",
+            )));
+        }
+        if self.bit_depth == 12 && (self.film_grain.enabled() || hdr.noise_strength > 0) {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "12-bit Profile 2 stills do not support film grain or photon noise",
             )));
         }
         let defaults = svtav1_encoder::hdr_mode::HdrForkConfig::defaults_for(
@@ -1611,10 +1622,11 @@ impl AvifEncoder {
                     "SvtParity(Mainline431): Mainline C refuses 4:4:4; select Ratchet or EncodingPolicy::Zen",
                 )));
             }
-            if self.bit_depth == 10 && (self.reference != SvtReference::Ratchet || hdr.hbd_mds == 0)
+            if matches!(self.bit_depth, 10 | 12)
+                && (self.reference != SvtReference::Ratchet || hdr.hbd_mds == 0)
             {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                    "10-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0",
+                    "10/12-bit 4:4:4 stills require SvtReference::Ratchet with hbd_mds != 0",
                 )));
             }
             if self.bit_depth == 10

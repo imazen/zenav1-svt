@@ -209,7 +209,7 @@ pub(super) fn encode_coding_unit(
         // `hbd_md`) and nothing has dumped C's bd10 video tree, so
         // widening it blind would trade a green gate for a guess.
         let p9_fixed_partition = md_preset >= 9
-            && (bit_depth == 10
+            && (matches!(bit_depth, 10 | 12)
                 || !crate::depth_refine::NsqCfg::for_arm_with_coeff(
                     sc_arm,
                     md_preset,
@@ -1301,11 +1301,12 @@ pub(super) fn encode_coding_unit(
                             // uses λ=118640 for the same rate/distortion.
                             sb_md_full_lambda10
                         } else if bd10_full_rd {
-                            u64::from(crate::pd0::kf_full_lambda_bd10(
+                            crate::pd0::kf_full_lambda_hbd(
+                                bit_depth,
                                 base_qindex,
                                 cli_qp as u32,
                                 speed_config.preset,
-                            ))
+                            )
                         } else if bd10_mds3_bump {
                             refine_lambda10
                         } else {

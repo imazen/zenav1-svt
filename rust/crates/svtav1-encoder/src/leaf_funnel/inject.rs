@@ -348,8 +348,8 @@ pub(super) fn inject_candidates(
                         b.bd,
                     );
                     if use_variance {
-                        residual_variance_hbd(&b.u_src10, cw, 0, 0, &u_pred10, cw, chh)
-                            + residual_variance_hbd(&b.v_src10, cw, 0, 0, &v_pred10, cw, chh)
+                        residual_variance_hbd(&b.u_src10, cw, 0, 0, &u_pred10, cw, chh, b.bd)
+                            + residual_variance_hbd(&b.v_src10, cw, 0, 0, &v_pred10, cw, chh, b.bd)
                     } else {
                         residual_sad_hbd(&b.u_src10, cw, 0, 0, &u_pred10, cw, chh)
                             + residual_sad_hbd(&b.v_src10, cw, 0, 0, &v_pred10, cw, chh)
@@ -1190,7 +1190,7 @@ pub(super) fn inject_candidates(
                 } else if mds0_use_hadamard {
                     hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                 } else {
-                    residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
+                    residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h, frame.bit_depth)
                 };
                 // Ratchet `68530f3b9`: even the complex-HVS SSD arm shifts
                 // the distortion `<< 4` for the fast cost; only the stored
@@ -1239,7 +1239,7 @@ pub(super) fn inject_candidates(
                 &mds0_best_cost_per_class,
                 0,
             ) {
-                crate::port_md::lpd1_loop::MAX_MODE_COST
+                crate::port_md::lpd1_loop::max_mode_cost_for_bd(frame.bit_depth)
             } else {
                 fast_cost
             };
@@ -1531,7 +1531,7 @@ pub(super) fn inject_candidates(
                 } else if mds0_use_hadamard {
                     hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                 } else {
-                    residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
+                    residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h, frame.bit_depth)
                 }
             } else {
                 hadamard_satd(y_src, y_src_stride, y_src_off, &pred, w, h)
@@ -1689,7 +1689,7 @@ pub(super) fn inject_candidates(
                 &mds0_best_cost_per_class,
                 3,
             ) {
-                crate::port_md::lpd1_loop::MAX_MODE_COST
+                crate::port_md::lpd1_loop::max_mode_cost_for_bd(frame.bit_depth)
             } else {
                 rdcost(lam_p, flr + fcr, pal_dist)
             };
@@ -1900,11 +1900,12 @@ pub(super) fn inject_candidates(
                 // Under the MDS3 bump `hbd_md` is still 0 here (pre-bump) —
                 // `bd10_decide`, not `bd10_funnel`.
                 if bd10_decide {
-                    (u64::from(crate::pd0::kf_full_lambda_bd10(
+                    (crate::pd0::kf_full_lambda_hbd(
+                        frame.bit_depth,
                         frame.base_qindex,
                         frame.cli_qp,
                         frame.native_preset,
-                    )) >> crate::intrabc::RD_EPB_SHIFT)
+                    ) >> crate::intrabc::RD_EPB_SHIFT)
                         .max(1) as i32
                 } else {
                     ibc.error_per_bit
@@ -1978,7 +1979,7 @@ pub(super) fn inject_candidates(
                     } else if mds0_use_hadamard {
                         hadamard_satd_hbd(blk_y_src10, w, 0, &pred10, w, h)
                     } else {
-                        residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h)
+                        residual_variance_hbd(blk_y_src10, w, 0, 0, &pred10, w, h, frame.bit_depth)
                     }
                 } else if frame.mds0_ssd {
                     let mut sse: u64 = 0;
@@ -2020,7 +2021,7 @@ pub(super) fn inject_candidates(
                     &mds0_best_cost_per_class,
                     4,
                 ) {
-                    crate::port_md::lpd1_loop::MAX_MODE_COST
+                    crate::port_md::lpd1_loop::max_mode_cost_for_bd(frame.bit_depth)
                 } else {
                     rdcost(lam_i, flr, ibc_dist)
                 };
@@ -2343,7 +2344,7 @@ pub(super) fn inject_candidates(
                 } else if mds0_use_hadamard {
                     hadamard_satd_hbd(blk_y_src10, w, 0, &c.y_pred10, w, h)
                 } else {
-                    residual_variance_hbd(blk_y_src10, w, 0, 0, &c.y_pred10, w, h)
+                    residual_variance_hbd(blk_y_src10, w, 0, 0, &c.y_pred10, w, h, frame.bit_depth)
                 };
                 (
                     metric10,
@@ -2415,7 +2416,7 @@ pub(super) fn inject_candidates(
                 &mds0_best_cost_per_class,
                 c.cand_class,
             ) {
-                crate::port_md::lpd1_loop::MAX_MODE_COST
+                crate::port_md::lpd1_loop::max_mode_cost_for_bd(frame.bit_depth)
             } else {
                 rdcost(lam, charged, d)
             };

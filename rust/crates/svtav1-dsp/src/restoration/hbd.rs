@@ -91,8 +91,8 @@ pub fn compute_stats_hbd(
 /// `clip_pixel_highbd(_, bd)`.
 ///
 /// `get_conv_params_wiener(bd)` leaves round_0/round_1 at 3/11 for bd <= 10
-/// (`intbufrange = bd + 7 - 3 + 2` only exceeds 16 at bd12), so the shifts
-/// are the bd8 ones — asserted below.
+/// and rebalances to 5/9 at bd == 12 per AV1 spec §7.15.2 so the intermediate
+/// clamp limit `(1 << (bd + 1 + FILTER_BITS - round_0)) - 1` stays within u16.
 #[allow(clippy::too_many_arguments)]
 pub fn wiener_convolve_add_src_hbd(
     src: &[u16],
@@ -107,15 +107,20 @@ pub fn wiener_convolve_add_src_hbd(
     h: usize,
     bd: i32,
 ) {
+    let (round_0, round_1) = if bd == 12 {
+        (WIENER_ROUND0_BITS + 2, WIENER_ROUND1_BITS - 2)
+    } else {
+        (WIENER_ROUND0_BITS, WIENER_ROUND1_BITS)
+    };
     debug_assert!(
-        bd + FILTER_BITS - WIENER_ROUND0_BITS + 2 <= 16,
-        "get_conv_params_wiener would re-balance round_0/round_1 above bd10"
+        bd + FILTER_BITS - round_0 + 2 <= 16,
+        "wiener intermediate range must fit u16"
     );
     let ih = h + 6;
     let mut temp = alloc::vec![0u16; (ih + 1) * w.max(1)];
     let tstride = w;
 
-    let clamp_limit = (1i32 << (bd + 1 + FILTER_BITS - WIENER_ROUND0_BITS)) - 1;
+    let clamp_limit = (1i32 << (bd + 1 + FILTER_BITS - round_0)) - 1;
     for y in 0..ih {
         let row_base = (src_origin + y * src_stride) as isize - 3 * src_stride as isize;
         for x in 0..w {
@@ -127,8 +132,7 @@ pub fn wiener_convolve_add_src_hbd(
             for (k, &f) in hfilter.iter().enumerate() {
                 sum += px(k) * f as i32;
             }
-            temp[y * tstride + x] =
-                round_power_of_two(sum, WIENER_ROUND0_BITS).clamp(0, clamp_limit) as u16;
+            temp[y * tstride + x] = round_power_of_two(sum, round_0).clamp(0, clamp_limit) as u16;
         }
     }
 
@@ -137,12 +141,12 @@ pub fn wiener_convolve_add_src_hbd(
         for y in 0..h {
             let base = y * tstride + x;
             let center = temp[base + 3 * tstride] as i32;
-            let mut sum: i32 = (center << FILTER_BITS) - (1 << (bd + WIENER_ROUND1_BITS - 1));
+            let mut sum: i32 = (center << FILTER_BITS) - (1 << (bd + round_1 - 1));
             for (k, &f) in vfilter.iter().enumerate() {
                 sum += temp[base + k * tstride] as i32 * f as i32;
             }
             dst[dst_origin + y * dst_stride + x] =
-                round_power_of_two(sum, WIENER_ROUND1_BITS).clamp(0, pixel_max) as u16;
+                round_power_of_two(sum, round_1).clamp(0, pixel_max) as u16;
         }
     }
 }
