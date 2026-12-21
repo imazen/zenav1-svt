@@ -11,8 +11,11 @@
 //! strictly more seekable than the colour track it accompanies, so nothing a
 //! player can do is lost. Monochrome tracks inter-code on the same terms as
 //! colour since 2026-09-21 (`mono_inter_gate.sh`).
-use super::{AvifEncoder, EncodeError, buffer_error, mux_error};
+use super::{
+    AvifEncoder, ChromaSubsampling, EncodeError, StillInputFormat, buffer_error, mux_error,
+};
 use crate::At;
+use svtav1_types::chroma::ChromaFormat;
 use zenavif_serialize::{
     Av1CBox,
     animated::{AnimFrame, AnimatedImage},
@@ -272,9 +275,10 @@ pub struct AnimationTiming {
 
 /// One planar animation frame backed by a borrowed [`zenpixels::PlanarView`].
 ///
-/// Accepts monochrome (`[Y]`) or 4:2:0 (`[Y, Cb, Cr]`), optionally paired with
-/// a full-resolution `PlaneRole::Alpha` plane, at 8-bit (`U8` + `Full`) or
-/// 10-bit (`U16` + `U10_LSB`), with arbitrary per-plane strides.
+/// Accepts monochrome (`[Y]`), 4:2:0 or 4:4:4 (`[Y, Cb, Cr]`), or 4:4:4
+/// identity (`[R, G, B]`), optionally paired with a full-resolution
+/// `PlaneRole::Alpha` plane, at 8-bit (`U8` + `Full`) or 10-bit
+/// (`U16` + `U10_LSB`), with arbitrary per-plane strides.
 #[derive(Debug)]
 pub struct PlanarAnimationFrame<'a> {
     pub view: zenpixels::PlanarView<'a>,
@@ -625,7 +629,9 @@ impl AvifEncoder {
     }
 
     /// Encode an animated AVIF container from [`PlanarAnimationFrame`]s
-    /// (monochrome `[Y]` or 4:2:0 `[Y, Cb, Cr]`, with optional `PlaneRole::Alpha`).
+    /// (monochrome `[Y]`, 4:2:0 or 4:4:4 `[Y, Cb, Cr]`, or 4:4:4
+    /// identity `[R, G, B]`, with optional `PlaneRole::Alpha`).
+    /// 4:4:4 uses independent sync samples. Native 10-bit 4:4:4 requires Ratchet.
     ///
     /// Supports 8-bit (`U8` + `Full`) and 10-bit (`U16` + `U10_LSB`) planes
     /// with arbitrary per-plane strides across all planes, including alpha.
@@ -659,38 +665,57 @@ impl AvifEncoder {
         let encode_alpha = raw_alpha && first_alpha != Some(AlphaMode::Opaque);
         self.validate_animation_common(width, height, &durations, encode_alpha, options)?;
 
-        let first_planes = frames[0].view.planes();
-        let expected_color_count = first_planes.len() - usize::from(raw_alpha);
-        let chroma_420 = match expected_color_count {
-            1 if frames[0].view.plane_by_role(PlaneRole::Y).is_some() => false,
-            3 if frames[0].view.plane_by_role(PlaneRole::Y).is_some()
-                && frames[0].view.plane_by_role(PlaneRole::Cb).is_some()
-                && frames[0].view.plane_by_role(PlaneRole::Cr).is_some() =>
-            {
-                true
-            }
-            _ => {
-                return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                    "encode_animation_planar accepts monochrome [Y] or 4:2:0 [Y, Cb, Cr] (+ optional Alpha)",
-                )));
-            }
+        let first = &frames[0].view;
+        let expected_color_count = first.planes().len() - usize::from(raw_alpha);
+        let color_roles: &[PlaneRole] = if expected_color_count == 1
+            && first.plane_by_role(PlaneRole::Y).is_some()
+        {
+            &[PlaneRole::Y]
+        } else if expected_color_count == 3
+            && first.plane_by_role(PlaneRole::Y).is_some()
+            && first.plane_by_role(PlaneRole::Cb).is_some()
+            && first.plane_by_role(PlaneRole::Cr).is_some()
+        {
+            &[PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr]
+        } else if expected_color_count == 3
+            && first.plane_by_role(PlaneRole::R).is_some()
+            && first.plane_by_role(PlaneRole::G).is_some()
+            && first.plane_by_role(PlaneRole::B).is_some()
+        {
+            &[PlaneRole::R, PlaneRole::G, PlaneRole::B]
+        } else {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "encode_animation_planar accepts [Y], [Y, Cb, Cr], or identity [R, G, B] with optional Alpha",
+            )));
         };
-
-        let keyframes = self.animation_keyframes(options);
-        self.validate_animation_input(chroma_420, keyframes)?;
+        let input_format = match (expected_color_count, self.chroma_subsampling) {
+            (1, _) => StillInputFormat::Monochrome,
+            (_, ChromaSubsampling::Yuv420) => StillInputFormat::Yuv420,
+            (_, ChromaSubsampling::Yuv444) => StillInputFormat::Yuv444,
+        };
+        let chroma_420 = input_format == StillInputFormat::Yuv420;
+        let keyframes = if input_format == StillInputFormat::Yuv444 {
+            Keyframes::EveryFrame
+        } else {
+            self.animation_keyframes(options)
+        };
+        self.validate_animation_input(input_format, keyframes)?;
         let chroma_sample_position = if chroma_420 {
-            svtav1_encoder::pipeline::av1_chroma_sample_position(frames[0].view.chroma_siting())
+            svtav1_encoder::pipeline::av1_chroma_sample_position(first.chroma_siting())
                 .map_err(|why| whereat::at!(EncodeError::UnsupportedConfig(why)))?
         } else {
             0
         };
 
-        let effective_cicp = self.effective_cicp_for_planar(&frames[0].view);
-        if effective_cicp.matrix_coefficients == 0 {
+        let effective_cicp = self.effective_cicp_for_planar(first);
+        if color_roles[0] == PlaneRole::R
+            && (input_format != StillInputFormat::Yuv444 || effective_cicp.matrix_coefficients != 0)
+        {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "Identity matrix_coefficients == 0 (including Cicp::SRGB) is unsupported on monochrome/4:2:0 AVIF animations",
+                "planar RGB animation requires 4:4:4 and CICP matrix_coefficients == 0 (Identity/RGB)",
             )));
         }
+        self.validate_color(input_format, effective_cicp)?;
 
         if raw_alpha {
             match (first_alpha, options.premultiplied_alpha) {
@@ -741,39 +766,26 @@ impl AvifEncoder {
                 }));
             }
             let color_count = v.planes().len() - usize::from(frame_has_alpha);
-            let is_420 = v.plane_by_role(PlaneRole::Cb).is_some()
-                && v.plane_by_role(PlaneRole::Cr).is_some()
-                && v.plane_by_role(PlaneRole::Y).is_some();
-            if color_count != expected_color_count || is_420 != chroma_420 {
+            if color_count != expected_color_count
+                || color_roles
+                    .iter()
+                    .any(|&role| v.plane_by_role(role).is_none())
+            {
                 return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                    "all animation frames must use the same monochrome or 4:2:0 layout",
+                    "all animation frames must use the same color plane roles",
                 )));
             }
             for p in v.planes() {
                 let role = p.format().role();
-                let allowed_role = match role {
-                    PlaneRole::Y => true,
-                    PlaneRole::Cb | PlaneRole::Cr => {
-                        if p.format().subsampling_divisors() != (2, 2) {
-                            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                                "animated AVIF color tracks accept 4:2:0 or monochrome only",
-                            )));
-                        }
-                        true
-                    }
-                    PlaneRole::Alpha => {
-                        if p.format().subsampling_divisors() != (1, 1) {
-                            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                                "animation alpha plane must be full-resolution (1, 1)",
-                            )));
-                        }
-                        true
-                    }
-                    _ => false,
-                };
-                if !allowed_role {
+                let expected_divisors =
+                    if chroma_420 && matches!(role, PlaneRole::Cb | PlaneRole::Cr) {
+                        (2, 2)
+                    } else {
+                        (1, 1)
+                    };
+                if p.format().subsampling_divisors() != expected_divisors {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                        "animation frame carries an unsupported plane role",
+                        "animation plane subsampling must match the configured color layout and alpha must be full-resolution",
                     )));
                 }
                 let sample = p.format().sample();
@@ -808,7 +820,7 @@ impl AvifEncoder {
                 height,
                 timing,
                 &durations,
-                chroma_420,
+                input_format,
                 chroma_sample_position,
                 keyframes,
             );
@@ -816,24 +828,15 @@ impl AvifEncoder {
             let mut alphas = Vec::with_capacity(if encode_alpha { frames.len() } else { 0 });
             for frame in frames {
                 let v = &frame.view;
-                let color_view = if chroma_420 {
-                    zenpixels::PlanarView::new(
-                        width,
-                        height,
-                        &[
-                            v.plane_by_role(PlaneRole::Y).unwrap(),
-                            v.plane_by_role(PlaneRole::Cb).unwrap(),
-                            v.plane_by_role(PlaneRole::Cr).unwrap(),
-                        ],
-                    )
-                } else {
-                    zenpixels::PlanarView::new(
-                        width,
-                        height,
-                        &[v.plane_by_role(PlaneRole::Y).unwrap()],
-                    )
+                let mut planes = [v.planes()[0]; 3];
+                for (plane, &role) in planes.iter_mut().zip(color_roles) {
+                    *plane = v
+                        .plane_by_role(role)
+                        .expect("color plane presence validated");
                 }
-                .map_err(buffer_error)?;
+                let color_view =
+                    zenpixels::PlanarView::new(width, height, &planes[..color_roles.len()])
+                        .map_err(buffer_error)?;
 
                 colors.push(
                     color
@@ -867,7 +870,7 @@ impl AvifEncoder {
                 timing,
                 &durations,
                 options,
-                chroma_420,
+                input_format,
                 encode_alpha,
                 keyframes,
                 color.chroma_sample_position,
@@ -880,7 +883,7 @@ impl AvifEncoder {
 
         match encode_with_keyframes(keyframes) {
             Err(error)
-                if !chroma_420
+                if input_format == StillInputFormat::Monochrome
                     && matches!(error.error(), EncodeError::UnsupportedConfig(why) if is_mono_inter_refusal(why))
                     && keyframes != Keyframes::EveryFrame =>
             {
@@ -892,13 +895,10 @@ impl AvifEncoder {
 
     fn validate_animation_input(
         &self,
-        chroma_420: bool,
+        input_format: StillInputFormat,
         keyframes: Keyframes,
     ) -> Result<(), At<EncodeError>> {
-        self.validate_input_format(
-            animation_input_format(chroma_420),
-            keyframes.intra_period() == 1,
-        )
+        self.validate_input_format(input_format, keyframes.intra_period() == 1)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -910,11 +910,6 @@ impl AvifEncoder {
         has_alpha: bool,
         options: &AnimationOptions,
     ) -> Result<(), At<EncodeError>> {
-        if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
-            return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
-            )));
-        }
         self.validate_configuration()?;
         if width == 0 || height == 0 || width > 65535 || height > 65535 {
             return Err(whereat::at!(EncodeError::InvalidDimensions {
@@ -1001,22 +996,31 @@ impl AvifEncoder {
         height: u32,
         timing: AnimationTiming,
         durations: &[u32],
-        chroma_420: bool,
+        input_format: StillInputFormat,
         chroma_sample_position: u8,
         keyframes: Keyframes,
     ) -> (
         svtav1_encoder::pipeline::EncodePipeline<'static>,
         svtav1_encoder::pipeline::EncodePipeline<'static>,
     ) {
+        let chroma_format = match input_format {
+            StillInputFormat::Monochrome => None,
+            StillInputFormat::Yuv420 => Some(ChromaFormat::Yuv420),
+            StillInputFormat::Yuv444 => Some(ChromaFormat::Yuv444),
+        };
         let mut color = self
             .build_pipeline_gop(width, height, keyframes.intra_period())
-            .with_chroma_420(chroma_420)
+            .with_chroma_format(chroma_format)
             .with_chroma_sample_position(chroma_sample_position)
             .with_image_sequence();
-        // Alpha values are full-range coverage, without color grain or HDR metadata.
+        // Alpha values are full-range monochrome coverage, without color
+        // matrix/primaries/transfer tags, grain, or HDR metadata.
         let mut alpha_settings = self.clone();
         alpha_settings.film_grain = Default::default();
         alpha_settings.clear_metadata();
+        alpha_settings.color_primaries = 2;
+        alpha_settings.transfer_characteristics = 2;
+        alpha_settings.matrix_coefficients = 2;
         alpha_settings.full_range = true;
         alpha_settings.enhancements = Default::default();
         if alpha_settings.tune == super::SvtTune::Vmaf {
@@ -1044,7 +1048,7 @@ impl AvifEncoder {
         timing: AnimationTiming,
         durations: &[u32],
         options: &AnimationOptions,
-        chroma_420: bool,
+        input_format: StillInputFormat,
         has_alpha: bool,
         keyframes: Keyframes,
         chroma_sample_position: u8,
@@ -1061,7 +1065,11 @@ impl AvifEncoder {
         };
         let mut cfg = Av1CBox::default();
         cfg.high_bitdepth = self.bit_depth > 8;
-        cfg.monochrome = !chroma_420;
+        cfg.monochrome = input_format == StillInputFormat::Monochrome;
+        let high_profile = input_format == StillInputFormat::Yuv444;
+        cfg.seq_profile = u8::from(high_profile);
+        cfg.chroma_subsampling_x = !high_profile;
+        cfg.chroma_subsampling_y = !high_profile;
         cfg.chroma_sample_position = chroma_sample_position;
         cfg.seq_level_idx_0 =
             svtav1_encoder::entropy::obu::compute_seq_level_idx(width, height, color_fps);
@@ -1155,7 +1163,7 @@ impl AvifEncoder {
     ) -> Result<Vec<u8>, At<EncodeError>> {
         if self.chroma_subsampling == super::ChromaSubsampling::Yuv444 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "4:4:4 is supported by the still facade only; animation accepts 4:2:0 planes",
+                "4:4:4 animation requires encode_animation_planar",
             )));
         }
         if self.bit_depth != T::BIT_DEPTH {
@@ -1197,8 +1205,9 @@ impl AvifEncoder {
         self.validate_animation_common(width, height, &durations, has_alpha, options)?;
 
         let keyframes = self.animation_keyframes(options);
-        self.validate_animation_input(chroma_420, keyframes)?;
-        self.validate_color(animation_input_format(chroma_420), self.cicp())?;
+        let input_format = animation_input_format(chroma_420);
+        self.validate_animation_input(input_format, keyframes)?;
+        self.validate_color(input_format, self.cicp())?;
 
         let n = width as usize * height as usize;
         let cn = if chroma_420 {
@@ -1241,8 +1250,15 @@ impl AvifEncoder {
                 }));
             }
         }
-        let (mut color, mut alpha) = self
-            .build_animation_pipelines(width, height, timing, &durations, chroma_420, 0, keyframes);
+        let (mut color, mut alpha) = self.build_animation_pipelines(
+            width,
+            height,
+            timing,
+            &durations,
+            input_format,
+            0,
+            keyframes,
+        );
         let mut colors = Vec::with_capacity(frames.len());
         let mut alphas = Vec::with_capacity(frames.len());
         for frame in frames {
@@ -1261,7 +1277,7 @@ impl AvifEncoder {
             timing,
             &durations,
             options,
-            chroma_420,
+            input_format,
             has_alpha,
             keyframes,
             color.chroma_sample_position,
