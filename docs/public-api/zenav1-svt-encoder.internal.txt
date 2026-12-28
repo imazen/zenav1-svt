@@ -10,25 +10,25 @@
 ## summary
 #
 #   pub modules                                30
-#   pub types (struct/enum/trait/alias)       134
-#   pub consts/statics                        360
-#   free functions                            359
-#   inherent methods                          469
-#   struct fields                             887
+#   pub types (struct/enum/trait/alias)       137
+#   pub consts/statics                        362
+#   free functions                            364
+#   inherent methods                          476
+#   struct fields                             895
 #   enum variants                              51
 #   re-exports                                 28
-#   trait roster entries (type × trait)       529
-#   auto-trait-complete types                 122
+#   trait roster entries (type × trait)       790
+#   auto-trait-complete types                 123
 #   auto-trait exceptions                       7
 #
 # per-module pub lines:
 #   (root)                           13
-#   svtav1_encoder                 2300
+#   svtav1_encoder                 2325
 #   u16                               2
 #   u8                                2
 #   zenpixels                         1
 
-## items (2299 lines)
+## items (2320 lines)
 
 #[repr(i32)] pub enum svtav1_encoder::entropy::mv_coding::MvSubpelPrecision
 #[repr(i32)] pub enum svtav1_encoder::port_picstruct::FrameUpdateType
@@ -47,7 +47,9 @@ pub const fn svtav1_encoder::entropy::coeff_c::txsize_entropy_ctx(usize) -> usiz
 pub const fn svtav1_encoder::entropy::context::is_directional_mode(u8) -> bool
 pub const fn svtav1_encoder::port_picstruct::FrameUpdateType::as_i32(self) -> i32
 pub const svtav1_encoder::bd10::FAST_LAMBDA_BD10_MULT: u64
+pub const svtav1_encoder::bd10::FAST_LAMBDA_BD12_MULT: u64
 pub const svtav1_encoder::bd10::FULL_LAMBDA_BD10_MULT: u64
+pub const svtav1_encoder::bd10::FULL_LAMBDA_BD12_MULT: u64
 pub const svtav1_encoder::entropy::cdf::CDF_INIT_TOP: u16
 pub const svtav1_encoder::entropy::cdf::CDF_PROB_BITS: u32
 pub const svtav1_encoder::entropy::cdf::CDF_PROB_TOP: u16
@@ -301,12 +303,21 @@ pub enum svtav1_encoder::port_preanalysis::PreProcessingArm
 pub enum svtav1_encoder::quant::CoeffLvl
 pub enum svtav1_encoder::sc_detect::ScArm
 pub fn svtav1_encoder::bd10::ac_qlookup_10(u8) -> i16
+pub fn svtav1_encoder::bd10::ac_qlookup_12(u8) -> i16
 pub fn svtav1_encoder::bd10::allintra_hbd_md(u8, i8) -> u8
 pub fn svtav1_encoder::bd10::clip_pixel_highbd(i32, u8) -> u16
 pub fn svtav1_encoder::bd10::dc_qlookup_10(u8) -> i16
+pub fn svtav1_encoder::bd10::dc_qlookup_12(u8) -> i16
 pub fn svtav1_encoder::bd10::inv_txfm_range_max(u8) -> i32
 pub fn svtav1_encoder::bd10::msb_truncate_plane(&[u16], &mut [u8])
+pub fn svtav1_encoder::bd10::msb_truncate_plane_bd(&[u16], &mut [u8], u8)
 pub fn svtav1_encoder::bd10::qzbin_factor(u8, i32, u8) -> i32
+pub fn svtav1_encoder::cdef::CdefFbPrep::apply_8(&mut self, &[u8], &[u8], &[u8], &mut [u8], &mut [u8], &mut [u8], usize, usize, bool, u8, u8, u8)
+pub fn svtav1_encoder::cdef::CdefFbPrep::apply_hbd(&mut self, &[u16], &[u16], &[u16], &mut [u16], &mut [u16], &mut [u16], usize, usize, bool, u8, u8, u8, u8)
+pub fn svtav1_encoder::cdef::CdefFbPrep::default() -> Self
+pub fn svtav1_encoder::cdef::CdefFbPrep::new() -> Self
+pub fn svtav1_encoder::cdef::CdefFbPrep::prepare_8(&mut self, &[u8], usize, usize, &svtav1_encoder::deblock::DeblockGeom, usize, usize) -> bool
+pub fn svtav1_encoder::cdef::CdefFbPrep::prepare_hbd(&mut self, &[u16], usize, usize, &svtav1_encoder::deblock::DeblockGeom, u8, usize, usize) -> bool
 pub fn svtav1_encoder::cdef::CdefFrameParams::any(&self, bool) -> bool
 pub fn svtav1_encoder::cdef::CdefFrameParams::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::cdef::CdefFrameParams::clone(&self) -> Self
@@ -329,8 +340,8 @@ pub fn svtav1_encoder::cdef::CdefStats::default() -> Self
 pub fn svtav1_encoder::cdef::CdefStats::eq(&self, &Self) -> bool
 pub fn svtav1_encoder::cdef::CdefStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn svtav1_encoder::cdef::allintra_preset_uses_cdef_search(i8) -> bool
-pub fn svtav1_encoder::cdef::apply_cdef_frame(&mut [u8], &mut [u8], &mut [u8], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, &svtav1_encoder::cdef::CdefPick) -> svtav1_encoder::cdef::CdefStats
-pub fn svtav1_encoder::cdef::apply_cdef_frame_hbd(&mut [u16], &mut [u16], &mut [u16], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, &svtav1_encoder::cdef::CdefPick, u8)
+pub fn svtav1_encoder::cdef::apply_cdef_frame(&mut [u8], &mut [u8], &mut [u8], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, &svtav1_encoder::cdef::CdefPick) -> svtav1_encoder::cdef::CdefStats [also: svtav1_encoder::pipeline]
+pub fn svtav1_encoder::cdef::apply_cdef_frame_hbd(&mut [u16], &mut [u16], &mut [u16], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, &svtav1_encoder::cdef::CdefPick, u8) [also: svtav1_encoder::pipeline]
 pub fn svtav1_encoder::cdef::cdef_search_cfg_from_ctrls(&svtav1_encoder::port_enc_mode_config::cdef_search::CdefSearchControls, u16) -> svtav1_encoder::cdef::CdefSearchCfg
 pub fn svtav1_encoder::cdef::cdef_search_still(&svtav1_encoder::cdef::CdefSearchCfg, &[u8], &[u8], &[u8], &[u8], &[u8], &[u8], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, u8) -> svtav1_types::error::EncodeResult<svtav1_encoder::cdef::CdefSearchPick>
 pub fn svtav1_encoder::cdef::cdef_search_still_hbd(&svtav1_encoder::cdef::CdefSearchCfg, &[u16], &[u16], &[u16], &[u16], &[u16], &[u16], usize, usize, bool, &svtav1_encoder::deblock::DeblockGeom, u8, u8) -> svtav1_types::error::EncodeResult<svtav1_encoder::cdef::CdefSearchPick>
@@ -727,6 +738,7 @@ pub fn svtav1_encoder::partition::partition_search_frame_edges(&[u8], usize, &mu
 pub fn svtav1_encoder::partition::partition_search_with_config(&[u8], usize, &mut [u8], usize, usize, usize, u8, u64, u32, &svtav1_encoder::partition::PartitionSearchConfig, usize, usize, core::option::Option<&svtav1_encoder::partition::RefFrameCtx<'_>>) -> svtav1_encoder::partition::PartitionResult
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_color_description(self, svtav1_encoder::entropy::obu::ColorDescription) -> Self
 pub fn svtav1_encoder::pipeline::OwnedMetadata::assert_fields_are_eq(&self)
+pub fn svtav1_encoder::pipeline::PostFilterRdoRefiner::refine_cdef(&mut self, &svtav1_encoder::pipeline::CdefRefineCtx<'_>, &mut svtav1_encoder::cdef::CdefPick) -> svtav1_types::error::EncodeResult<()>
 pub fn svtav1_encoder::port_picstruct::Av1RpsNode::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::port_picstruct::Av1RpsNode::clone(&self) -> Self
 pub fn svtav1_encoder::port_picstruct::Av1RpsNode::default() -> Self
@@ -1074,7 +1086,7 @@ pub fn svtav1_encoder::quant::quantize_inv_quantize_still(&svtav1_encoder::quant
 pub fn svtav1_encoder::quant::rdoq_cutoffs(u8) -> (u32, u32)
 pub fn svtav1_encoder::quant::rdoq_level_allintra(i8, svtav1_encoder::quant::CoeffLvl) -> u8
 pub fn svtav1_encoder::quant::rdoq_rdmult(u32, usize) -> i64
-pub fn svtav1_encoder::quant::rdoq_rdmult_full(u32, usize, i8, bool, bool, bool, bool) -> i64
+pub fn svtav1_encoder::quant::rdoq_rdmult_full(u64, usize, i8, bool, bool, bool, bool) -> i64
 pub fn svtav1_encoder::quant::rdoq_rdmult_sharp(u32, usize, i8, bool) -> i64
 pub fn svtav1_encoder::rate_control::R0Flags::assert_fields_are_eq(&self)
 pub fn svtav1_encoder::sc_detect::ScAaCounts::assert_fields_are_eq(&self)
@@ -1246,8 +1258,9 @@ pub static svtav1_encoder::entropy::default_coef_cdfs::SKIP_CDF_1: [[svtav1_enco
 pub static svtav1_encoder::entropy::default_coef_cdfs::SKIP_CDF_2: [[svtav1_encoder::entropy::cdf::AomCdfProb; 3]; 65]
 pub static svtav1_encoder::entropy::default_coef_cdfs::SKIP_CDF_3: [[svtav1_encoder::entropy::cdf::AomCdfProb; 3]; 65]
 pub static svtav1_encoder::entropy::scan_tables::TX_TYPE_TO_SCAN_INDEX: [u8; 16]
+pub struct svtav1_encoder::cdef::CdefFbPrep [also: svtav1_encoder::pipeline]
 pub struct svtav1_encoder::cdef::CdefFrameParams
-pub struct svtav1_encoder::cdef::CdefPick
+pub struct svtav1_encoder::cdef::CdefPick [also: svtav1_encoder::pipeline]
 pub struct svtav1_encoder::cdef::CdefSearchCfg
 pub struct svtav1_encoder::cdef::CdefStats
 pub struct svtav1_encoder::chroma_q::ChromaQDeltas
@@ -1435,7 +1448,7 @@ pub svtav1_encoder::entropy::coeff_c::CoeffFc::intra_ext_tx_cdf: [[svtav1_encode
 pub svtav1_encoder::entropy::coeff_c::CoeffFc::md_side_ibc_txt_update: bool
 pub svtav1_encoder::entropy::coeff_c::CoeffFc::md_side_lossless_txt_update: bool
 pub svtav1_encoder::entropy::coeff_c::CoeffFc::txb_skip_cdf: [[svtav1_encoder::entropy::cdf::AomCdfProb; 3]; 65]
-pub svtav1_encoder::entropy::coeff_c::TxbScratch::cached_level: [i16; 1024]
+pub svtav1_encoder::entropy::coeff_c::TxbScratch::cached_level: [i32; 1024]
 pub svtav1_encoder::entropy::coeff_c::TxbScratch::cached_sign: [u8; 1024]
 pub svtav1_encoder::entropy::coeff_c::TxbScratch::ctx: [i8; 1024]
 pub svtav1_encoder::entropy::coeff_c::TxbScratch::levels: [u8; 1456]
@@ -1784,11 +1797,19 @@ pub svtav1_encoder::partition::RefFrameCtx::stride: usize
 pub svtav1_encoder::partition::RefFrameCtx::uv_padded: core::option::Option<&'a (svtav1_encoder::picture::PaddedPlaneT<u8>, svtav1_encoder::picture::PaddedPlaneT<u8>)>
 pub svtav1_encoder::partition::RefFrameCtx::y_padded: core::option::Option<&'a svtav1_encoder::picture::PaddedPlaneT<u8>>
 pub svtav1_encoder::partition::RefFrameCtx::y_plane: &'a [u8]
+pub svtav1_encoder::pipeline::CdefPick::bits: u8
+pub svtav1_encoder::pipeline::CdefPick::damping: u8
+pub svtav1_encoder::pipeline::CdefPick::fb_idx: alloc::vec::Vec<u8>
+pub svtav1_encoder::pipeline::CdefPick::nhfb: usize
+pub svtav1_encoder::pipeline::CdefPick::strengths: alloc::vec::Vec<(u8, u8)>
+pub svtav1_encoder::pipeline::CdefRefineCtx::color_description: svtav1_encoder::entropy::obu::ColorDescription
+pub svtav1_encoder::pipeline::CdefRefineCtx::deblock_geom: &'a svtav1_encoder::deblock::DeblockGeom
 pub svtav1_encoder::pipeline::EncodePipeline::chroma_q_override: core::option::Option<crate::chroma_q::ChromaQOverride>
 pub svtav1_encoder::pipeline::EncodePipeline::chroma_q_override: core::option::Option<svtav1_encoder::chroma_q::ChromaQOverride>
 pub svtav1_encoder::pipeline::EncodePipeline::color_description: svtav1_encoder::entropy::obu::ColorDescription
 pub svtav1_encoder::pipeline::EncodePipeline::last_cdef_signaled: core::option::Option<svtav1_encoder::cdef::CdefFrameParams>
 pub svtav1_encoder::pipeline::EncodePipeline::last_cdef_stats: svtav1_encoder::cdef::CdefStats
+pub svtav1_encoder::pipeline::LrRefineCtx::color_description: svtav1_encoder::entropy::obu::ColorDescription
 pub svtav1_encoder::port_picstruct::Av1RpsNode::ref_dpb_index: [u8; 7]
 pub svtav1_encoder::port_picstruct::Av1RpsNode::ref_poc_array: [u64; 7]
 pub svtav1_encoder::port_picstruct::Av1RpsNode::refresh_frame_mask: u8
@@ -2330,125 +2351,147 @@ pub use svtav1_encoder::port_picstruct::SliceType
 pub use svtav1_encoder::port_picstruct::divide_and_round
 pub use svtav1_encoder::port_tpl::rdcost_tpl
 
-## trait impls (122 types)
+## trait impls (144 types)
 
-svtav1_encoder::cdef::CdefFrameParams: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::cdef::CdefPick: Clone, Debug, Eq, PartialEq
-svtav1_encoder::cdef::CdefStats: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::chroma_q::ChromaQDeltas: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::chroma_q::ChromaQOverride: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::deblock::LfLevels: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::encode_loop::EncodeBlockResult: Clone, Debug
+svtav1_encoder::cdef::CdefFbPrep: Default, Forget, Move
+svtav1_encoder::cdef::CdefFrameParams: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::cdef::CdefPick: Clone, Debug, Eq, Forget, Move, PartialEq
+svtav1_encoder::cdef::CdefSearchCfg: Forget, Move
+svtav1_encoder::cdef::CdefSearchPick: Forget, Move
+svtav1_encoder::cdef::CdefStats: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::chroma_q::ChromaQDeltas: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::chroma_q::ChromaQOverride: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::deblock::DeblockGeom: Forget, Move
+svtav1_encoder::deblock::DlfSearchInput<'a, P>: Forget, Move
+svtav1_encoder::deblock::LfLevels: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::encode_loop::EncodeBlockResult: Clone, Debug, Forget, Move
 svtav1_encoder::enhancements::ZenEnhancement: TrivialClone
 svtav1_encoder::enhancements::ZenEnhancements: TrivialClone
-svtav1_encoder::entropy::coeff::CdfCoefCtx: Clone
-svtav1_encoder::entropy::coeff::CoeffContext: Clone, Debug, Default
-svtav1_encoder::entropy::coeff_c::CoeffFc: Clone
-svtav1_encoder::entropy::context::FrameContext: Clone
-svtav1_encoder::entropy::context::SegIdPosition: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::context::SegmentationMap: Clone, Debug
-svtav1_encoder::entropy::mv_coding::MvJointType: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::mv_coding::MvSubpelPrecision: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::mv_coding::NmvComponent: Clone, Debug, Default
-svtav1_encoder::entropy::mv_coding::NmvContext: Clone, Debug, Default
-svtav1_encoder::entropy::obu::BitWriter: Default
-svtav1_encoder::entropy::obu::ChromaQSignal: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::obu::ColorDescription: Clone, Copy, Debug, Default, Eq, From<zenpixels::cicp::Cicp>, PartialEq, TrivialClone
-svtav1_encoder::entropy::obu::FilmGrainParams: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::entropy::obu::InterSignal: Clone, Debug, Default
-svtav1_encoder::entropy::obu::LrSignal: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::entropy::obu::ScSignal: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::entropy::obu::SeqTools: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::obu::SuperresParams: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::obu::TileGrid: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::entropy::range_coder::OdEcEnc: Debug
-svtav1_encoder::entropy::tile::TileBounds: Clone, Debug
-svtav1_encoder::entropy::tile::TileConfig: Clone, Debug
-svtav1_encoder::entropy::tile::TileData: Debug
+svtav1_encoder::entropy::coeff::CdfCoefCtx: Clone, Forget, Move
+svtav1_encoder::entropy::coeff::CoeffContext: Clone, Debug, Default, Forget, Move
+svtav1_encoder::entropy::coeff_c::CoeffFc: Clone, Forget, Move
+svtav1_encoder::entropy::coeff_c::TxbScratch: Forget, Move
+svtav1_encoder::entropy::context::FrameContext: Clone, Forget, Move
+svtav1_encoder::entropy::context::SegIdPosition: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::context::SegmentationMap: Clone, Debug, Forget, Move
+svtav1_encoder::entropy::mv_coding::MvJointType: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::mv_coding::MvSubpelPrecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::mv_coding::NmvComponent: Clone, Debug, Default, Forget, Move
+svtav1_encoder::entropy::mv_coding::NmvContext: Clone, Debug, Default, Forget, Move
+svtav1_encoder::entropy::obu::BitWriter: Default, Forget, Move
+svtav1_encoder::entropy::obu::CdefSignal: Forget, Move
+svtav1_encoder::entropy::obu::ChromaQSignal: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::obu::ColorDescription: Clone, Copy, Debug, Default, Eq, Forget, From<zenpixels::cicp::Cicp>, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::obu::FilmGrainParams: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::entropy::obu::InterSignal: Clone, Debug, Default, Forget, Move
+svtav1_encoder::entropy::obu::LrSignal: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::entropy::obu::ScSignal: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::entropy::obu::SeqTools: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::obu::SuperresParams: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::obu::TileGrid: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::entropy::range_coder::OdEcEnc: Debug, Forget, Move
+svtav1_encoder::entropy::tile::TileBounds: Clone, Debug, Forget, Move
+svtav1_encoder::entropy::tile::TileConfig: Clone, Debug, Forget, Move
+svtav1_encoder::entropy::tile::TileData: Debug, Forget, Move
+svtav1_encoder::entropy::writer::AomWriter: Forget, Move
 svtav1_encoder::fork_config::ForkConfig: TrivialClone
 svtav1_encoder::hdr_mode::SvtHdrMode: TrivialClone
-svtav1_encoder::inter_mvp::DrlMvPred: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::inter_mvp::InterMvpEnv<'a>: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::inter_mvp::InterMvpStack: Clone, Debug, Default
-svtav1_encoder::inter_mvp::MvRef: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::inter_mvp::OrderHintInfo: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::inter_mvp::TplMvRef: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::mode_decision::MdCandidate: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::motion_est::MeResult: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::motion_est::MeSearchParams: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::partition::BlockDecision: Clone, Debug, Default
-svtav1_encoder::partition::InterDecision: Clone, Debug
-svtav1_encoder::partition::InterMdEnv: Clone
-svtav1_encoder::partition::PartitionResult: Clone, Debug
-svtav1_encoder::partition::PartitionSearchConfig: Clone, Debug
-svtav1_encoder::partition::PartitionTree: Clone, Debug
-svtav1_encoder::partition::RefFrameCtx<'a>: Clone, Copy, TrivialClone
+svtav1_encoder::inter_mvp::DrlMvPred: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::inter_mvp::InterMvpEnv<'a>: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::inter_mvp::InterMvpStack: Clone, Debug, Default, Forget, Move
+svtav1_encoder::inter_mvp::MotionFieldRefs<'a>: Forget, Move
+svtav1_encoder::inter_mvp::MvRef: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::inter_mvp::OrderHintInfo: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::inter_mvp::RefMotionField<'a>: Forget, Move
+svtav1_encoder::inter_mvp::TplMvRef: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::leaf_funnel::IbcFrameState: Forget, Move
+svtav1_encoder::leaf_funnel::LeafChoice: Forget, Move
+svtav1_encoder::mode_decision::MdCandidate: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::motion_est::MeResult: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::motion_est::MeSearchParams: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::partition::BlockDecision: Clone, Debug, Default, Forget, Move
+svtav1_encoder::partition::InterDecision: Clone, Debug, Forget, Move
+svtav1_encoder::partition::InterMdEnv: Clone, Forget, Move
+svtav1_encoder::partition::PartitionResult: Clone, Debug, Forget, Move
+svtav1_encoder::partition::PartitionSearchConfig: Clone, Debug, Forget, Move
+svtav1_encoder::partition::PartitionTree: Clone, Debug, Forget, Move
+svtav1_encoder::partition::RefFrameCtx<'a>: Clone, Copy, Forget, Move, TrivialClone
 svtav1_encoder::pipeline::FastDecode: TrivialClone
-svtav1_encoder::port_picstruct::Av1RpsNode: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::DgDetectorMetrics: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::DpbEntry: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::DsPlane<'a>: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::port_picstruct::EarlyHmeResult: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::EncCtxPicParams: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::ExtGroupPic: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::FrameUpdateType: Clone, Copy, Debug, Default, Eq, Hash, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::LowDelayTfRing: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::MctfFrameDecision: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::MctfStStep: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::MiniGopMap: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::MiniGopStats: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::MrpCtrls: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::PicDecisionCtx: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::PicParams: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::RcMode: Clone, Copy, Debug, Eq, From<svtav1_encoder::rate_control::RcMode>, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::RefBinding: Clone, Copy, Debug, Default, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::RefQueueEntry: Clone, Copy, Debug, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::RpsBranchUnsupported: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::RpsError: Clone, Copy, Debug, Display, Eq, Error, From<svtav1_encoder::port_picstruct::RpsBranchUnsupported>, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::ScClasses: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::SceneChangeOutcome: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::SceneDetectState: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::SeqPicParams: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::port_picstruct::SkipModeInfo: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfCtrls: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfMemberPool: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfParamsChoice: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfWindow: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::TfWindowArm: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfWindowCand<'a>: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::port_picstruct::TfWindowCounts: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfWindowMember: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TfWindowNoise: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TplControls: Clone, Copy, Debug, Default, PartialEq, TrivialClone
-svtav1_encoder::port_picstruct::TplGroup: Clone, Debug, Default, Eq, PartialEq
-svtav1_encoder::port_picstruct::TplPicParams: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_preanalysis::HmeEnables: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::port_preanalysis::PictureStatistics: Clone, Default
-svtav1_encoder::port_preanalysis::PreProcessingArm: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::port_tpl::CodedBlockStats: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::port_tpl::FrameTplIn: Clone
-svtav1_encoder::port_tpl::TplData: Clone, Debug, Default
-svtav1_encoder::port_tpl::TplPic<'a>: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::port_tpl::TplPicMut<'a>: Debug
-svtav1_encoder::port_tpl::TplPrepPic: Clone, Debug
-svtav1_encoder::port_tpl::TplRefDs: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::port_tpl::TplSrcStats: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::port_tpl::TplStats: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::port_tpl::TplXd: Clone, Copy, Debug, TrivialClone
-svtav1_encoder::quant::CodingQuantCfg: Debug
-svtav1_encoder::quant::CoeffLvl: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::quant::EobCosts: Clone, Copy, TrivialClone
-svtav1_encoder::quant::QuantTable: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::quant::TxbCosts: Clone
+svtav1_encoder::port_picstruct::Av1RpsNode: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::DgDetectorMetrics: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::DpbEntry: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::DsPlane<'a>: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::port_picstruct::EarlyHmeResult: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::EncCtxPicParams: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::ExtGroupPic: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::FrameUpdateType: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::LowDelayTfRing: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::MctfFrameDecision: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::MctfStStep: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::MiniGopMap: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::MiniGopStats: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::MrpCtrls: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::PicDecisionCtx: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::PicParams: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::RcMode: Clone, Copy, Debug, Eq, Forget, From<svtav1_encoder::rate_control::RcMode>, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::RefBinding: Clone, Copy, Debug, Default, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::RefQueueEntry: Clone, Copy, Debug, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::RpsBranchUnsupported: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::RpsError: Clone, Copy, Debug, Display, Eq, Error, Forget, From<svtav1_encoder::port_picstruct::RpsBranchUnsupported>, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::SFrameHooks<'cfg, 'ctx>: Forget, Move
+svtav1_encoder::port_picstruct::ScClasses: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::SceneChangeOutcome: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::SceneDetectState: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::SeqPicParams: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::port_picstruct::SkipModeInfo: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfCtrls: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfMemberPool: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfParamsChoice: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfWindow: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::TfWindowArm: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfWindowCand<'a>: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::port_picstruct::TfWindowCounts: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfWindowMember: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TfWindowNoise: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TplControls: Clone, Copy, Debug, Default, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_picstruct::TplGroup: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+svtav1_encoder::port_picstruct::TplPicParams: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_preanalysis::HmeEnables: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::port_preanalysis::PictureStatistics: Clone, Default, Forget, Move
+svtav1_encoder::port_preanalysis::Plane<'a>: Forget, Move
+svtav1_encoder::port_preanalysis::PreProcessingArm: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::port_tpl::CodedBlockStats: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::port_tpl::FrameTplIn: Clone, Forget, Move
+svtav1_encoder::port_tpl::R0Beta: Forget, Move
+svtav1_encoder::port_tpl::TplData: Clone, Debug, Default, Forget, Move
+svtav1_encoder::port_tpl::TplDispenseArgs<'a, 'b>: Forget, Move
+svtav1_encoder::port_tpl::TplMeResults<'a>: Forget, Move
+svtav1_encoder::port_tpl::TplPic<'a>: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::port_tpl::TplPicMut<'a>: Debug, Forget, Move
+svtav1_encoder::port_tpl::TplPrepPic: Clone, Debug, Forget, Move
+svtav1_encoder::port_tpl::TplRefDs: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::port_tpl::TplSbCtx<'a>: Forget, Move
+svtav1_encoder::port_tpl::TplSrcStats: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::port_tpl::TplStats: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::port_tpl::TplSynthPic<'a>: Forget, Move
+svtav1_encoder::port_tpl::TplWindowFrame<'a>: Forget, Move
+svtav1_encoder::port_tpl::TplXd: Clone, Copy, Debug, Forget, Move, TrivialClone
+svtav1_encoder::quant::CodingQuantCfg: Debug, Forget, Move
+svtav1_encoder::quant::CoeffCostTables: Forget, Move
+svtav1_encoder::quant::CoeffLvl: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::quant::EobCosts: Clone, Copy, Forget, Move, TrivialClone
+svtav1_encoder::quant::OptimizeCtx<'a>: Forget, Move
+svtav1_encoder::quant::QuantTable: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::quant::TxbCosts: Clone, Forget, Move
 svtav1_encoder::rate_control::CrfQindexOutput: TrivialClone
 svtav1_encoder::rate_control::R0Flags: TrivialClone
 svtav1_encoder::rate_control::RcMode: TrivialClone
 svtav1_encoder::reference::SvtReference: TrivialClone
-svtav1_encoder::sc_detect::ScAaCounts: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::sc_detect::ScArm: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
-svtav1_encoder::sc_detect::ScClasses: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
-svtav1_encoder::sc_detect::ScDerivation: Clone, Copy, Debug, Default, TrivialClone
-svtav1_encoder::segmentation::RoiMapEvt<'a>: Clone, Copy, Debug, TrivialClone
+svtav1_encoder::sc_detect::ScAaCounts: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::sc_detect::ScArm: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::sc_detect::ScClasses: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, TrivialClone
+svtav1_encoder::sc_detect::ScDerivation: Clone, Copy, Debug, Default, Forget, Move, TrivialClone
+svtav1_encoder::segmentation::RoiMapEvt<'a>: Clone, Copy, Debug, Forget, Move, TrivialClone
 svtav1_encoder::speed_config::NativePreset: TrivialClone
 svtav1_encoder::tune::SvtTune: TrivialClone
 u16: svtav1_encoder::deblock::DlfPixel
@@ -2457,7 +2500,7 @@ zenpixels::cicp::Cicp: From<svtav1_encoder::entropy::obu::ColorDescription>
 
 ## auto traits
 
-122 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+123 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1_encoder::deblock::DlfSearchInput<'a, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 svtav1_encoder::port_picstruct::SFrameHooks<'cfg, 'ctx>: !UnwindSafe
 svtav1_encoder::port_preanalysis::Plane<'a>: !UnwindSafe

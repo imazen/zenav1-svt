@@ -626,10 +626,12 @@ pub(super) fn inject_candidates(
         // `is_intra_bordered` is "above and left both exist and are both
         // non-inter" (:8141-8157). The controls are the per-SB light sig's
         // on the light lane, the picture-level row's otherwise.
-        let use_neighbouring = fx.lpd1.as_ref().map_or_else(
-            || im.cand_reduction.use_neighbouring_mode_enabled != 0,
-            |l| l.sig.cand_reduction.use_neighbouring_mode_enabled != 0,
-        );
+        let use_neighbouring = fx
+            .lpd1
+            .as_ref()
+            .map_or(im.cand_reduction.use_neighbouring_mode_enabled != 0, |l| {
+                l.sig.cand_reduction.use_neighbouring_mode_enabled != 0
+            });
         let is_intra_bordered = use_neighbouring
             && neighbors.up_available
             && neighbors.left_available

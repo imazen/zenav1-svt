@@ -279,63 +279,94 @@ impl EncodePipeline<'_> {
         r0_delta_qp_md: bool,
         delta_q_present: bool,
     ) -> Option<crate::tune::SsimRdmult> {
-        let ssim_rdmult: Option<crate::tune::SsimRdmult> =
-            if crate::tune::tune_uses_ssim_rdmult(self.hdr.tune) {
-                let (factors, num_cols, num_rows) = crate::tune::ssim_rdmult_factors(
+        let use_tune = crate::tune::tune_uses_ssim_rdmult(self.hdr.tune);
+        let ov_opt = self.rdmult_factors_override.as_ref();
+        let ssim_rdmult: Option<crate::tune::SsimRdmult> = if use_tune || ov_opt.is_some() {
+            let (factors, num_cols, num_rows) = match (use_tune, ov_opt) {
+                (true, Some(ov)) if ov.multiply_tune => {
+                    let (mut f, nc, nr) = crate::tune::ssim_rdmult_factors(
+                        encode_input,
+                        w,
+                        w,
+                        h,
+                        self.hdr.alt_ssim_tuning,
+                    );
+                    if ov.num_cols == nc && ov.num_rows == nr && ov.factors.len() == f.len() {
+                        for (dst, &m) in f.iter_mut().zip(&ov.factors) {
+                            if m.is_finite() && m > 0.0 {
+                                *dst *= m;
+                            }
+                        }
+                    }
+                    (f, nc, nr)
+                }
+                (_, Some(ov))
+                    if ov.num_cols == w.div_ceil(4).div_ceil(4)
+                        && ov.num_rows == h.div_ceil(4).div_ceil(4)
+                        && ov.factors.len() == ov.num_cols * ov.num_rows =>
+                {
+                    let f: alloc::vec::Vec<f64> = ov
+                        .factors
+                        .iter()
+                        .map(|&v| if v.is_finite() && v > 0.0 { v } else { 1.0 })
+                        .collect();
+                    (f, ov.num_cols, ov.num_rows)
+                }
+                (true, _) => crate::tune::ssim_rdmult_factors(
                     encode_input,
                     w,
                     w,
                     h,
                     self.hdr.alt_ssim_tuning,
-                );
-                let pic_lctx = crate::port_rc_process::LambdaContext {
-                    frame_type: i32::from(!is_key),
-                    temporal_layer_index: temporal_layer,
-                    hierarchical_levels: frame_hier,
-                    update_type: md_lambda_base_update_type
-                        .unwrap_or(crate::port_rc_process::FrameUpdateType::Kf),
-                    alt_lambda_factors: md_alt_lambda_factors,
-                    rtc: false,
-                    stats_based_sb_lambda_modulation:
-                        crate::port_rc_process::stats_based_sb_lambda_modulation(
-                            crate::rate_arm::eff_enc_mode(sc_arm, self.speed_config.preset),
-                            false,
-                        ),
-                    base_q_idx: i32::from(base_qindex),
-                    // The picture lambda evaluates `update_lambda` at
-                    // `q_index == base`, where the qdiff factor is the
-                    // identity under every arm — these flags are still the
-                    // frame's real ones, not literals.
-                    delta_q_present,
-                    r0_delta_qp_md,
-                    // `scs->static_config.lambda_scale_factors` — the port
-                    // does not expose the knob; 128 is the identity C ships.
-                    lambda_scale_factors: [128; 7],
-                };
-                // `svt_aom_lambda_assign(pcs, &fast, &full, bd, base_q_idx,
-                // multiply_lambda=true)` at both depths — `(fast, full)`.
-                let (pic_fast8, pic_full8) =
-                    crate::port_rc_process::lambda_assign(&pic_lctx, 8, base_qindex, true);
-                let pic_full10 = if self.bit_depth == 12 {
-                    let (_, base_full12) =
-                        crate::port_rc_process::lambda_assign(&pic_lctx, 12, base_qindex, false);
-                    u64::from(base_full12) * crate::bd10::FULL_LAMBDA_BD12_MULT
-                } else {
-                    u64::from(
-                        crate::port_rc_process::lambda_assign(&pic_lctx, 10, base_qindex, true).1,
-                    )
-                };
-                Some(crate::tune::SsimRdmult {
-                    factors,
-                    num_cols,
-                    num_rows,
-                    pic_full8,
-                    pic_full10,
-                    pic_fast8,
-                })
-            } else {
-                None
+                ),
+                (false, _) => return None,
             };
+            let pic_lctx = crate::port_rc_process::LambdaContext {
+                frame_type: i32::from(!is_key),
+                temporal_layer_index: temporal_layer,
+                hierarchical_levels: frame_hier,
+                update_type: md_lambda_base_update_type
+                    .unwrap_or(crate::port_rc_process::FrameUpdateType::Kf),
+                alt_lambda_factors: md_alt_lambda_factors,
+                rtc: false,
+                stats_based_sb_lambda_modulation:
+                    crate::port_rc_process::stats_based_sb_lambda_modulation(
+                        crate::rate_arm::eff_enc_mode(sc_arm, self.speed_config.preset),
+                        false,
+                    ),
+                base_q_idx: i32::from(base_qindex),
+                // The picture lambda evaluates `update_lambda` at
+                // `q_index == base`, where the qdiff factor is the
+                // identity under every arm — these flags are still the
+                // frame's real ones, not literals.
+                delta_q_present,
+                r0_delta_qp_md,
+                // `scs->static_config.lambda_scale_factors` — the port
+                // does not expose the knob; 128 is the identity C ships.
+                lambda_scale_factors: [128; 7],
+            };
+            // `svt_aom_lambda_assign(pcs, &fast, &full, bd, base_q_idx,
+            // multiply_lambda=true)` at both depths — `(fast, full)`.
+            let (pic_fast8, pic_full8) =
+                crate::port_rc_process::lambda_assign(&pic_lctx, 8, base_qindex, true);
+            let pic_full10 = if self.bit_depth == 12 {
+                let (_, base_full12) =
+                    crate::port_rc_process::lambda_assign(&pic_lctx, 12, base_qindex, false);
+                u64::from(base_full12) * crate::bd10::FULL_LAMBDA_BD12_MULT
+            } else {
+                u64::from(crate::port_rc_process::lambda_assign(&pic_lctx, 10, base_qindex, true).1)
+            };
+            Some(crate::tune::SsimRdmult {
+                factors,
+                num_cols,
+                num_rows,
+                pic_full8,
+                pic_full10,
+                pic_fast8,
+            })
+        } else {
+            None
+        };
         ssim_rdmult
     }
 

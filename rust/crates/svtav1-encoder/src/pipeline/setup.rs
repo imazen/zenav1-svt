@@ -167,6 +167,11 @@ impl<'stop> EncodePipeline<'stop> {
             // Feature 1: no-op token (never stops) — zero-cost `None` variant.
             stop: almost_enough::StopToken::new(enough::Unstoppable),
             borrowed_stop: None,
+            sb_qindex_override: None,
+            last_sb_qindex_plan: None,
+            rdmult_factors_override: None,
+            recon_only_probe: false,
+            filter_refiner: None,
         }
     }
 
@@ -297,7 +302,7 @@ impl<'stop> EncodePipeline<'stop> {
         let sb_inputs = crate::sb128_geom::SbSizeInputs {
             qp: self.rc_config.qp,
             allintra: self.gop.intra_period == 1,
-            variance_boost: self.hdr.enable_variance_boost,
+            variance_boost: self.hdr.enable_variance_boost || self.sb_qindex_override.is_some(),
             yuv444: self.chroma_format == Some(svtav1_types::chroma::ChromaFormat::Yuv444),
             ..Default::default()
         };
@@ -321,6 +326,110 @@ impl<'stop> EncodePipeline<'stop> {
     pub fn with_sb_size(mut self, sb: Option<usize>) -> Self {
         self.sb_size_override = sb;
         self.refresh_derived_sb_size();
+        self
+    }
+
+    /// Supply an explicit per-SB qindex plan (Zen perceptual RDO).
+    ///
+    /// Forces SB64 derivation (matching variance boost) and snaps per-SB
+    /// qindexes onto `base_qindex (mod delta_q_res)` before coding.
+    pub fn with_sb_qindex_override(mut self, plan: Option<crate::sb_qindex::SbQindexPlan>) -> Self {
+        self.set_sb_qindex_override(plan);
+        self
+    }
+
+    /// Mutably install or clear an external per-SB qindex plan override.
+    pub fn set_sb_qindex_override(&mut self, plan: Option<crate::sb_qindex::SbQindexPlan>) {
+        self.sb_qindex_override = plan;
+        self.refresh_derived_sb_size();
+    }
+
+    /// Supply an explicit per-16x16 lambda scaling grid (Zen perceptual RDO).
+    pub fn with_rdmult_factors_override(
+        mut self,
+        ov: Option<crate::pipeline::RdmultFactorsOverride>,
+    ) -> Self {
+        self.set_rdmult_factors_override(ov);
+        self
+    }
+
+    /// Mutably install or clear an external per-16x16 lambda scaling grid.
+    pub fn set_rdmult_factors_override(
+        &mut self,
+        ov: Option<crate::pipeline::RdmultFactorsOverride>,
+    ) {
+        self.rdmult_factors_override = ov;
+    }
+
+    /// Enable recon-only probe mode for fast outer-loop perceptual RDO.
+    ///
+    /// Implies `recon_output = true`, skips the final bit-producing entropy
+    /// walk and OBU packetization, and returns an empty bitstream while
+    /// publishing exact post-DLF/CDEF/LR reconstruction planes.
+    pub fn with_recon_only_probe(mut self, enabled: bool) -> Self {
+        self.set_recon_only_probe(enabled);
+        self
+    }
+
+    /// Mutably toggle recon-only probe mode.
+    pub fn set_recon_only_probe(&mut self, enabled: bool) {
+        self.recon_only_probe = enabled;
+        if enabled {
+            self.recon_output = true;
+        }
+    }
+
+    /// Mutably toggle reconstruction output publication.
+    pub fn set_recon_output(&mut self, enabled: bool) {
+        self.recon_output = enabled;
+    }
+
+    /// Reset per-frame encoder state between still-image RDO probe passes so a
+    /// single [`EncodePipeline`] (and its scratch allocations) can be reused
+    /// across outer iterations with identical output to a fresh pipeline.
+    pub fn reset_still_probe(&mut self) {
+        self.frame_count = 0;
+        self.rc_state = RcState::default();
+        self.rc_vbr_cbr = None;
+        self.dpb = DecodedPictureBuffer::new();
+        self.pd_ctx = crate::port_picstruct::PicDecisionCtx::new();
+        self.enc_pic = crate::port_picstruct::EncCtxPicParams::default();
+        self.mrp_ctrls = crate::port_picstruct::MrpCtrls::default();
+        self.prepared_grain = None;
+        self.vmaf_sharpening_amount = 0;
+        #[cfg(feature = "__expert")]
+        {
+            self.sh_separate_uv_delta_q = None;
+        }
+        self.pa_ref = None;
+        self.pa_slots = [const { None }; 8];
+        self.grain_references = core::array::from_fn(|_| None);
+        self.grain_sequence_present = None;
+        self.metadata_references = core::array::from_fn(|_| Vec::new());
+        self.recon_frames.clear();
+        self.last_recon = None;
+        self.last_recon_display_order = None;
+        self.last_recon_unfiltered = None;
+        self.last_recon_pre_cdef = None;
+        self.last_recon10_y = None;
+        self.last_recon10_uv = None;
+        self.last_recon10_final = None;
+        self.last_sb_qindex_plan = None;
+        self.last_cdef_signaled = None;
+        self.last_cdef_stats = crate::cdef::CdefStats::default();
+        self.last_lr_stats = ([0; 3], 0);
+        self.last_lr_unit_size = None;
+        self.superres_stats_luma = None;
+        self.hbd_source = None;
+        self.hbd_superres_src = None;
+    }
+
+    /// Attach a call-scoped post-filter perceptual RDO refiner (CDEF / LR).
+    pub fn with_filter_rdo_refiner(
+        mut self,
+        refiner: &'stop mut dyn crate::pipeline::PostFilterRdoRefiner,
+    ) -> Self {
+        self.filter_refiner = Some(refiner);
         self
     }
 

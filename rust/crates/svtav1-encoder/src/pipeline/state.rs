@@ -607,6 +607,18 @@ pub struct EncodePipeline<'stop> {
     /// `SeqPicParams`; the frame-ME site reads it for `only_l_bwd` and the
     /// `safe_limit_*` pair.
     pub(super) mrp_ctrls: crate::port_picstruct::MrpCtrls,
+    /// Optional external per-SB qindex plan override (Zen perceptual RDO).
+    pub(super) sb_qindex_override: Option<crate::sb_qindex::SbQindexPlan>,
+    /// The per-SB qindex plan derived for the most recently encoded frame
+    /// (e.g., variance boost or an active override), when delta-q was enabled.
+    pub last_sb_qindex_plan: Option<crate::sb_qindex::SbQindexPlan>,
+    /// Optional external per-16x16 lambda scaling factors (Zen perceptual RDO).
+    pub(super) rdmult_factors_override: Option<crate::pipeline::RdmultFactorsOverride>,
+    /// Recon-only probe mode: skips final bit-producing entropy walk and OBU
+    /// packetization while still publishing exact post-DLF/CDEF/LR recon.
+    pub(super) recon_only_probe: bool,
+    /// Optional post-filter perceptual RDO refiner (CDEF / Wiener LR).
+    pub(super) filter_refiner: Option<&'stop mut dyn crate::pipeline::PostFilterRdoRefiner>,
     /// Test-only trigger for injecting deterministic `AllocFailed` in `fallible-alloc` tests.
     #[cfg(all(test, feature = "fallible-alloc"))]
     pub(super) test_fail_multi_uv_alloc:

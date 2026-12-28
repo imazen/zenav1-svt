@@ -151,6 +151,34 @@ impl EncodePipeline<'_> {
             // flat arm — every SB takes the frame `base_q_idx` and
             // `delta_q_present` stays 0.
             cbr_sb_plan
+        } else if let Some(ov) = self.sb_qindex_override.as_ref() {
+            let sb_cnt = w.div_ceil(self.sb_size) * h.div_ceil(self.sb_size);
+            if ov.sb_qindex.len() != sb_cnt
+                || !matches!(ov.delta_q_res, 1 | 2 | 4 | 8)
+                || ov.base_qindex == 0
+            {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "sb_qindex_override has invalid length, delta_q_res, or base_qindex",
+                )));
+            }
+            let mut q_i32: alloc::vec::Vec<i32> = ov
+                .sb_qindex
+                .iter()
+                .map(|&q| i32::from(q).clamp(1, crate::sb_qindex::MAXQ))
+                .collect();
+            if ov.delta_q_res != 1 {
+                crate::sb_qindex::normalize_sb_delta_q(ov.base_qindex, ov.delta_q_res, &mut q_i32);
+            }
+            let sb_qindex: alloc::vec::Vec<u8> = q_i32.into_iter().map(|q| q as u8).collect();
+            let plan = crate::sb_qindex::SbQindexPlan {
+                base_qindex: ov.base_qindex,
+                sb_qindex,
+                delta_q_res: ov.delta_q_res,
+            };
+            *base_qindex = plan.base_qindex;
+            *picture_qp = crate::rate_control::picture_qp_from_qindex(plan.base_qindex);
+            *tpl_adjusted_qp = *picture_qp;
+            Some(plan)
         } else if self.hdr.enable_variance_boost {
             let sb_cols_p = w.div_ceil(64);
             let sb_rows_p = h.div_ceil(64);

@@ -8,6 +8,19 @@ use super::*;
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{BitPacking, PlanarView, PlaneRole, PlaneView, SampleType};
 
+/// Validate a [`PlanarView`] against expected luma dimensions and bit depth
+/// (roles, plane extents, chroma subsampling divisors, sample type, and
+/// bit packing) without allocating or encoding.
+pub fn validate_planar_view(
+    view: &PlanarView<'_>,
+    expected_w: u32,
+    expected_h: u32,
+    bit_depth: u8,
+) -> EncodeResult<()> {
+    let _ = classify_planar_view(view, expected_w, expected_h, bit_depth)?;
+    Ok(())
+}
+
 /// Map declared 4:2:0 sample locations to AV1 sequence header codes.
 pub fn av1_chroma_sample_position(siting: zenpixels::ChromaSiting) -> Result<u8, &'static str> {
     use zenpixels::ChromaSiting;

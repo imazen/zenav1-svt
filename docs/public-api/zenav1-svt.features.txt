@@ -1,5 +1,5 @@
 # zenav1-svt public API — additions from non-default features
-# features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec
+# features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec,zenpsy
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,25 +9,27 @@
 
 ## summary
 #
-#   pub modules                                 2
-#   pub types (struct/enum/trait/alias)         9
-#   pub consts/statics                         14
-#   inherent methods                           37
-#   struct fields                              17
-#   enum variants                               5
-#   re-exports                                  8
-#   trait roster entries (type × trait)        29
-#   auto-trait-complete types                   5
-#   auto-trait exceptions                       5
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        18
+#   pub consts/statics                         49
+#   inherent methods                           81
+#   struct fields                              21
+#   enum variants                              16
+#   re-exports                                  9
+#   trait roster entries (type × trait)       103
+#   auto-trait-complete types                  13
+#   auto-trait exceptions                       6
 #
 # per-module pub lines:
-#   (root)                           16
-#   avif                             70
+#   (root)                           53
+#   avif                             75
+#   psy_rdo                          63
 #   rgba                              6
 
-## items (92 lines)
+## items (197 lines)
 
 pub use zencodec
+pub use zenpsy_api
 pub mod avif::animation
 pub use avif::animation::AmveBox
 pub use avif::animation::CclvBox
@@ -78,6 +80,7 @@ pub fn avif::animation::MonochromeAnimationFrame<'a, u8>::as_planar_view(&self, 
 pub struct avif::animation::PlanarAnimationFrame<'a>
 pub avif::animation::PlanarAnimationFrame::duration: u32
 pub avif::animation::PlanarAnimationFrame::view: zenpixels::planar::PlanarView<'a>
+pub avif::EncodeError::Metric(zenpsy_api::error::MetricError)
 pub avif::EncodeError::MissingSequenceHeader
 pub avif::EncodeError::Mux(zenavif_serialize::error::SerializeError)
 pub avif::EncodeError::Params(zencodec::operating_point::EncodeParamsError)
@@ -96,6 +99,10 @@ pub fn avif::AvifEncoder::encode_pixels_with_pulse(&self, &zenpixels::pixel::vie
 pub fn avif::AvifEncoder::encode_pixels_with_stop(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_rgba(&self, &[u8], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
 pub fn avif::AvifEncoder::encode_rgba_animation(&self, &[rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_planar_with_cues<C: zenpsy_api::cues::CueEvaluation>(&self, &zenpixels::planar::PlanarView<'_>, &C, &psy_rdo::PsyRdoConfig) -> core::result::Result<avif::EncodedAvif, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_planar_with_patch_rdo<M>(&self, &zenpixels::planar::PlanarView<'_>, &M, &psy_rdo::PsyRdoConfig) -> core::result::Result<psy_rdo::EncodedAvifWithPsy, whereat::at::At<avif::EncodeError>> where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
+pub fn avif::AvifEncoder::encode_planar_with_psy<M: zenpsy_api::metric::PrepareReference>(&self, &zenpixels::planar::PlanarView<'_>, &M, &psy_rdo::PsyRdoConfig) -> core::result::Result<psy_rdo::EncodedAvifWithPsy, whereat::at::At<avif::EncodeError>>
+pub fn avif::AvifEncoder::encode_planar_with_psy_request<'a, M, V, C, P>(&self, &zenpixels::planar::PlanarView<'_>, psy_rdo::PsyRdoRequest<'a, M, V, C, P>) -> core::result::Result<psy_rdo::EncodedAvifWithPsy, whereat::at::At<avif::EncodeError>> where M: zenpsy_api::metric::PrepareReference, V: zenpsy_api::metric::PrepareReference, C: zenpsy_api::cues::CueEvaluation, P: zenpsy_api::metric::PrepareReference, <P as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
 pub const fn avif::AvifEncoder::supported_decode_complexities() -> &'static [zencodec::decode_complexity::DecodeComplexityOption]
 pub fn avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), whereat::at::At<avif::EncodeError>>
 #[non_exhaustive] pub struct avif::SvtEncodeParams
@@ -112,6 +119,105 @@ pub const fn avif::SvtEncodeParams::with_fast_decode(self, svtav1_encoder::pipel
 pub const fn avif::SvtEncodeParams::with_preset(self, svtav1_encoder::speed_config::NativePreset) -> Self
 pub const fn avif::SvtEncodeParams::with_reference(self, svtav1_encoder::reference::SvtReference) -> Self
 pub const fn avif::SvtEncodeParams::with_tune(self, svtav1_encoder::tune::SvtTune) -> Self
+pub mod psy_rdo
+#[non_exhaustive] pub enum psy_rdo::PsyReconFormat
+pub psy_rdo::PsyReconFormat::Auto
+pub psy_rdo::PsyReconFormat::LinearRgbF32Packed
+pub psy_rdo::PsyReconFormat::LinearRgbF32Planar
+pub psy_rdo::PsyReconFormat::NativePlanar
+pub psy_rdo::PsyReconFormat::SrgbU8Packed
+#[non_exhaustive] pub enum psy_rdo::PsySteeringPolicy
+pub psy_rdo::PsySteeringPolicy::Auto
+pub psy_rdo::PsySteeringPolicy::Butteraugli
+pub psy_rdo::PsySteeringPolicy::PowerLaw
+pub psy_rdo::PsySteeringPolicy::PowerLaw::block_p_norm: f64
+pub psy_rdo::PsySteeringPolicy::PowerLaw::exponent: f64
+pub psy_rdo::PsySteeringPolicy::PowerLaw::scale: f64
+pub psy_rdo::PsySteeringPolicy::RelativeToScore
+pub psy_rdo::PsySteeringPolicy::RelativeToScore::tile_scale: f64
+pub psy_rdo::PsySteeringPolicy::ZensimA
+#[non_exhaustive] pub struct psy_rdo::EncodedAvifWithPsy
+pub fn psy_rdo::EncodedAvifWithPsy::data(&self) -> &[u8]
+pub fn psy_rdo::EncodedAvifWithPsy::encoded(&self) -> &avif::EncodedAvif
+pub fn psy_rdo::EncodedAvifWithPsy::into_data(self) -> alloc::vec::Vec<u8>
+pub fn psy_rdo::EncodedAvifWithPsy::into_encoded(self) -> avif::EncodedAvif
+pub fn psy_rdo::EncodedAvifWithPsy::stats(&self) -> &psy_rdo::PsyRdoStats
+pub struct psy_rdo::NoCues(_)
+pub struct psy_rdo::NoMetric(_)
+pub struct psy_rdo::NoPatch(_)
+#[non_exhaustive] pub struct psy_rdo::PsyRdoConfig
+pub const fn psy_rdo::PsyRdoConfig::cue_weight(&self) -> f64
+pub const fn psy_rdo::PsyRdoConfig::delta_q_res(&self) -> u8
+pub const fn psy_rdo::PsyRdoConfig::enable_patch_cdef_rdo(&self) -> bool
+pub const fn psy_rdo::PsyRdoConfig::enable_patch_lr_rdo(&self) -> bool
+pub const fn psy_rdo::PsyRdoConfig::fixed_point_eps(&self) -> f64
+pub const fn psy_rdo::PsyRdoConfig::iterations(&self) -> usize
+pub const fn psy_rdo::PsyRdoConfig::lambda_strength(&self) -> f64
+pub fn psy_rdo::PsyRdoConfig::map_key(&self) -> core::option::Option<&str>
+pub const fn psy_rdo::PsyRdoConfig::max_sb_delta_q(&self) -> u8
+pub const fn psy_rdo::PsyRdoConfig::max_threads(&self) -> core::option::Option<core::num::nonzero::NonZeroUsize>
+pub const fn psy_rdo::PsyRdoConfig::multiply_tune_rdmult(&self) -> bool
+pub fn psy_rdo::PsyRdoConfig::new() -> Self
+pub const fn psy_rdo::PsyRdoConfig::patch_recon_format(&self) -> core::option::Option<psy_rdo::PsyReconFormat>
+pub fn psy_rdo::PsyRdoConfig::patch_score_key(&self) -> core::option::Option<&str>
+pub const fn psy_rdo::PsyRdoConfig::policy(&self) -> psy_rdo::PsySteeringPolicy
+pub const fn psy_rdo::PsyRdoConfig::probe_preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
+pub const fn psy_rdo::PsyRdoConfig::rate_weight(&self) -> f64
+pub const fn psy_rdo::PsyRdoConfig::recon_format(&self) -> psy_rdo::PsyReconFormat
+pub const fn psy_rdo::PsyRdoConfig::sb_q_strength(&self) -> f64
+pub fn psy_rdo::PsyRdoConfig::score_key(&self) -> core::option::Option<&str>
+pub const fn psy_rdo::PsyRdoConfig::target_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoConfig::veto_recon_format(&self) -> core::option::Option<psy_rdo::PsyReconFormat>
+pub fn psy_rdo::PsyRdoConfig::veto_score_key(&self) -> core::option::Option<&str>
+pub const fn psy_rdo::PsyRdoConfig::veto_tolerance(&self) -> f64
+pub fn psy_rdo::PsyRdoConfig::with_cue_weight(self, f64) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_delta_q_res(self, u8) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_fixed_point_eps(self, f64) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_iterations(self, usize) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_lambda_strength(self, f64) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_map_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_max_sb_delta_q(self, u8) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_max_threads(self, core::option::Option<core::num::nonzero::NonZeroUsize>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_multiply_tune_rdmult(self, bool) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_patch_cdef_rdo(self, bool) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_patch_lr_rdo(self, bool) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_patch_recon_format(self, psy_rdo::PsyReconFormat) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_patch_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_policy(self, psy_rdo::PsySteeringPolicy) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_probe_preset(self, core::option::Option<svtav1_encoder::speed_config::NativePreset>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_rate_weight(self, f64) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_recon_format(self, psy_rdo::PsyReconFormat) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_sb_q_strength(self, f64) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_target_loss(self, core::option::Option<f64>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_veto_recon_format(self, psy_rdo::PsyReconFormat) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_veto_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn psy_rdo::PsyRdoConfig::with_veto_tolerance(self, f64) -> Self
+pub struct psy_rdo::PsyRdoRequest<'a, M, V, C, P>
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_cues<C2: zenpsy_api::cues::CueEvaluation>(self, &'a C2) -> psy_rdo::PsyRdoRequest<'a, M, V, C2, P>
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_patch_metric<P2>(self, &'a P2) -> psy_rdo::PsyRdoRequest<'a, M, V, C, P2> where P2: zenpsy_api::metric::PrepareReference, <P2 as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_primary<M2: zenpsy_api::metric::PrepareReference>(self, &'a M2) -> psy_rdo::PsyRdoRequest<'a, M2, V, C, P>
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_pulse(self, &'a dyn how_far::pulse::Pulse) -> Self
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_stop(self, &'a dyn enough::Stop) -> Self
+pub fn psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_veto<V2: zenpsy_api::metric::PrepareReference>(self, &'a V2) -> psy_rdo::PsyRdoRequest<'a, M, V2, C, P>
+pub fn psy_rdo::PsyRdoRequest<'a, psy_rdo::NoMetric, psy_rdo::NoMetric, psy_rdo::NoCues, psy_rdo::NoPatch>::new(&'a psy_rdo::PsyRdoConfig) -> Self
+#[non_exhaustive] pub struct psy_rdo::PsyRdoStats
+pub const fn psy_rdo::PsyRdoStats::base_qindex(&self) -> u8
+pub const fn psy_rdo::PsyRdoStats::baseline_loss(&self) -> f64
+pub const fn psy_rdo::PsyRdoStats::cdef_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::cdef_blocks_changed(&self) -> usize
+pub const fn psy_rdo::PsyRdoStats::cdef_final_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::early_stopped(&self) -> bool
+pub const fn psy_rdo::PsyRdoStats::final_loss(&self) -> f64
+pub const fn psy_rdo::PsyRdoStats::iterations_run(&self) -> usize
+pub const fn psy_rdo::PsyRdoStats::lr_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::lr_final_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::lr_units_changed(&self) -> usize
+pub const fn psy_rdo::PsyRdoStats::sb_qindex_max(&self) -> u8
+pub const fn psy_rdo::PsyRdoStats::sb_qindex_min(&self) -> u8
+pub const fn psy_rdo::PsyRdoStats::veto_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::veto_final_loss(&self) -> core::option::Option<f64>
+pub const fn psy_rdo::PsyRdoStats::veto_rejections(&self) -> usize
 pub mod rgba
 pub struct rgba::PixelAnimationFrame<'a>
 pub rgba::PixelAnimationFrame::duration_ms: u32
@@ -120,25 +226,35 @@ pub struct rgba::RgbaFrame<'a>
 pub rgba::RgbaFrame::duration_ms: u32
 pub rgba::RgbaFrame::rgba: &'a [u8]
 
-## trait impls (9 types)
+## trait impls (18 types)
 
-avif::SvtEncodeParams: Clone, Copy, Debug, Default, Eq, PartialEq, zencodec::operating_point::CustomCodecParams
-avif::animation::AnimationFrame<'a, T>: Debug
-avif::animation::AnimationOptions: Clone, Debug, Default
-avif::animation::AnimationTiming: Clone, Copy, Debug, Eq, PartialEq
-avif::animation::Keyframes: Clone, Copy, Debug, Default, Eq, PartialEq
-avif::animation::MonochromeAnimationFrame<'a, T>: Debug
-avif::animation::PlanarAnimationFrame<'a>: Debug
-rgba::PixelAnimationFrame<'a>: Clone, Debug
-rgba::RgbaFrame<'a>: Clone, Copy, Debug
+avif::SvtEncodeParams: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq, zencodec::operating_point::CustomCodecParams
+avif::animation::AnimationFrame<'a, T>: Debug, Forget, Move
+avif::animation::AnimationOptions: Clone, Debug, Default, Forget, Move
+avif::animation::AnimationTiming: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+avif::animation::Keyframes: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+avif::animation::MonochromeAnimationFrame<'a, T>: Debug, Forget, Move
+avif::animation::PlanarAnimationFrame<'a>: Debug, Forget, Move
+psy_rdo::EncodedAvifWithPsy: Clone, Debug, Forget, Move
+psy_rdo::NoCues: Clone, Copy, Debug, Forget, Move, zenpsy_api::cues::CueEvaluation
+psy_rdo::NoMetric: Clone, Copy, Debug, Forget, Move, zenpsy_api::metric::Metric, zenpsy_api::metric::PrepareReference, zenpsy_api::metric::WarmReference
+psy_rdo::NoPatch: Clone, Copy, Debug, Forget, Move, zenpsy_api::metric::Metric, zenpsy_api::metric::PrepareReference, zenpsy_api::metric::WarmReference, zenpsy_api::patch::PatchSession, zenpsy_api::patch::PreparePatchSession
+psy_rdo::PsyRdoConfig: Clone, Debug, Default, Forget, Move, PartialEq
+psy_rdo::PsyRdoRequest<'a, M, V, C, P>: Forget, Move
+psy_rdo::PsyRdoStats: Clone, Debug, Forget, Move, PartialEq
+psy_rdo::PsyReconFormat: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+psy_rdo::PsySteeringPolicy: Clone, Copy, Debug, Default, Forget, Move, PartialEq
+rgba::PixelAnimationFrame<'a>: Clone, Debug, Forget, Move
+rgba::RgbaFrame<'a>: Clone, Copy, Debug, Forget, Move
 
 ## auto traits
 
-5 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+13 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 avif::EncodeError: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 avif::animation::AnimationFrame<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 avif::animation::MonochromeAnimationFrame<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 avif::animation::PlanarAnimationFrame<'a>: !RefUnwindSafe !UnwindSafe
+psy_rdo::PsyRdoRequest<'a, M, V, C, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 rgba::PixelAnimationFrame<'a>: !RefUnwindSafe !UnwindSafe
 
 ## removed by features (2 lines)

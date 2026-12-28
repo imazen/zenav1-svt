@@ -37,9 +37,14 @@ pub use whereat::At;
 #[cfg(feature = "zencodec")]
 pub use zencodec;
 pub use zenpixels;
+#[cfg(feature = "zenpsy")]
+pub use zenpsy_api;
 
 pub mod avif;
 pub mod policy;
+/// Perceptual RDO via `zenpsy-api` dependency injection (feature `zenpsy`).
+#[cfg(feature = "zenpsy")]
+pub mod psy_rdo;
 /// RGBA / packed pixel convenience: decoded pixels in, still or animated AVIF out.
 #[cfg(feature = "avif-container")]
 pub mod rgba;
