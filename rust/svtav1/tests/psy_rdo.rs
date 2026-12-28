@@ -29,10 +29,10 @@ use zenav1_svt::zenpsy_api::cues::{
     CueScale, CueSpec, PrecomputedCues, RegionKind, SemanticRegion,
 };
 use zenav1_svt::zenpsy_api::{
-    Direction, ErrorKind, EvalOpts, Evaluation, EvaluationRef, FrameView, MapGrid,
-    MapNormalization, MapView, Metric, MetricError, MetricId, MetricResult, PatchSession,
-    PreparePatchSession, PrepareReference, Score, ScoreScale, ScoreSpec, SpatialPooling,
-    WarmReference, fail, implementation,
+    Direction, ErrorKind, EvalOpts, Evaluation, EvaluationRef, FrameView, InputFormatPreference,
+    MapGrid, MapNormalization, MapView, Metric, MetricError, MetricId, MetricResult, PatchDecision,
+    PatchSession, PreparePatchSession, PrepareReference, Score, ScoreScale, ScoreSpec,
+    SpatialPooling, StageDecision, StagedPatchSession, WarmReference, fail, implementation,
 };
 
 // ============================================================================
@@ -762,7 +762,7 @@ fn refusals_parity_lossless_bad_config_and_cancel() {
         EncodeError::UnsupportedConfig(_)
     ));
 
-    // 6. Veto without Tier 2 outer loop (cues-only or patch-only with iterations == 1) is refused.
+    // 6. Veto without Tier 2 outer loop (cues-only or patch-only, even with default iterations == 3) is refused.
     assert!(matches!(
         ok_enc
             .encode_planar_with_psy_request(
@@ -773,12 +773,11 @@ fn refusals_parity_lossless_bad_config_and_cancel() {
             .error(),
         EncodeError::UnsupportedConfig(_)
     ));
-    let iter1_cfg = PsyRdoConfig::new().with_iterations(1);
     assert!(matches!(
         ok_enc
             .encode_planar_with_psy_request(
                 &view,
-                PsyRdoRequest::new(&iter1_cfg)
+                PsyRdoRequest::new(&cfg)
                     .with_patch_metric(&metric)
                     .with_veto(&metric),
             )
@@ -1820,3 +1819,6 @@ fn tier2_iso_bitrate_recentering_and_tier3_non_16_aligned_wiener_hbd_decode_clea
         (nw as usize, nh as usize, 8)
     );
 }
+
+#[path = "psy_rdo/contract.rs"]
+mod contract;

@@ -29,7 +29,7 @@ how-far = "0.1.0"
 zenpixels = { workspace = true }
 whereat = { workspace = true }
 zencodec = { version = "0.2.0", default-features = false, optional = true }
-zenpsy-api = { version = "0.1.2", default-features = false, optional = true }
+zenpsy-api = { version = "0.1.3", default-features = false, optional = true }
 linear-srgb = { version = "0.7.1", default-features = false, features = ["std", "transfer"], optional = true }
 magemath = { version = "0.1.1", default-features = false, features = ["std"], optional = true }
 

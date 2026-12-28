@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenav1-svt.txt 164 lines (supported surface) | zenav1-svt.features.txt 107 added (features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec) | zenav1-svt.internal.txt 52 lines (16 hidden + 36 excluded-feature)
+# files: zenav1-svt.txt 164 lines (supported surface) | zenav1-svt.features.txt 222 added (features: avif-container,avx512,fallible-alloc,std,symtrace,zencodec,zenpsy) | zenav1-svt.internal.txt 62 lines (26 hidden + 36 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
@@ -18,7 +18,7 @@
 #   struct fields                               5
 #   enum variants                              25
 #   re-exports                                 13
-#   trait roster entries (type × trait)        46
+#   trait roster entries (type × trait)        66
 #   auto-trait-complete types                   9
 #   auto-trait exceptions                       1
 #
@@ -183,16 +183,16 @@ pub fn avif::ResolvedStillPolicy::version(&self) -> u32
 
 ## trait impls (11 types)
 
-avif::AvifEncoder: Clone, Debug, Default
-avif::ChromaSubsampling: Clone, Copy, Debug, Eq, PartialEq, TryFrom<zenpixels::sample::plane::ChromaSubsampling>
-avif::EncodeError: Debug, Display, Error
-avif::EncodedAvif: Clone, Debug
-avif::ResolvedStillPolicy: Clone, Copy, Debug, PartialEq
-avif::StillInputFormat: Clone, Copy, Debug, Eq, PartialEq
-policy::Effort: Clone, Copy, Debug, PartialEq
-policy::EncodingPolicy: Clone, Copy, Debug, Eq, PartialEq
-policy::Speed: Clone, Copy, Debug, Default, From<policy::Effort>, From<svtav1_encoder::speed_config::NativePreset>, From<u8>, PartialEq
-policy::StillSuitability: Clone, Copy, Debug, Eq, PartialEq
+avif::AvifEncoder: Clone, Debug, Default, Forget, Move
+avif::ChromaSubsampling: Clone, Copy, Debug, Eq, Forget, Move, PartialEq, TryFrom<zenpixels::sample::plane::ChromaSubsampling>
+avif::EncodeError: Debug, Display, Error, Forget, Move
+avif::EncodedAvif: Clone, Debug, Forget, Move
+avif::ResolvedStillPolicy: Clone, Copy, Debug, Forget, Move, PartialEq
+avif::StillInputFormat: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+policy::Effort: Clone, Copy, Debug, Forget, Move, PartialEq
+policy::EncodingPolicy: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+policy::Speed: Clone, Copy, Debug, Default, Forget, From<policy::Effort>, From<svtav1_encoder::speed_config::NativePreset>, From<u8>, Move, PartialEq
+policy::StillSuitability: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
 zenpixels::sample::plane::ChromaSubsampling: From<avif::ChromaSubsampling>
 
 ## auto traits

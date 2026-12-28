@@ -1,3 +1,5 @@
+use core::cell::Cell;
+
 use svtav1_dsp::restoration::{
     RESTORE_NONE, RESTORE_WIENER, RestUnitParams, WIENER_FILT_TAP0_MAXV, WIENER_FILT_TAP0_MINV,
     WIENER_FILT_TAP1_MAXV, WIENER_FILT_TAP1_MINV, WIENER_FILT_TAP2_MAXV, WIENER_FILT_TAP2_MINV,
@@ -12,10 +14,11 @@ use svtav1_encoder::pipeline::{
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{PixelRect, PlanarView, PlaneRole};
 use zenpsy_api::{
-    MetricResult, PatchSession, PreparePatchSession, PreparedPatchSession, PreparedReference,
+    MetricResult, PatchDecision, PatchSession, PreparePatchSession, PreparedPatchSession,
+    PreparedReference, StageDecision,
 };
 
-use super::config::PsyRdoConfig;
+use super::config::{PsyRdoConfig, PsyReconFormat};
 use super::recon_buf::{ReconFrameBuf, fill_buf_from_planes, fill_rect_from_planes};
 use super::{ValidatedPsyInput, build_base_eval_opts, select_score};
 use crate::At;
@@ -31,25 +34,39 @@ pub(super) struct PatchPostFilterRefiner<'a, P: PreparePatchSession> {
     input: &'a ValidatedPsyInput,
     bit_depth: u8,
     config: &'a PsyRdoConfig,
+    patch_format: PsyReconFormat,
+    patch_score_key: Option<&'a str>,
     pulse: &'a dyn how_far::Pulse,
+    has_final_loss: &'a Cell<bool>,
+    changed_any: &'a Cell<bool>,
     /// Reused across CDEF and loop-restoration refinement via `reset_candidate`.
     session: Option<PreparedPatchSession<P::Session<'a>>>,
     /// Reused full-frame conversion buffer across CDEF and LR refinement.
     base_buf: Option<ReconFrameBuf>,
     pub(super) cdef_blocks_changed: usize,
     pub(super) lr_units_changed: usize,
-    pub(super) first_baseline_loss: Option<f64>,
+    pub(super) cdef_baseline_loss: Option<f64>,
+    pub(super) cdef_final_loss: Option<f64>,
+    pub(super) lr_baseline_loss: Option<f64>,
+    pub(super) lr_final_loss: Option<f64>,
+    pub(super) final_loss: Option<f64>,
     pub(super) metric_err: Option<At<zenpsy_api::MetricError>>,
+    pub(super) encode_err: Option<At<EncodeError>>,
 }
 
 impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         prepared: &'a PreparedReference<P>,
         view: &'a PlanarView<'a>,
         input: &'a ValidatedPsyInput,
         bit_depth: u8,
         config: &'a PsyRdoConfig,
+        patch_format: PsyReconFormat,
+        patch_score_key: Option<&'a str>,
         pulse: &'a dyn how_far::Pulse,
+        has_final_loss: &'a Cell<bool>,
+        changed_any: &'a Cell<bool>,
     ) -> Self {
         Self {
             prepared,
@@ -57,13 +74,22 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
             input,
             bit_depth,
             config,
+            patch_format,
+            patch_score_key,
             pulse,
+            has_final_loss,
+            changed_any,
             session: None,
             base_buf: None,
             cdef_blocks_changed: 0,
             lr_units_changed: 0,
-            first_baseline_loss: None,
+            cdef_baseline_loss: None,
+            cdef_final_loss: None,
+            lr_baseline_loss: None,
+            lr_final_loss: None,
+            final_loss: None,
             metric_err: None,
+            encode_err: None,
         }
     }
 
@@ -80,6 +106,19 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
         ))
     }
 
+    fn stash_encode_err(&mut self, err: At<EncodeError>) -> At<svtav1_types::EncodeError> {
+        if matches!(err.error(), EncodeError::Cancelled(_)) {
+            return err.map_error(|e| match e {
+                EncodeError::Cancelled(r) => svtav1_types::EncodeError::Cancelled(r),
+                _ => unreachable!(),
+            });
+        }
+        self.encode_err = Some(err);
+        whereat::at!(svtav1_types::EncodeError::UnsupportedConfig(
+            "zenpsy RDO frame conversion failed",
+        ))
+    }
+
     /// Populate `self.base_buf` from the baseline planes and either initialize
     /// or reset `self.session` to that baseline, returning its baseline loss.
     #[allow(clippy::too_many_arguments)]
@@ -90,11 +129,10 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
         stride_y: usize,
         stride_uv: usize,
         opts: zenpsy_api::EvalOpts<'_>,
-        update_baseline: bool,
     ) -> svtav1_types::EncodeResult<f64> {
         let base_buf = self.base_buf.get_or_insert_with(|| {
             ReconFrameBuf::new(
-                self.config.recon_format(),
+                self.patch_format,
                 self.input.width,
                 self.input.height,
                 self.input.chroma_format,
@@ -104,7 +142,7 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
                 self.input.is_rgb_identity,
             )
         });
-        fill_buf_from_planes(
+        if let Err(e) = fill_buf_from_planes(
             hbd,
             u8_planes,
             stride_y,
@@ -112,11 +150,15 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
             self.input,
             self.bit_depth,
             base_buf,
-        )
-        .map_err(encode_err_to_pipeline)?;
+        ) {
+            return Err(self.stash_encode_err(e));
+        }
 
         let res = {
-            let base_frame = base_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
+            let base_frame = match base_buf.as_frame_view() {
+                Ok(f) => f,
+                Err(e) => return Err(self.stash_encode_err(e)),
+            };
             if let Some(session) = self.session.as_mut() {
                 session.reset_candidate(&base_frame, opts).map(|_| ())
             } else {
@@ -135,50 +177,64 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
 
         let loss = match current_session_loss(
             self.session.as_ref().expect("session initialized above"),
-            self.config.score_key(),
+            self.patch_score_key,
         ) {
             Ok(v) => v,
             Err(e) => return Err(self.stash_metric_err(e)),
         };
-        if update_baseline || self.first_baseline_loss.is_none() {
-            self.first_baseline_loss = Some(loss);
-        }
         Ok(loss)
     }
 
-    /// Compute exact luma MSE (normalized to 8-bit squared error) on `rect`
-    /// between the source plane and the candidate reconstruction plane.
-    fn rect_luma_mse(
+    /// Compute exact plane MSE (normalized to 8-bit squared error) on
+    /// `[x0..x0+bw] x [y0..y0+bh]` in plane coordinates between the source
+    /// plane and the candidate reconstruction plane (works for luma and chroma).
+    #[allow(clippy::too_many_arguments)]
+    fn rect_plane_mse(
         &self,
-        rect: PixelRect,
-        hbd_y: Option<&[u16]>,
-        u8_y: &[u8],
-        stride_y: usize,
+        plane: usize,
+        x0: usize,
+        y0: usize,
+        bw: usize,
+        bh: usize,
+        hbd_plane: Option<&[u16]>,
+        u8_plane: &[u8],
+        stride: usize,
     ) -> f64 {
-        let p0 = if self.input.is_rgb_identity {
-            self.view.plane_by_role(PlaneRole::G)
+        let role = if self.input.is_rgb_identity {
+            match plane {
+                0 => PlaneRole::G,
+                1 => PlaneRole::B,
+                _ => PlaneRole::R,
+            }
         } else {
-            self.view.plane_by_role(PlaneRole::Y)
+            match plane {
+                0 => PlaneRole::Y,
+                1 => PlaneRole::Cb,
+                _ => PlaneRole::Cr,
+            }
         };
-        let Some(src_plane) = p0 else {
+        let Some(src_plane) = self.view.plane_by_role(role) else {
             return 0.0;
         };
-        let x0 = rect.x as usize;
-        let y0 = rect.y as usize;
-        let bw = rect.width as usize;
-        let bh = rect.height as usize;
+        let sw = src_plane.width() as usize;
+        let sh = src_plane.height() as usize;
+        if x0 >= sw || y0 >= sh {
+            return 0.0;
+        }
+        let bw = bw.min(sw - x0);
+        let bh = bh.min(sh - y0);
         if bw == 0 || bh == 0 {
             return 0.0;
         }
         let inv_bd_sq = 1.0 / f64::from(1u32 << (2 * self.bit_depth.saturating_sub(8)));
         let mut sum = 0.0f64;
         if self.bit_depth > 8
-            && let Some(ry16) = hbd_y
+            && let Some(rp16) = hbd_plane
         {
             for r in 0..bh {
                 let py = y0 + r;
                 let srow = src_plane.row(py as u32);
-                let rrow = &ry16[py * stride_y + x0..py * stride_y + x0 + bw];
+                let rrow = &rp16[py * stride + x0..py * stride + x0 + bw];
                 for c in 0..bw {
                     let s = u16::from_ne_bytes([srow[(x0 + c) * 2], srow[(x0 + c) * 2 + 1]]);
                     let d = f64::from(s) - f64::from(rrow[c]);
@@ -189,7 +245,7 @@ impl<'a, P: PreparePatchSession> PatchPostFilterRefiner<'a, P> {
             for r in 0..bh {
                 let py = y0 + r;
                 let srow = &src_plane.row(py as u32)[x0..x0 + bw];
-                let rrow = &u8_y[py * stride_y + x0..py * stride_y + x0 + bw];
+                let rrow = &u8_plane[py * stride + x0..py * stride + x0 + bw];
                 for c in 0..bw {
                     let d = i32::from(srow[c]) - i32::from(rrow[c]);
                     sum += f64::from(d * d);
@@ -281,12 +337,18 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
             ctx.w,
             ctx.acw,
             opts,
-            false,
         )?;
+        self.cdef_baseline_loss = Some(start_loss);
         let mut current_loss = start_loss;
+        let supports_staged = self
+            .session
+            .as_mut()
+            .expect("session active")
+            .as_staged_mut()
+            .is_some();
 
         let mut patch_buf = ReconFrameBuf::new(
-            self.config.recon_format(),
+            self.patch_format,
             64.min(self.input.width),
             64.min(self.input.height),
             self.input.chroma_format,
@@ -297,6 +359,10 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
         );
         let mut prep = CdefFbPrep::new();
         let total_fbs = (nvfb * nhfb).max(1) as f64;
+        let rate_weight = self.config.rate_weight();
+        let tie_eps = if rate_weight > 0.0 { 0.0 } else { 1e-9 };
+        let score_key = self.patch_score_key;
+        let num_alts = cdef.strengths.len() - 1;
         let mut non_skip_fbs = 0usize;
         let mut changed_here = 0usize;
 
@@ -324,8 +390,12 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                 }
                 non_skip_fbs += 1;
 
-                let cur_mse = self.rect_luma_mse(
-                    rect,
+                let cur_mse = self.rect_plane_mse(
+                    0,
+                    rect.x as usize,
+                    rect.y as usize,
+                    rect.width as usize,
+                    rect.height as usize,
                     cand_hbd.as_ref().map(|(y, _, _)| y.as_slice()),
                     &cand_y8,
                     ctx.w,
@@ -333,6 +403,112 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
 
                 let fb = fbr * nhfb + fbc;
                 let cur_idx = cdef.fb_idx[fb] as usize;
+
+                if num_alts == 1 {
+                    // Single alternative (cdef_bits == 1 or provisional 0 -> 1):
+                    // transactional `try_patch` commits in one step without
+                    // recomputing on accept.
+                    let cand_idx = 1 - cur_idx;
+                    let (fy, fuv) = cdef.strengths[cand_idx];
+                    apply_cdef_fb_to_cand(
+                        &mut prep,
+                        ctx,
+                        cdef.damping,
+                        fy,
+                        fuv,
+                        cand_hbd.as_mut(),
+                        &mut cand_y8,
+                        &mut cand_u8,
+                        &mut cand_v8,
+                    );
+                    let cand_mse = self.rect_plane_mse(
+                        0,
+                        rect.x as usize,
+                        rect.y as usize,
+                        rect.width as usize,
+                        rect.height as usize,
+                        cand_hbd.as_ref().map(|(y, _, _)| y.as_slice()),
+                        &cand_y8,
+                        ctx.w,
+                    );
+                    patch_buf.resize(bw, bh);
+                    fill_rect_from_planes(
+                        cand_hbd
+                            .as_ref()
+                            .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                        (&cand_y8, &cand_u8, &cand_v8),
+                        ctx.w,
+                        ctx.acw,
+                        rect,
+                        self.input,
+                        self.bit_depth,
+                        &mut patch_buf,
+                    )
+                    .map_err(|e| self.stash_encode_err(e))?;
+                    let patch_frame = patch_buf
+                        .as_frame_view()
+                        .map_err(|e| self.stash_encode_err(e))?;
+                    let mut accepted_loss = f64::INFINITY;
+                    let try_res = self.session.as_mut().expect("session active").try_patch(
+                        rect,
+                        &patch_frame,
+                        opts,
+                        &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            let cand_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            if let Some(gain) = cdef_candidate_gain(
+                                rate_weight,
+                                total_fbs,
+                                current_loss,
+                                cand_loss,
+                                cur_mse,
+                                cand_mse,
+                            ) && gain > tie_eps
+                            {
+                                accepted_loss = cand_loss;
+                                Ok(PatchDecision::Commit)
+                            } else {
+                                Ok(PatchDecision::Rollback)
+                            }
+                        },
+                    );
+                    let decision = match try_res {
+                        Ok(d) => d,
+                        Err(e) => return Err(self.stash_metric_err(e)),
+                    };
+                    if decision == PatchDecision::Commit {
+                        cdef.fb_idx[fb] = cand_idx as u8;
+                        current_loss = accepted_loss;
+                        changed_here += 1;
+                    } else {
+                        let (cy, cuv) = cdef.strengths[cur_idx];
+                        apply_cdef_fb_to_cand(
+                            &mut prep,
+                            ctx,
+                            cdef.damping,
+                            cy,
+                            cuv,
+                            cand_hbd.as_mut(),
+                            &mut cand_y8,
+                            &mut cand_u8,
+                            &mut cand_v8,
+                        );
+                    }
+                    continue;
+                }
+
+                // Multi-alternative (>= 2 alternatives): use `StagedPatchSession`
+                // when supported to avoid recomputing the winner on commit, with
+                // automatic fallback to `with_probe_patch` + `with_apply_patch`.
+                if supports_staged {
+                    self.session
+                        .as_mut()
+                        .expect("session active")
+                        .as_staged_mut()
+                        .expect("staged checked")
+                        .discard_staged();
+                }
+
                 let mut best_idx = cur_idx;
                 let mut best_loss = current_loss;
                 let mut best_score_gain = 0.0f64;
@@ -341,41 +517,23 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                     if cand_idx == cur_idx {
                         continue;
                     }
-                    if let (Some((py, pu, pv)), Some((cy, cu, cv))) = (ctx.hbd, cand_hbd.as_mut()) {
-                        prep.apply_hbd(
-                            py,
-                            pu,
-                            pv,
-                            cy,
-                            cu,
-                            cv,
-                            ctx.w,
-                            ctx.h,
-                            ctx.filter_chroma,
-                            cdef.damping,
-                            ctx.bit_depth,
-                            fy,
-                            fuv,
-                        );
-                    } else {
-                        prep.apply_8(
-                            ctx.y8,
-                            ctx.u8,
-                            ctx.v8,
-                            &mut cand_y8,
-                            &mut cand_u8,
-                            &mut cand_v8,
-                            ctx.w,
-                            ctx.h,
-                            ctx.filter_chroma,
-                            cdef.damping,
-                            fy,
-                            fuv,
-                        );
-                    }
-
-                    let cand_mse = self.rect_luma_mse(
-                        rect,
+                    apply_cdef_fb_to_cand(
+                        &mut prep,
+                        ctx,
+                        cdef.damping,
+                        fy,
+                        fuv,
+                        cand_hbd.as_mut(),
+                        &mut cand_y8,
+                        &mut cand_u8,
+                        &mut cand_v8,
+                    );
+                    let cand_mse = self.rect_plane_mse(
+                        0,
+                        rect.x as usize,
+                        rect.y as usize,
+                        rect.width as usize,
+                        rect.height as usize,
                         cand_hbd.as_ref().map(|(y, _, _)| y.as_slice()),
                         &cand_y8,
                         ctx.w,
@@ -394,41 +552,65 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                         self.bit_depth,
                         &mut patch_buf,
                     )
-                    .map_err(encode_err_to_pipeline)?;
-                    let patch_frame = patch_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
-                    let mut cand_loss = f64::INFINITY;
-                    let score_key = self.config.score_key();
-                    let probe_res = self
-                        .session
-                        .as_mut()
-                        .expect("session active")
-                        .with_probe_patch(rect, &patch_frame, opts, &mut |eval| {
-                            let sc = select_score(*eval, score_key)?;
-                            cand_loss = sc.loss().unwrap_or(f64::INFINITY);
-                            Ok(())
-                        });
-                    if let Err(e) = probe_res {
-                        return Err(self.stash_metric_err(e));
-                    }
+                    .map_err(|e| self.stash_encode_err(e))?;
+                    let patch_frame = patch_buf
+                        .as_frame_view()
+                        .map_err(|e| self.stash_encode_err(e))?;
 
-                    // Resolution- and scale-invariant MSE-regularized acceptance:
-                    // CDEF runs before Wiener LR, so switching blocks away from
-                    // SVT's SSE pick on tiny pre-LR jitter degrades PSNR/VMAF/BA
-                    // and Wiener's input. Require local perceptual gain to beat
-                    // hysteresis + any local MSE degradation when rate_weight > 0.
-                    if cand_loss + 1e-9 < current_loss {
-                        if self.config.rate_weight() > 0.0 && current_loss > 0.0 {
-                            let local_psy_gain =
-                                total_fbs * (current_loss - cand_loss) / current_loss;
-                            let local_mse_cost = ((cand_mse - cur_mse) / cur_mse.max(1.0)).max(0.0);
-                            let net_gain = local_psy_gain - (0.005 + 0.50 * local_mse_cost);
-                            let mse_ok = local_mse_cost <= 0.12 || local_psy_gain > 0.15;
-                            if mse_ok && net_gain > best_score_gain {
-                                best_score_gain = net_gain;
-                                best_loss = cand_loss;
-                                best_idx = cand_idx;
-                            }
-                        } else if cand_loss + 1e-9 < best_loss {
+                    if supports_staged {
+                        let stage_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .as_staged_mut()
+                            .expect("staged checked")
+                            .stage_patch(rect, &patch_frame, opts, &mut |eval| {
+                                let sc = select_score(*eval, score_key)?;
+                                let cand_loss = sc.loss().unwrap_or(f64::INFINITY);
+                                if let Some(gain) = cdef_candidate_gain(
+                                    rate_weight,
+                                    total_fbs,
+                                    current_loss,
+                                    cand_loss,
+                                    cur_mse,
+                                    cand_mse,
+                                ) && gain > best_score_gain + tie_eps
+                                {
+                                    best_score_gain = gain;
+                                    best_loss = cand_loss;
+                                    best_idx = cand_idx;
+                                    Ok(StageDecision::KeepAsBest)
+                                } else {
+                                    Ok(StageDecision::Discard)
+                                }
+                            });
+                        if let Err(e) = stage_res {
+                            return Err(self.stash_metric_err(e));
+                        }
+                    } else {
+                        let mut cand_loss = f64::INFINITY;
+                        let probe_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .with_probe_patch(rect, &patch_frame, opts, &mut |eval| {
+                                let sc = select_score(*eval, score_key)?;
+                                cand_loss = sc.loss().unwrap_or(f64::INFINITY);
+                                Ok(())
+                            });
+                        if let Err(e) = probe_res {
+                            return Err(self.stash_metric_err(e));
+                        }
+                        if let Some(gain) = cdef_candidate_gain(
+                            rate_weight,
+                            total_fbs,
+                            current_loss,
+                            cand_loss,
+                            cur_mse,
+                            cand_mse,
+                        ) && gain > best_score_gain + tie_eps
+                        {
+                            best_score_gain = gain;
                             best_loss = cand_loss;
                             best_idx = cand_idx;
                         }
@@ -437,62 +619,56 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
 
                 // Restore winning strength into cand_* planes, and commit if changed.
                 let (wy, wuv) = cdef.strengths[best_idx];
-                if let (Some((py, pu, pv)), Some((cy, cu, cv))) = (ctx.hbd, cand_hbd.as_mut()) {
-                    prep.apply_hbd(
-                        py,
-                        pu,
-                        pv,
-                        cy,
-                        cu,
-                        cv,
-                        ctx.w,
-                        ctx.h,
-                        ctx.filter_chroma,
-                        cdef.damping,
-                        ctx.bit_depth,
-                        wy,
-                        wuv,
-                    );
-                } else {
-                    prep.apply_8(
-                        ctx.y8,
-                        ctx.u8,
-                        ctx.v8,
-                        &mut cand_y8,
-                        &mut cand_u8,
-                        &mut cand_v8,
-                        ctx.w,
-                        ctx.h,
-                        ctx.filter_chroma,
-                        cdef.damping,
-                        wy,
-                        wuv,
-                    );
-                }
+                apply_cdef_fb_to_cand(
+                    &mut prep,
+                    ctx,
+                    cdef.damping,
+                    wy,
+                    wuv,
+                    cand_hbd.as_mut(),
+                    &mut cand_y8,
+                    &mut cand_u8,
+                    &mut cand_v8,
+                );
 
                 if best_idx != cur_idx {
-                    patch_buf.resize(bw, bh);
-                    fill_rect_from_planes(
-                        cand_hbd
-                            .as_ref()
-                            .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
-                        (&cand_y8, &cand_u8, &cand_v8),
-                        ctx.w,
-                        ctx.acw,
-                        rect,
-                        self.input,
-                        self.bit_depth,
-                        &mut patch_buf,
-                    )
-                    .map_err(encode_err_to_pipeline)?;
-                    let patch_frame = patch_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
-                    let apply_res = self
-                        .session
-                        .as_mut()
-                        .expect("session active")
-                        .with_apply_patch(rect, &patch_frame, opts, &mut |_| Ok(()));
-                    if let Err(e) = apply_res {
-                        return Err(self.stash_metric_err(e));
+                    if supports_staged {
+                        let commit_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .as_staged_mut()
+                            .expect("staged checked")
+                            .commit_staged();
+                        if let Err(e) = commit_res {
+                            return Err(self.stash_metric_err(e));
+                        }
+                    } else {
+                        patch_buf.resize(bw, bh);
+                        fill_rect_from_planes(
+                            cand_hbd
+                                .as_ref()
+                                .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                            (&cand_y8, &cand_u8, &cand_v8),
+                            ctx.w,
+                            ctx.acw,
+                            rect,
+                            self.input,
+                            self.bit_depth,
+                            &mut patch_buf,
+                        )
+                        .map_err(|e| self.stash_encode_err(e))?;
+                        let patch_frame = patch_buf
+                            .as_frame_view()
+                            .map_err(|e| self.stash_encode_err(e))?;
+                        let apply_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .with_apply_patch(rect, &patch_frame, opts, &mut |_| Ok(()));
+                        if let Err(e) = apply_res {
+                            return Err(self.stash_metric_err(e));
+                        }
                     }
                     cdef.fb_idx[fb] = best_idx as u8;
                     current_loss = best_loss;
@@ -503,32 +679,43 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
 
         if was_single {
             // Upgrading cdef_bits 0 -> 1 adds 12 header bits + 1 bit per non-skip
-            // 64x64 block. Only commit when whole-frame perceptual loss drop pays
-            // for those extra bits with conservative margin.
+            // 64x64 block. Scale bpp estimate by the active-block fraction so
+            // sparse UI/screen frames do not inflate bytes for negligible gain.
             let extra_bytes = (12.0 + non_skip_fbs as f64) / 8.0;
             let px = f64::from(self.input.width) * f64::from(self.input.height);
-            // Conservative low-bitrate bpp estimate so small/coarse frames need
-            // a real perceptual gain before paying cdef_bits = 1 overhead.
-            let est_bpp = (0.45 * (1.0 - f64::from(ctx.base_qindex) / 280.0)).max(0.06);
+            let active_frac = (non_skip_fbs as f64 / total_fbs).clamp(0.10, 1.0);
+            let est_bpp =
+                (0.45 * active_frac * (1.0 - f64::from(ctx.base_qindex) / 280.0)).max(0.03);
             let est_bytes = (px * est_bpp / 8.0).max(256.0);
             let rel_gain = if start_loss > 0.0 {
                 (start_loss - current_loss) / start_loss
             } else {
                 0.0
             };
-            let min_gain = if self.config.rate_weight() > 0.0 {
+            let min_gain = if rate_weight > 0.0 {
                 (2.0 * extra_bytes / est_bytes).max(0.004)
             } else {
                 0.0
             };
             if changed_here == 0 || rel_gain <= min_gain {
                 *cdef = orig_cdef;
+                self.cdef_final_loss = Some(start_loss);
+                self.final_loss = Some(start_loss);
             } else {
                 self.cdef_blocks_changed += changed_here;
+                self.changed_any.set(true);
+                self.cdef_final_loss = Some(current_loss);
+                self.final_loss = Some(current_loss);
             }
         } else {
             self.cdef_blocks_changed += changed_here;
+            if changed_here > 0 {
+                self.changed_any.set(true);
+            }
+            self.cdef_final_loss = Some(current_loss);
+            self.final_loss = Some(current_loss);
         }
+        self.has_final_loss.set(true);
         Ok(())
     }
 
@@ -537,7 +724,13 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
         ctx: &LrRefineCtx<'_>,
         rest: &mut FrameRestInfo,
     ) -> svtav1_types::EncodeResult<()> {
-        if !self.config.enable_patch_lr_rdo() || !rest.any_non_none() {
+        if !rest.any_non_none() {
+            return Ok(());
+        }
+        if !self.config.enable_patch_lr_rdo() {
+            // The frame is still loop-restored after CDEF, so the CDEF-stage loss is stale.
+            self.final_loss = None;
+            self.has_final_loss.set(false);
             return Ok(());
         }
         let opts = build_base_eval_opts(self.pulse, self.config);
@@ -615,8 +808,7 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
         }
 
         // Reuses `self.base_buf` and `self.session` via `reset_candidate` when
-        // CDEF refinement already built the metric session, and updates
-        // baseline_loss to the post-LR baseline.
+        // CDEF refinement already built the metric session.
         let mut current_loss = self.reset_or_prepare_session(
             lr_hbd
                 .as_ref()
@@ -625,11 +817,17 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
             ctx.w,
             ctx.cw,
             opts,
-            true,
         )?;
+        self.lr_baseline_loss = Some(current_loss);
+        let supports_staged = self
+            .session
+            .as_mut()
+            .expect("session active")
+            .as_staged_mut()
+            .is_some();
 
         let mut patch_buf = ReconFrameBuf::new(
-            self.config.recon_format(),
+            self.patch_format,
             self.input.width.min(256),
             self.input.height.min(256),
             self.input.chroma_format,
@@ -641,6 +839,9 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
 
         let ss_chroma = usize::from(self.input.chroma_format == ChromaFormat::Yuv420);
         let num_planes = if has_chroma { 3 } else { 1 };
+        let rate_weight = self.config.rate_weight();
+        let tie_eps = if rate_weight > 0.0 { 0.0 } else { 1e-9 };
+        let score_key = self.patch_score_key;
 
         for plane in 0..num_planes {
             let pr = &mut rest.planes[plane];
@@ -761,28 +962,55 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                 let ry0 = limits.v_start.max(0) as usize;
                 let rx1 = (limits.h_end.max(0) as usize).min(pw);
                 let ry1 = (limits.v_end.max(0) as usize).min(ph);
+                let rbw = rx1.saturating_sub(rx0);
+                let rbh = ry1.saturating_sub(ry0);
 
-                let cur_mse = if plane == 0 {
-                    self.rect_luma_mse(
-                        rect,
-                        lr_hbd.as_ref().map(|(y, _, _)| y.as_slice()),
-                        &lr_y8,
-                        ctx.w,
-                    )
+                let cur_mse = self.rect_plane_mse(
+                    plane,
+                    rx0,
+                    ry0,
+                    rbw,
+                    rbh,
+                    lr_hbd.as_ref().map(|(y, u, v)| match plane {
+                        0 => y.as_slice(),
+                        1 => u.as_slice(),
+                        _ => v.as_slice(),
+                    }),
+                    match plane {
+                        0 => &lr_y8,
+                        1 => &lr_u8,
+                        _ => &lr_v8,
+                    },
+                    stride,
+                );
+                let none_mse = self.rect_plane_mse(
+                    plane,
+                    rx0,
+                    ry0,
+                    rbw,
+                    rbh,
+                    ctx.hbd.map(|(y, u, v)| match plane {
+                        0 => y,
+                        1 => u,
+                        _ => v,
+                    }),
+                    match plane {
+                        0 => ctx.y8,
+                        1 => ctx.u8,
+                        _ => ctx.v8,
+                    },
+                    stride,
+                );
+
+                // Check whether a non-identity damped Wiener (0.5x taps) candidate exists.
+                let damped_cand = if pr.units[unit_idx].rtype == RESTORE_WIENER {
+                    let d = damp_wiener_info(&pr.units[unit_idx].wiener, plane > 0);
+                    (d != pr.units[unit_idx].wiener && !wiener_is_identity(&d)).then_some(d)
                 } else {
-                    0.0
+                    None
                 };
 
-                let mut best_choice: Option<(u8, Option<WienerInfo>, f64)> = None;
-                let mut best_score_gain = 0.0f64;
-                let score_key = self.config.score_key();
-
-                // Candidate 1: RESTORE_NONE (saves Wiener tap bits and removes ringing).
-                let none_mse = if plane == 0 {
-                    self.rect_luma_mse(rect, ctx.hbd.map(|(y, _, _)| y), ctx.y8, ctx.w)
-                } else {
-                    0.0
-                };
+                // Populate `patch_buf` with Candidate 1: RESTORE_NONE.
                 patch_buf.resize(rect.width, rect.height);
                 if let (Some((py, pu, pv)), Some((pre_y, pre_u, pre_v))) =
                     (lr_hbd.as_ref(), ctx.hbd)
@@ -802,7 +1030,7 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                         self.bit_depth,
                         &mut patch_buf,
                     )
-                    .map_err(encode_err_to_pipeline)?;
+                    .map_err(|e| self.stash_encode_err(e))?;
                 } else {
                     let (sy, su, sv) = match plane {
                         0 => (ctx.y8, lr_u8.as_slice(), lr_v8.as_slice()),
@@ -819,221 +1047,179 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                         self.bit_depth,
                         &mut patch_buf,
                     )
-                    .map_err(encode_err_to_pipeline)?;
+                    .map_err(|e| self.stash_encode_err(e))?;
                 }
-                let patch_frame = patch_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
-                let mut none_loss = f64::INFINITY;
-                let probe_res = self
-                    .session
-                    .as_mut()
-                    .expect("session active")
-                    .with_probe_patch(rect, &patch_frame, opts, &mut |eval| {
-                        let sc = select_score(*eval, score_key)?;
-                        none_loss = sc.loss().unwrap_or(f64::INFINITY);
-                        Ok(())
-                    });
-                if let Err(e) = probe_res {
-                    return Err(self.stash_metric_err(e));
+
+                if damped_cand.is_none() {
+                    // Single alternative (RESTORE_NONE only, e.g. SGRPROJ or
+                    // identity-damped Wiener): transactional `try_patch`.
+                    let patch_frame = patch_buf
+                        .as_frame_view()
+                        .map_err(|e| self.stash_encode_err(e))?;
+                    let mut accepted_loss = f64::INFINITY;
+                    let try_res = self.session.as_mut().expect("session active").try_patch(
+                        rect,
+                        &patch_frame,
+                        opts,
+                        &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            let none_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            if let Some(gain) = lr_candidate_gain(
+                                rate_weight,
+                                total_units,
+                                current_loss,
+                                none_loss,
+                                cur_mse,
+                                none_mse,
+                                0.002,
+                            ) && gain > tie_eps
+                            {
+                                accepted_loss = none_loss;
+                                Ok(PatchDecision::Commit)
+                            } else {
+                                Ok(PatchDecision::Rollback)
+                            }
+                        },
+                    );
+                    let decision = match try_res {
+                        Ok(d) => d,
+                        Err(e) => return Err(self.stash_metric_err(e)),
+                    };
+                    if decision == PatchDecision::Commit {
+                        copy_lr_unit_planes(
+                            plane,
+                            RESTORE_NONE,
+                            rx0,
+                            ry0,
+                            rx1,
+                            ry1,
+                            stride,
+                            ctx,
+                            lr_hbd.as_mut(),
+                            &mut lr_y8,
+                            &mut lr_u8,
+                            &mut lr_v8,
+                            &tmp_plane_u16,
+                            &tmp_plane_u8,
+                        );
+                        pr.units[unit_idx].rtype = RESTORE_NONE;
+                        current_loss = accepted_loss;
+                        self.lr_units_changed += 1;
+                        self.changed_any.set(true);
+                    }
+                    continue;
                 }
-                if none_loss + 1e-9 < current_loss {
-                    if self.config.rate_weight() > 0.0 && current_loss > 0.0 {
-                        let local_psy_gain =
-                            total_units * (current_loss - none_loss) / current_loss;
-                        let local_mse_cost = if plane == 0 {
-                            ((none_mse - cur_mse) / cur_mse.max(1.0)).max(0.0)
-                        } else {
-                            0.0
-                        };
-                        let net_gain = local_psy_gain - (0.002 + 0.45 * local_mse_cost);
-                        let mse_ok = local_mse_cost <= 0.06 || local_psy_gain > 0.12;
-                        if mse_ok && net_gain > best_score_gain {
-                            best_score_gain = net_gain;
-                            best_choice = Some((RESTORE_NONE, None, none_loss));
-                        }
-                    } else {
-                        best_score_gain = current_loss - none_loss;
+
+                // Two alternatives (RESTORE_NONE + damped Wiener): use
+                // `StagedPatchSession` when supported, else `probe + apply`.
+                let damped = damped_cand.expect("checked Some above");
+                if supports_staged {
+                    self.session
+                        .as_mut()
+                        .expect("session active")
+                        .as_staged_mut()
+                        .expect("staged checked")
+                        .discard_staged();
+                }
+
+                let mut best_choice: Option<(u8, Option<WienerInfo>, f64)> = None;
+                let mut best_score_gain = 0.0f64;
+
+                let patch_frame = patch_buf
+                    .as_frame_view()
+                    .map_err(|e| self.stash_encode_err(e))?;
+                if supports_staged {
+                    let stage_res = self
+                        .session
+                        .as_mut()
+                        .expect("session active")
+                        .as_staged_mut()
+                        .expect("staged checked")
+                        .stage_patch(rect, &patch_frame, opts, &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            let none_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            if let Some(gain) = lr_candidate_gain(
+                                rate_weight,
+                                total_units,
+                                current_loss,
+                                none_loss,
+                                cur_mse,
+                                none_mse,
+                                0.002,
+                            ) && gain > best_score_gain + tie_eps
+                            {
+                                best_score_gain = gain;
+                                best_choice = Some((RESTORE_NONE, None, none_loss));
+                                Ok(StageDecision::KeepAsBest)
+                            } else {
+                                Ok(StageDecision::Discard)
+                            }
+                        });
+                    if let Err(e) = stage_res {
+                        return Err(self.stash_metric_err(e));
+                    }
+                } else {
+                    let mut none_loss = f64::INFINITY;
+                    let probe_res = self
+                        .session
+                        .as_mut()
+                        .expect("session active")
+                        .with_probe_patch(rect, &patch_frame, opts, &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            none_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            Ok(())
+                        });
+                    if let Err(e) = probe_res {
+                        return Err(self.stash_metric_err(e));
+                    }
+                    if let Some(gain) = lr_candidate_gain(
+                        rate_weight,
+                        total_units,
+                        current_loss,
+                        none_loss,
+                        cur_mse,
+                        none_mse,
+                        0.002,
+                    ) && gain > best_score_gain + tie_eps
+                    {
+                        best_score_gain = gain;
                         best_choice = Some((RESTORE_NONE, None, none_loss));
                     }
                 }
 
-                // Candidate 2: Damped Wiener (0.5x taps toward identity) — reduces
-                // Wiener ringing on sharp edges while preserving deblurring!
-                if pr.units[unit_idx].rtype == RESTORE_WIENER {
-                    let damped = damp_wiener_info(&pr.units[unit_idx].wiener, plane > 0);
-                    if damped != pr.units[unit_idx].wiener && !wiener_is_identity(&damped) {
-                        let rui = RestUnitParams::wiener(damped);
-                        if let (Some((py, pu, pv)), Some(b16)) =
-                            (lr_hbd.as_ref(), bounds_u16.as_ref())
-                        {
-                            loop_restoration_filter_unit_hbd(
-                                true,
-                                &limits,
-                                &rui,
-                                &b16[plane],
-                                &tile_rect,
-                                0,
-                                ss as i32,
-                                ss as i32,
-                                &mut pad_src_u16,
-                                p_origin,
-                                p_stride,
-                                &mut dst_pad_u16,
-                                p_origin,
-                                p_stride,
-                                i32::from(ctx.bit_depth),
-                            );
-                            for r in ry0..ry1 {
-                                let src_off = p_origin + r * p_stride + rx0;
-                                let dst_off = r * stride + rx0;
-                                tmp_plane_u16[dst_off..dst_off + (rx1 - rx0)]
-                                    .copy_from_slice(&dst_pad_u16[src_off..src_off + (rx1 - rx0)]);
-                            }
-                            let (sy, su, sv) = match plane {
-                                0 => (tmp_plane_u16.as_slice(), pu.as_slice(), pv.as_slice()),
-                                1 => (py.as_slice(), tmp_plane_u16.as_slice(), pv.as_slice()),
-                                _ => (py.as_slice(), pu.as_slice(), tmp_plane_u16.as_slice()),
-                            };
-                            fill_rect_from_planes(
-                                Some((sy, su, sv)),
-                                (&lr_y8, &lr_u8, &lr_v8),
-                                ctx.w,
-                                ctx.cw,
-                                rect,
-                                self.input,
-                                self.bit_depth,
-                                &mut patch_buf,
-                            )
-                            .map_err(encode_err_to_pipeline)?;
-                        } else if let Some(b8) = bounds_u8.as_ref() {
-                            loop_restoration_filter_unit(
-                                true,
-                                &limits,
-                                &rui,
-                                &b8[plane],
-                                &tile_rect,
-                                0,
-                                ss as i32,
-                                ss as i32,
-                                &mut pad_src_u8,
-                                p_origin,
-                                p_stride,
-                                &mut dst_pad_u8,
-                                p_origin,
-                                p_stride,
-                            );
-                            for r in ry0..ry1 {
-                                let src_off = p_origin + r * p_stride + rx0;
-                                let dst_off = r * stride + rx0;
-                                tmp_plane_u8[dst_off..dst_off + (rx1 - rx0)]
-                                    .copy_from_slice(&dst_pad_u8[src_off..src_off + (rx1 - rx0)]);
-                            }
-                            let (sy, su, sv) = match plane {
-                                0 => (tmp_plane_u8.as_slice(), lr_u8.as_slice(), lr_v8.as_slice()),
-                                1 => (lr_y8.as_slice(), tmp_plane_u8.as_slice(), lr_v8.as_slice()),
-                                _ => (lr_y8.as_slice(), lr_u8.as_slice(), tmp_plane_u8.as_slice()),
-                            };
-                            fill_rect_from_planes(
-                                None,
-                                (sy, su, sv),
-                                ctx.w,
-                                ctx.cw,
-                                rect,
-                                self.input,
-                                self.bit_depth,
-                                &mut patch_buf,
-                            )
-                            .map_err(encode_err_to_pipeline)?;
-                        }
-
-                        let damp_mse = if plane == 0 {
-                            self.rect_luma_mse(
-                                rect,
-                                if ctx.hbd.is_some() {
-                                    Some(tmp_plane_u16.as_slice())
-                                } else {
-                                    None
-                                },
-                                &tmp_plane_u8,
-                                ctx.w,
-                            )
-                        } else {
-                            0.0
-                        };
-
-                        let damp_frame =
-                            patch_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
-                        let mut damp_loss = f64::INFINITY;
-                        let probe_res = self
-                            .session
-                            .as_mut()
-                            .expect("session active")
-                            .with_probe_patch(rect, &damp_frame, opts, &mut |eval| {
-                                let sc = select_score(*eval, score_key)?;
-                                damp_loss = sc.loss().unwrap_or(f64::INFINITY);
-                                Ok(())
-                            });
-                        if let Err(e) = probe_res {
-                            return Err(self.stash_metric_err(e));
-                        }
-                        if damp_loss + 1e-9 < current_loss {
-                            if self.config.rate_weight() > 0.0 && current_loss > 0.0 {
-                                let local_psy_gain =
-                                    total_units * (current_loss - damp_loss) / current_loss;
-                                let local_mse_cost = if plane == 0 {
-                                    ((damp_mse - cur_mse) / cur_mse.max(1.0)).max(0.0)
-                                } else {
-                                    0.0
-                                };
-                                let net_gain = local_psy_gain - (0.003 + 0.45 * local_mse_cost);
-                                let mse_ok = local_mse_cost <= 0.06 || local_psy_gain > 0.12;
-                                if mse_ok && net_gain > best_score_gain {
-                                    best_choice = Some((RESTORE_WIENER, Some(damped), damp_loss));
-                                }
-                            } else if current_loss - damp_loss > best_score_gain + 1e-9 {
-                                best_choice = Some((RESTORE_WIENER, Some(damped), damp_loss));
-                            }
-                        }
+                // Candidate 2: Damped Wiener (0.5x taps toward identity).
+                let rui = RestUnitParams::wiener(damped);
+                if let (Some((py, pu, pv)), Some(b16)) = (lr_hbd.as_ref(), bounds_u16.as_ref()) {
+                    loop_restoration_filter_unit_hbd(
+                        true,
+                        &limits,
+                        &rui,
+                        &b16[plane],
+                        &tile_rect,
+                        0,
+                        ss as i32,
+                        ss as i32,
+                        &mut pad_src_u16,
+                        p_origin,
+                        p_stride,
+                        &mut dst_pad_u16,
+                        p_origin,
+                        p_stride,
+                        i32::from(ctx.bit_depth),
+                    );
+                    for r in ry0..ry1 {
+                        let src_off = p_origin + r * p_stride + rx0;
+                        let dst_off = r * stride + rx0;
+                        tmp_plane_u16[dst_off..dst_off + rbw]
+                            .copy_from_slice(&dst_pad_u16[src_off..src_off + rbw]);
                     }
-                }
-
-                if let Some((win_rtype, win_wiener, win_loss)) = best_choice {
-                    if let (Some((py, pu, pv)), Some((pre_y, pre_u, pre_v))) =
-                        (lr_hbd.as_mut(), ctx.hbd)
-                    {
-                        let (dst, src) = match (plane, win_rtype) {
-                            (0, RESTORE_NONE) => (py.as_mut_slice(), pre_y),
-                            (1, RESTORE_NONE) => (pu.as_mut_slice(), pre_u),
-                            (_, RESTORE_NONE) => (pv.as_mut_slice(), pre_v),
-                            (0, _) => (py.as_mut_slice(), tmp_plane_u16.as_slice()),
-                            (1, _) => (pu.as_mut_slice(), tmp_plane_u16.as_slice()),
-                            (_, _) => (pv.as_mut_slice(), tmp_plane_u16.as_slice()),
-                        };
-                        for r in ry0..ry1 {
-                            let off = r * stride + rx0;
-                            dst[off..off + (rx1 - rx0)]
-                                .copy_from_slice(&src[off..off + (rx1 - rx0)]);
-                        }
-                    } else {
-                        let (dst, src) = match (plane, win_rtype) {
-                            (0, RESTORE_NONE) => (lr_y8.as_mut_slice(), ctx.y8),
-                            (1, RESTORE_NONE) => (lr_u8.as_mut_slice(), ctx.u8),
-                            (_, RESTORE_NONE) => (lr_v8.as_mut_slice(), ctx.v8),
-                            (0, _) => (lr_y8.as_mut_slice(), tmp_plane_u8.as_slice()),
-                            (1, _) => (lr_u8.as_mut_slice(), tmp_plane_u8.as_slice()),
-                            (_, _) => (lr_v8.as_mut_slice(), tmp_plane_u8.as_slice()),
-                        };
-                        for r in ry0..ry1 {
-                            let off = r * stride + rx0;
-                            dst[off..off + (rx1 - rx0)]
-                                .copy_from_slice(&src[off..off + (rx1 - rx0)]);
-                        }
-                    }
-
-                    patch_buf.resize(rect.width, rect.height);
+                    let (sy, su, sv) = match plane {
+                        0 => (tmp_plane_u16.as_slice(), pu.as_slice(), pv.as_slice()),
+                        1 => (py.as_slice(), tmp_plane_u16.as_slice(), pv.as_slice()),
+                        _ => (py.as_slice(), pu.as_slice(), tmp_plane_u16.as_slice()),
+                    };
                     fill_rect_from_planes(
-                        lr_hbd
-                            .as_ref()
-                            .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                        Some((sy, su, sv)),
                         (&lr_y8, &lr_u8, &lr_v8),
                         ctx.w,
                         ctx.cw,
@@ -1042,15 +1228,178 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                         self.bit_depth,
                         &mut patch_buf,
                     )
-                    .map_err(encode_err_to_pipeline)?;
-                    let win_frame = patch_buf.as_frame_view().map_err(encode_err_to_pipeline)?;
-                    let apply_res = self
+                    .map_err(|e| self.stash_encode_err(e))?;
+                } else if let Some(b8) = bounds_u8.as_ref() {
+                    loop_restoration_filter_unit(
+                        true,
+                        &limits,
+                        &rui,
+                        &b8[plane],
+                        &tile_rect,
+                        0,
+                        ss as i32,
+                        ss as i32,
+                        &mut pad_src_u8,
+                        p_origin,
+                        p_stride,
+                        &mut dst_pad_u8,
+                        p_origin,
+                        p_stride,
+                    );
+                    for r in ry0..ry1 {
+                        let src_off = p_origin + r * p_stride + rx0;
+                        let dst_off = r * stride + rx0;
+                        tmp_plane_u8[dst_off..dst_off + rbw]
+                            .copy_from_slice(&dst_pad_u8[src_off..src_off + rbw]);
+                    }
+                    let (sy, su, sv) = match plane {
+                        0 => (tmp_plane_u8.as_slice(), lr_u8.as_slice(), lr_v8.as_slice()),
+                        1 => (lr_y8.as_slice(), tmp_plane_u8.as_slice(), lr_v8.as_slice()),
+                        _ => (lr_y8.as_slice(), lr_u8.as_slice(), tmp_plane_u8.as_slice()),
+                    };
+                    fill_rect_from_planes(
+                        None,
+                        (sy, su, sv),
+                        ctx.w,
+                        ctx.cw,
+                        rect,
+                        self.input,
+                        self.bit_depth,
+                        &mut patch_buf,
+                    )
+                    .map_err(|e| self.stash_encode_err(e))?;
+                }
+
+                let damp_mse = self.rect_plane_mse(
+                    plane,
+                    rx0,
+                    ry0,
+                    rbw,
+                    rbh,
+                    if ctx.hbd.is_some() {
+                        Some(tmp_plane_u16.as_slice())
+                    } else {
+                        None
+                    },
+                    &tmp_plane_u8,
+                    stride,
+                );
+
+                let damp_frame = patch_buf
+                    .as_frame_view()
+                    .map_err(|e| self.stash_encode_err(e))?;
+                if supports_staged {
+                    let stage_res = self
                         .session
                         .as_mut()
                         .expect("session active")
-                        .with_apply_patch(rect, &win_frame, opts, &mut |_| Ok(()));
-                    if let Err(e) = apply_res {
+                        .as_staged_mut()
+                        .expect("staged checked")
+                        .stage_patch(rect, &damp_frame, opts, &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            let damp_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            if let Some(gain) = lr_candidate_gain(
+                                rate_weight,
+                                total_units,
+                                current_loss,
+                                damp_loss,
+                                cur_mse,
+                                damp_mse,
+                                0.003,
+                            ) && gain > best_score_gain + tie_eps
+                            {
+                                best_choice = Some((RESTORE_WIENER, Some(damped), damp_loss));
+                                Ok(StageDecision::KeepAsBest)
+                            } else {
+                                Ok(StageDecision::Discard)
+                            }
+                        });
+                    if let Err(e) = stage_res {
                         return Err(self.stash_metric_err(e));
+                    }
+                } else {
+                    let mut damp_loss = f64::INFINITY;
+                    let probe_res = self
+                        .session
+                        .as_mut()
+                        .expect("session active")
+                        .with_probe_patch(rect, &damp_frame, opts, &mut |eval| {
+                            let sc = select_score(*eval, score_key)?;
+                            damp_loss = sc.loss().unwrap_or(f64::INFINITY);
+                            Ok(())
+                        });
+                    if let Err(e) = probe_res {
+                        return Err(self.stash_metric_err(e));
+                    }
+                    if let Some(gain) = lr_candidate_gain(
+                        rate_weight,
+                        total_units,
+                        current_loss,
+                        damp_loss,
+                        cur_mse,
+                        damp_mse,
+                        0.003,
+                    ) && gain > best_score_gain + tie_eps
+                    {
+                        best_choice = Some((RESTORE_WIENER, Some(damped), damp_loss));
+                    }
+                }
+
+                if let Some((win_rtype, win_wiener, win_loss)) = best_choice {
+                    copy_lr_unit_planes(
+                        plane,
+                        win_rtype,
+                        rx0,
+                        ry0,
+                        rx1,
+                        ry1,
+                        stride,
+                        ctx,
+                        lr_hbd.as_mut(),
+                        &mut lr_y8,
+                        &mut lr_u8,
+                        &mut lr_v8,
+                        &tmp_plane_u16,
+                        &tmp_plane_u8,
+                    );
+
+                    if supports_staged {
+                        let commit_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .as_staged_mut()
+                            .expect("staged checked")
+                            .commit_staged();
+                        if let Err(e) = commit_res {
+                            return Err(self.stash_metric_err(e));
+                        }
+                    } else {
+                        patch_buf.resize(rect.width, rect.height);
+                        fill_rect_from_planes(
+                            lr_hbd
+                                .as_ref()
+                                .map(|(y, u, v)| (y.as_slice(), u.as_slice(), v.as_slice())),
+                            (&lr_y8, &lr_u8, &lr_v8),
+                            ctx.w,
+                            ctx.cw,
+                            rect,
+                            self.input,
+                            self.bit_depth,
+                            &mut patch_buf,
+                        )
+                        .map_err(|e| self.stash_encode_err(e))?;
+                        let win_frame = patch_buf
+                            .as_frame_view()
+                            .map_err(|e| self.stash_encode_err(e))?;
+                        let apply_res = self
+                            .session
+                            .as_mut()
+                            .expect("session active")
+                            .with_apply_patch(rect, &win_frame, opts, &mut |_| Ok(()));
+                        if let Err(e) = apply_res {
+                            return Err(self.stash_metric_err(e));
+                        }
                     }
 
                     pr.units[unit_idx].rtype = win_rtype;
@@ -1059,10 +1408,156 @@ impl<P: PreparePatchSession> PostFilterRdoRefiner for PatchPostFilterRefiner<'_,
                     }
                     current_loss = win_loss;
                     self.lr_units_changed += 1;
+                    self.changed_any.set(true);
                 }
             }
         }
+        self.lr_final_loss = Some(current_loss);
+        self.final_loss = Some(current_loss);
+        self.has_final_loss.set(true);
         Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_cdef_fb_to_cand(
+    prep: &mut CdefFbPrep,
+    ctx: &CdefRefineCtx<'_>,
+    damping: u8,
+    fy: u8,
+    fuv: u8,
+    cand_hbd: Option<&mut (Vec<u16>, Vec<u16>, Vec<u16>)>,
+    cand_y8: &mut [u8],
+    cand_u8: &mut [u8],
+    cand_v8: &mut [u8],
+) {
+    if let (Some((py, pu, pv)), Some((cy, cu, cv))) = (ctx.hbd, cand_hbd) {
+        prep.apply_hbd(
+            py,
+            pu,
+            pv,
+            cy,
+            cu,
+            cv,
+            ctx.w,
+            ctx.h,
+            ctx.filter_chroma,
+            damping,
+            ctx.bit_depth,
+            fy,
+            fuv,
+        );
+    } else {
+        prep.apply_8(
+            ctx.y8,
+            ctx.u8,
+            ctx.v8,
+            cand_y8,
+            cand_u8,
+            cand_v8,
+            ctx.w,
+            ctx.h,
+            ctx.filter_chroma,
+            damping,
+            fy,
+            fuv,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_lr_unit_planes(
+    plane: usize,
+    win_rtype: u8,
+    rx0: usize,
+    ry0: usize,
+    rx1: usize,
+    ry1: usize,
+    stride: usize,
+    ctx: &LrRefineCtx<'_>,
+    lr_hbd: Option<&mut (Vec<u16>, Vec<u16>, Vec<u16>)>,
+    lr_y8: &mut [u8],
+    lr_u8: &mut [u8],
+    lr_v8: &mut [u8],
+    tmp_plane_u16: &[u16],
+    tmp_plane_u8: &[u8],
+) {
+    let rbw = rx1 - rx0;
+    if let (Some((py, pu, pv)), Some((pre_y, pre_u, pre_v))) = (lr_hbd, ctx.hbd) {
+        let (dst, src) = match (plane, win_rtype) {
+            (0, RESTORE_NONE) => (py.as_mut_slice(), pre_y),
+            (1, RESTORE_NONE) => (pu.as_mut_slice(), pre_u),
+            (_, RESTORE_NONE) => (pv.as_mut_slice(), pre_v),
+            (0, _) => (py.as_mut_slice(), tmp_plane_u16),
+            (1, _) => (pu.as_mut_slice(), tmp_plane_u16),
+            (_, _) => (pv.as_mut_slice(), tmp_plane_u16),
+        };
+        for r in ry0..ry1 {
+            let off = r * stride + rx0;
+            dst[off..off + rbw].copy_from_slice(&src[off..off + rbw]);
+        }
+    } else {
+        let (dst, src) = match (plane, win_rtype) {
+            (0, RESTORE_NONE) => (lr_y8, ctx.y8),
+            (1, RESTORE_NONE) => (lr_u8, ctx.u8),
+            (_, RESTORE_NONE) => (lr_v8, ctx.v8),
+            (0, _) => (lr_y8, tmp_plane_u8),
+            (1, _) => (lr_u8, tmp_plane_u8),
+            (_, _) => (lr_v8, tmp_plane_u8),
+        };
+        for r in ry0..ry1 {
+            let off = r * stride + rx0;
+            dst[off..off + rbw].copy_from_slice(&src[off..off + rbw]);
+        }
+    }
+}
+
+/// Resolution- and scale-invariant MSE-regularized acceptance for CDEF patches.
+#[inline]
+fn cdef_candidate_gain(
+    rate_weight: f64,
+    total_fbs: f64,
+    current_loss: f64,
+    cand_loss: f64,
+    cur_mse: f64,
+    cand_mse: f64,
+) -> Option<f64> {
+    if !cand_loss.is_finite() || !current_loss.is_finite() || cand_loss + 1e-9 >= current_loss {
+        return None;
+    }
+    if rate_weight > 0.0 && current_loss > 0.0 {
+        let local_psy_gain = total_fbs * (current_loss - cand_loss) / current_loss;
+        let local_mse_cost = ((cand_mse - cur_mse) / cur_mse.max(1.0)).max(0.0);
+        let net_gain = local_psy_gain - (0.005 + 0.50 * local_mse_cost);
+        let mse_ok = local_mse_cost <= 0.12 || local_psy_gain > 0.15;
+        (mse_ok && net_gain > 0.0).then_some(net_gain)
+    } else {
+        Some(current_loss - cand_loss)
+    }
+}
+
+/// Resolution- and scale-invariant MSE-regularized acceptance for LR units.
+#[inline]
+fn lr_candidate_gain(
+    rate_weight: f64,
+    total_units: f64,
+    current_loss: f64,
+    cand_loss: f64,
+    cur_mse: f64,
+    cand_mse: f64,
+    hysteresis: f64,
+) -> Option<f64> {
+    if !cand_loss.is_finite() || !current_loss.is_finite() || cand_loss + 1e-9 >= current_loss {
+        return None;
+    }
+    if rate_weight > 0.0 && current_loss > 0.0 {
+        let local_psy_gain = total_units * (current_loss - cand_loss) / current_loss;
+        let local_mse_cost = ((cand_mse - cur_mse) / cur_mse.max(1.0)).max(0.0);
+        let net_gain = local_psy_gain - (hysteresis + 0.45 * local_mse_cost);
+        let mse_ok = local_mse_cost <= 0.06 || local_psy_gain > 0.12;
+        (mse_ok && net_gain > 0.0).then_some(net_gain)
+    } else {
+        Some(current_loss - cand_loss)
     }
 }
 
@@ -1130,13 +1625,4 @@ fn current_session_loss<S: PatchSession>(
         Ok(())
     })?;
     Ok(out)
-}
-
-fn encode_err_to_pipeline(err: At<EncodeError>) -> At<svtav1_types::EncodeError> {
-    err.map_error(|e| match e {
-        EncodeError::Cancelled(r) => svtav1_types::EncodeError::Cancelled(r),
-        EncodeError::UnsupportedConfig(msg) => svtav1_types::EncodeError::UnsupportedConfig(msg),
-        EncodeError::Pipeline(p) => p,
-        _ => svtav1_types::EncodeError::UnsupportedConfig("zenpsy RDO frame conversion failed"),
-    })
 }

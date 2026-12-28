@@ -1318,6 +1318,7 @@ jobs:
         run: |
           RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
           RUSTDOCFLAGS="-D warnings" cargo doc -p zenav1-svt --no-deps --locked --features avif-container
+          RUSTDOCFLAGS="-D warnings" cargo doc -p zenav1-svt --no-deps --locked --features zenpsy
 
   # Animated AVIF, with a PINNED decoder. Parallel with the gates shards, so no
   # wall-time cost.
@@ -1417,6 +1418,14 @@ jobs:
           if [ "${interop_passed:-0}" -lt 6 ] || \
              ! grep -qE 'zenpixels_interop::animation_planar_and_pixels_roundtrip_via_zenavif_parse .* ok' interop.log; then
             echo "::error::expected at least 6 zenpixels_interop tests including animation_planar_and_pixels_roundtrip_via_zenavif_parse, saw ${interop_passed:-0}." >&2
+            exit 1
+          fi
+          cargo test -p zenav1-svt --features zenpsy --test psy_rdo 2>&1 | tee psy_rdo.log
+          psy_passed=$(grep -oE 'test result: ok\. [0-9]+ passed' psy_rdo.log \
+                       | grep -oE '[0-9]+' | paste -sd+ - | bc)
+          echo "zenpsy psy_rdo tests passed: ${psy_passed:-0}"
+          if [ "${psy_passed:-0}" -lt 12 ]; then
+            echo "::error::expected at least 12 zenpsy psy_rdo tests to run, saw ${psy_passed:-0}." >&2
             exit 1
           fi
 

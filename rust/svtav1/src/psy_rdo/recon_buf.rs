@@ -169,11 +169,13 @@ impl ReconFrameBuf {
         };
         let storage = match recon_format {
             PsyReconFormat::LinearRgbF32Packed => ReconStorage::RgbF32Packed(vec![0.0; px * 3]),
-            PsyReconFormat::LinearRgbF32Planar => ReconStorage::RgbF32Planar {
-                r: vec![0.0; px],
-                g: vec![0.0; px],
-                b: vec![0.0; px],
-            },
+            PsyReconFormat::Auto | PsyReconFormat::LinearRgbF32Planar => {
+                ReconStorage::RgbF32Planar {
+                    r: vec![0.0; px],
+                    g: vec![0.0; px],
+                    b: vec![0.0; px],
+                }
+            }
             PsyReconFormat::SrgbU8Packed => ReconStorage::SrgbU8Packed(vec![0; px * 3]),
             PsyReconFormat::NativePlanar if bit_depth == 8 => ReconStorage::NativeU8 {
                 p0: vec![0; px],
@@ -1361,9 +1363,5 @@ fn attach_native_metadata(
 }
 
 fn primaries_from_cicp(cp: u8) -> Primaries {
-    match cp {
-        9 => Primaries::Bt2020,
-        12 => Primaries::DisplayP3,
-        _ => Primaries::Bt709,
-    }
+    Primaries::from_cicp(cp).unwrap_or(Primaries::Unknown)
 }

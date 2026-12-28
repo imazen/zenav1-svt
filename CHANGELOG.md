@@ -8,6 +8,13 @@ The pre-v0.1 development diary is archived verbatim at
 
 ## [Unreleased]
 
+### Added
+- **Dependency-injected perceptual RDO (`zenpsy` feature on `zenav1-svt`):**
+  - Added `zenav1_svt::psy_rdo` (`PsyRdoConfig`, `PsyRdoRequest`, `PsyRdoStats`, `PsyReconFormat`, `PsySteeringPolicy`, `EncodedAvifWithPsy`) and `AvifEncoder::{encode_planar_with_psy_request, encode_planar_with_cues, encode_planar_with_psy, encode_planar_with_patch_rdo}` against `zenpsy-api 0.1.3`.
+  - Supports Tier 1 visual-importance cues (`CueEvaluation`), Tier 2 iterative spatial `delta_q` and 16x16 `SsimRdmult` lambda modulation with optional heterogeneous veto enforcement, and Tier 3 post-filter CDEF and loop-restoration refinement via `PreparePatchSession`, `try_patch`, and `StagedPatchSession`.
+  - Defaults to `PsyReconFormat::Auto` driven by `Metric::preferred_input_format()` on 8-bit SDR BT.709 color inputs, preserves exact CICP primaries (mapping unmapped/unspecified codes to `Primaries::Unknown` instead of silently relabeling them BT.709) and 10-/12-bit/HDR precision, selects scalar losses via `EvaluationRef::rdo_score()`, and reports per-stage CDEF and LR loss telemetry.
+  - Added `PostFilterRdoRefiner` and `RdmultFactorsOverride` hooks on `zenav1-svt-encoder::pipeline::EncodePipeline`.
+
 ## [0.2.0] - 2026-12-14
 
 Version `0.2.0` bumps `zenav1-svt`, `zenav1-svt-encoder`, and `zenav1-svt-dsp` for

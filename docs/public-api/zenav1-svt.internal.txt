@@ -10,24 +10,30 @@
 ## summary
 #
 #   pub modules                                 1
-#   inherent methods                            5
+#   pub types (struct/enum/trait/alias)         3
+#   inherent methods                            6
 #   re-exports                                 35
-#   trait roster entries (type × trait)        11
+#   trait roster entries (type × trait)        17
 #
 # per-module pub lines:
 #   (root)                            6
 #   avif                              5
 #   pipeline                         29
 #   policy                            1
+#   psy_rdo                           4
 
-## items (41 lines)
+## items (45 lines)
 
 pub fn avif::AvifEncoder::with_chroma_q_override(self, i8, i8) -> Self
 pub fn avif::SvtEncodeParams::assert_fields_are_eq(&self)
 pub fn avif::animation::AnimationTiming::assert_fields_are_eq(&self)
 pub fn avif::animation::Keyframes::assert_fields_are_eq(&self)
 pub fn policy::EncodingPolicy::assert_fields_are_eq(&self)
+pub fn psy_rdo::NoEval::scores(&self) -> impl core::iter::traits::iterator::Iterator<Item = zenpsy_api::eval::Score<'_>>
 pub mod pipeline
+pub struct psy_rdo::NoEval(_)
+pub type psy_rdo::NoMetric::Output = psy_rdo::NoEval
+pub type psy_rdo::NoPatch::Output = psy_rdo::NoEval
 pub use avif::ChromaQOverride
 pub use dsp
 pub use encoder
@@ -64,7 +70,7 @@ pub use pipeline::compute_seq_level_idx
 pub use tables
 pub use types
 
-## trait impls (11 types)
+## trait impls (17 types)
 
 avif::ChromaSubsampling: TrivialClone
 avif::ResolvedStillPolicy: TrivialClone
@@ -76,4 +82,10 @@ policy::Effort: TrivialClone
 policy::EncodingPolicy: TrivialClone
 policy::Speed: TrivialClone
 policy::StillSuitability: TrivialClone
+psy_rdo::NoCues: TrivialClone
+psy_rdo::NoEval: zenpsy_api::eval::Evaluation
+psy_rdo::NoMetric: TrivialClone
+psy_rdo::NoPatch: TrivialClone
+psy_rdo::PsyReconFormat: TrivialClone
+psy_rdo::PsySteeringPolicy: TrivialClone
 rgba::RgbaFrame<'a>: TrivialClone

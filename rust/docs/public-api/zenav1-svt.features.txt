@@ -1,4 +1,5 @@
 pub use zenav1_svt::zencodec
+pub use zenav1_svt::zenpsy_api
 pub mod zenav1_svt::avif::animation
 pub use zenav1_svt::avif::animation::AmveBox
 pub use zenav1_svt::avif::animation::CclvBox
@@ -128,6 +129,7 @@ impl<'a> core::marker::Unpin for zenav1_svt::avif::animation::PlanarAnimationFra
 impl<'a> core::marker::UnsafeUnpin for zenav1_svt::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::animation::PlanarAnimationFrame<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::animation::PlanarAnimationFrame<'a>
+pub zenav1_svt::avif::EncodeError::Metric(zenpsy_api::error::MetricError)
 pub zenav1_svt::avif::EncodeError::MissingSequenceHeader
 pub zenav1_svt::avif::EncodeError::Mux(zenavif_serialize::error::SerializeError)
 pub zenav1_svt::avif::EncodeError::Params(zencodec::operating_point::EncodeParamsError)
@@ -148,6 +150,10 @@ pub fn zenav1_svt::avif::AvifEncoder::encode_pixels_with_pulse(&self, &zenpixels
 pub fn zenav1_svt::avif::AvifEncoder::encode_pixels_with_stop(&self, &zenpixels::pixel::view::PixelView<'_>, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_rgba(&self, &[u8], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
 pub fn zenav1_svt::avif::AvifEncoder::encode_rgba_animation(&self, &[zenav1_svt::rgba::RgbaFrame<'_>], u32, u32) -> core::result::Result<alloc::vec::Vec<u8>, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_cues<C: zenpsy_api::cues::CueEvaluation>(&self, &zenpixels::planar::PlanarView<'_>, &C, &zenav1_svt::psy_rdo::PsyRdoConfig) -> core::result::Result<zenav1_svt::avif::EncodedAvif, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_patch_rdo<M>(&self, &zenpixels::planar::PlanarView<'_>, &M, &zenav1_svt::psy_rdo::PsyRdoConfig) -> core::result::Result<zenav1_svt::psy_rdo::EncodedAvifWithPsy, whereat::at::At<zenav1_svt::avif::EncodeError>> where M: zenpsy_api::metric::PrepareReference, <M as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_psy<M: zenpsy_api::metric::PrepareReference>(&self, &zenpixels::planar::PlanarView<'_>, &M, &zenav1_svt::psy_rdo::PsyRdoConfig) -> core::result::Result<zenav1_svt::psy_rdo::EncodedAvifWithPsy, whereat::at::At<zenav1_svt::avif::EncodeError>>
+pub fn zenav1_svt::avif::AvifEncoder::encode_planar_with_psy_request<'a, M, V, C, P>(&self, &zenpixels::planar::PlanarView<'_>, zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>) -> core::result::Result<zenav1_svt::psy_rdo::EncodedAvifWithPsy, whereat::at::At<zenav1_svt::avif::EncodeError>> where M: zenpsy_api::metric::PrepareReference, V: zenpsy_api::metric::PrepareReference, C: zenpsy_api::cues::CueEvaluation, P: zenpsy_api::metric::PrepareReference, <P as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
 pub const fn zenav1_svt::avif::AvifEncoder::supported_decode_complexities() -> &'static [zencodec::decode_complexity::DecodeComplexityOption]
 pub fn zenav1_svt::avif::AvifEncoder::try_with_params(self, &zencodec::traits::encoding::EncodeParams, &zencodec::estimate::ImageCharacteristics, zenav1_svt::avif::StillInputFormat) -> core::result::Result<(Self, zencodec::operating_point::OperatingPoint), whereat::at::At<zenav1_svt::avif::EncodeError>>
 #[non_exhaustive] pub struct zenav1_svt::avif::SvtEncodeParams
@@ -186,6 +192,260 @@ impl core::marker::Unpin for zenav1_svt::avif::SvtEncodeParams
 impl core::marker::UnsafeUnpin for zenav1_svt::avif::SvtEncodeParams
 impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::avif::SvtEncodeParams
 impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::avif::SvtEncodeParams
+pub mod zenav1_svt::psy_rdo
+#[non_exhaustive] pub enum zenav1_svt::psy_rdo::PsyReconFormat
+pub zenav1_svt::psy_rdo::PsyReconFormat::Auto
+pub zenav1_svt::psy_rdo::PsyReconFormat::LinearRgbF32Packed
+pub zenav1_svt::psy_rdo::PsyReconFormat::LinearRgbF32Planar
+pub zenav1_svt::psy_rdo::PsyReconFormat::NativePlanar
+pub zenav1_svt::psy_rdo::PsyReconFormat::SrgbU8Packed
+impl core::clone::Clone for zenav1_svt::psy_rdo::PsyReconFormat
+pub fn zenav1_svt::psy_rdo::PsyReconFormat::clone(&self) -> Self
+impl core::cmp::Eq for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::cmp::PartialEq for zenav1_svt::psy_rdo::PsyReconFormat
+pub fn zenav1_svt::psy_rdo::PsyReconFormat::eq(&self, &Self) -> bool
+impl core::default::Default for zenav1_svt::psy_rdo::PsyReconFormat
+pub fn zenav1_svt::psy_rdo::PsyReconFormat::default() -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::PsyReconFormat
+pub fn zenav1_svt::psy_rdo::PsyReconFormat::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::StructuralPartialEq for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::Freeze for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::Send for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::Sync for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::Unpin for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::PsyReconFormat
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::PsyReconFormat
+#[non_exhaustive] pub enum zenav1_svt::psy_rdo::PsySteeringPolicy
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::Auto
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::Butteraugli
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::PowerLaw
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::PowerLaw::block_p_norm: f64
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::PowerLaw::exponent: f64
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::PowerLaw::scale: f64
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::RelativeToScore
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::RelativeToScore::tile_scale: f64
+pub zenav1_svt::psy_rdo::PsySteeringPolicy::ZensimA
+impl core::clone::Clone for zenav1_svt::psy_rdo::PsySteeringPolicy
+pub fn zenav1_svt::psy_rdo::PsySteeringPolicy::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::psy_rdo::PsySteeringPolicy
+pub fn zenav1_svt::psy_rdo::PsySteeringPolicy::eq(&self, &Self) -> bool
+impl core::default::Default for zenav1_svt::psy_rdo::PsySteeringPolicy
+pub fn zenav1_svt::psy_rdo::PsySteeringPolicy::default() -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::PsySteeringPolicy
+pub fn zenav1_svt::psy_rdo::PsySteeringPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::StructuralPartialEq for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::Freeze for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::Send for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::Sync for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::Unpin for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::PsySteeringPolicy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::PsySteeringPolicy
+#[non_exhaustive] pub struct zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl zenav1_svt::psy_rdo::EncodedAvifWithPsy
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::data(&self) -> &[u8]
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::encoded(&self) -> &zenav1_svt::avif::EncodedAvif
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::into_data(self) -> alloc::vec::Vec<u8>
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::into_encoded(self) -> zenav1_svt::avif::EncodedAvif
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::stats(&self) -> &zenav1_svt::psy_rdo::PsyRdoStats
+impl core::clone::Clone for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::clone(&self) -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+pub fn zenav1_svt::psy_rdo::EncodedAvifWithPsy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::marker::Send for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::marker::Sync for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::marker::Unpin for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::EncodedAvifWithPsy
+pub struct zenav1_svt::psy_rdo::NoCues(_)
+impl core::clone::Clone for zenav1_svt::psy_rdo::NoCues
+pub fn zenav1_svt::psy_rdo::NoCues::clone(&self) -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::NoCues
+pub fn zenav1_svt::psy_rdo::NoCues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::psy_rdo::NoCues
+impl zenpsy_api::cues::CueEvaluation for zenav1_svt::psy_rdo::NoCues
+pub fn zenav1_svt::psy_rdo::NoCues::cues(&self) -> impl core::iter::traits::iterator::Iterator<Item = zenpsy_api::cues::CueView<'_>>
+impl core::marker::Freeze for zenav1_svt::psy_rdo::NoCues
+impl core::marker::Send for zenav1_svt::psy_rdo::NoCues
+impl core::marker::Sync for zenav1_svt::psy_rdo::NoCues
+impl core::marker::Unpin for zenav1_svt::psy_rdo::NoCues
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::NoCues
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::NoCues
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::NoCues
+pub struct zenav1_svt::psy_rdo::NoMetric(_)
+impl core::clone::Clone for zenav1_svt::psy_rdo::NoMetric
+pub fn zenav1_svt::psy_rdo::NoMetric::clone(&self) -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::NoMetric
+pub fn zenav1_svt::psy_rdo::NoMetric::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::psy_rdo::NoMetric
+impl zenpsy_api::metric::Metric for zenav1_svt::psy_rdo::NoMetric
+pub type zenav1_svt::psy_rdo::NoMetric::Output = NoEval
+pub fn zenav1_svt::psy_rdo::NoMetric::evaluate(&mut self, &zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+pub fn zenav1_svt::psy_rdo::NoMetric::id(&self) -> zenpsy_api::identity::MetricId
+impl zenpsy_api::metric::PrepareReference for zenav1_svt::psy_rdo::NoMetric
+pub type zenav1_svt::psy_rdo::NoMetric::Prepared = zenav1_svt::psy_rdo::NoMetric
+pub fn zenav1_svt::psy_rdo::NoMetric::warm_reference(&self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Prepared>
+impl zenpsy_api::metric::WarmReference for zenav1_svt::psy_rdo::NoMetric
+pub type zenav1_svt::psy_rdo::NoMetric::Output = NoEval
+pub fn zenav1_svt::psy_rdo::NoMetric::evaluate(&mut self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+impl core::marker::Freeze for zenav1_svt::psy_rdo::NoMetric
+impl core::marker::Send for zenav1_svt::psy_rdo::NoMetric
+impl core::marker::Sync for zenav1_svt::psy_rdo::NoMetric
+impl core::marker::Unpin for zenav1_svt::psy_rdo::NoMetric
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::NoMetric
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::NoMetric
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::NoMetric
+pub struct zenav1_svt::psy_rdo::NoPatch(_)
+impl core::clone::Clone for zenav1_svt::psy_rdo::NoPatch
+pub fn zenav1_svt::psy_rdo::NoPatch::clone(&self) -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::NoPatch
+pub fn zenav1_svt::psy_rdo::NoPatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for zenav1_svt::psy_rdo::NoPatch
+impl zenpsy_api::metric::Metric for zenav1_svt::psy_rdo::NoPatch
+pub type zenav1_svt::psy_rdo::NoPatch::Output = NoEval
+pub fn zenav1_svt::psy_rdo::NoPatch::evaluate(&mut self, &zenpsy_api::frame::FrameView<'_>, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+pub fn zenav1_svt::psy_rdo::NoPatch::id(&self) -> zenpsy_api::identity::MetricId
+impl zenpsy_api::metric::PrepareReference for zenav1_svt::psy_rdo::NoPatch
+pub type zenav1_svt::psy_rdo::NoPatch::Prepared = zenav1_svt::psy_rdo::NoPatch
+pub fn zenav1_svt::psy_rdo::NoPatch::warm_reference(&self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Prepared>
+impl zenpsy_api::metric::WarmReference for zenav1_svt::psy_rdo::NoPatch
+pub type zenav1_svt::psy_rdo::NoPatch::Output = NoEval
+pub fn zenav1_svt::psy_rdo::NoPatch::evaluate(&mut self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+impl zenpsy_api::patch::PatchSession for zenav1_svt::psy_rdo::NoPatch
+pub type zenav1_svt::psy_rdo::NoPatch::Output = NoEval
+pub fn zenav1_svt::psy_rdo::NoPatch::apply_patch(&mut self, zenpixels::layout::PixelRect, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+pub fn zenav1_svt::psy_rdo::NoPatch::probe_patch(&mut self, zenpixels::layout::PixelRect, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+pub fn zenav1_svt::psy_rdo::NoPatch::reset_candidate(&mut self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Output>
+pub fn zenav1_svt::psy_rdo::NoPatch::with_current(&self, &mut dyn core::ops::function::FnMut(&zenpsy_api::eval::EvaluationRef<'_>) -> zenpsy_api::error::MetricResult<()>) -> zenpsy_api::error::MetricResult<()>
+impl zenpsy_api::patch::PreparePatchSession for zenav1_svt::psy_rdo::NoPatch
+pub type zenav1_svt::psy_rdo::NoPatch::Session<'a> = zenav1_svt::psy_rdo::NoPatch
+pub fn zenav1_svt::psy_rdo::NoPatch::warm_patch_session<'a>(&'a self, &zenpsy_api::frame::FrameView<'_>, zenpsy_api::metric::EvalOpts<'_>) -> zenpsy_api::error::MetricResult<Self::Session>
+impl core::marker::Freeze for zenav1_svt::psy_rdo::NoPatch
+impl core::marker::Send for zenav1_svt::psy_rdo::NoPatch
+impl core::marker::Sync for zenav1_svt::psy_rdo::NoPatch
+impl core::marker::Unpin for zenav1_svt::psy_rdo::NoPatch
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::NoPatch
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::NoPatch
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::NoPatch
+#[non_exhaustive] pub struct zenav1_svt::psy_rdo::PsyRdoConfig
+impl zenav1_svt::psy_rdo::PsyRdoConfig
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::cue_weight(&self) -> f64
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::delta_q_res(&self) -> u8
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::enable_patch_cdef_rdo(&self) -> bool
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::enable_patch_lr_rdo(&self) -> bool
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::fixed_point_eps(&self) -> f64
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::iterations(&self) -> usize
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::lambda_strength(&self) -> f64
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::map_key(&self) -> core::option::Option<&str>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::max_sb_delta_q(&self) -> u8
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::max_threads(&self) -> core::option::Option<core::num::nonzero::NonZeroUsize>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::multiply_tune_rdmult(&self) -> bool
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::new() -> Self
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::patch_recon_format(&self) -> core::option::Option<zenav1_svt::psy_rdo::PsyReconFormat>
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::patch_score_key(&self) -> core::option::Option<&str>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::policy(&self) -> zenav1_svt::psy_rdo::PsySteeringPolicy
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::probe_preset(&self) -> core::option::Option<svtav1_encoder::speed_config::NativePreset>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::rate_weight(&self) -> f64
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::recon_format(&self) -> zenav1_svt::psy_rdo::PsyReconFormat
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::sb_q_strength(&self) -> f64
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::score_key(&self) -> core::option::Option<&str>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::target_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::veto_recon_format(&self) -> core::option::Option<zenav1_svt::psy_rdo::PsyReconFormat>
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::veto_score_key(&self) -> core::option::Option<&str>
+pub const fn zenav1_svt::psy_rdo::PsyRdoConfig::veto_tolerance(&self) -> f64
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_cue_weight(self, f64) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_delta_q_res(self, u8) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_fixed_point_eps(self, f64) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_iterations(self, usize) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_lambda_strength(self, f64) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_map_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_max_sb_delta_q(self, u8) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_max_threads(self, core::option::Option<core::num::nonzero::NonZeroUsize>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_multiply_tune_rdmult(self, bool) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_patch_cdef_rdo(self, bool) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_patch_lr_rdo(self, bool) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_patch_recon_format(self, zenav1_svt::psy_rdo::PsyReconFormat) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_patch_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_policy(self, zenav1_svt::psy_rdo::PsySteeringPolicy) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_probe_preset(self, core::option::Option<svtav1_encoder::speed_config::NativePreset>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_rate_weight(self, f64) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_recon_format(self, zenav1_svt::psy_rdo::PsyReconFormat) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_sb_q_strength(self, f64) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_target_loss(self, core::option::Option<f64>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_veto_recon_format(self, zenav1_svt::psy_rdo::PsyReconFormat) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_veto_score_key(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::with_veto_tolerance(self, f64) -> Self
+impl core::clone::Clone for zenav1_svt::psy_rdo::PsyRdoConfig
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::psy_rdo::PsyRdoConfig
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::eq(&self, &Self) -> bool
+impl core::default::Default for zenav1_svt::psy_rdo::PsyRdoConfig
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::default() -> Self
+impl core::fmt::Debug for zenav1_svt::psy_rdo::PsyRdoConfig
+pub fn zenav1_svt::psy_rdo::PsyRdoConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::marker::Freeze for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::marker::Send for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::marker::Sync for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::marker::Unpin for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::PsyRdoConfig
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::PsyRdoConfig
+pub struct zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>
+impl<'a, M, V, C, P> zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_cues<C2: zenpsy_api::cues::CueEvaluation>(self, &'a C2) -> zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C2, P>
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_patch_metric<P2>(self, &'a P2) -> zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P2> where P2: zenpsy_api::metric::PrepareReference, <P2 as zenpsy_api::metric::PrepareReference>::Prepared: zenpsy_api::patch::PreparePatchSession
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_primary<M2: zenpsy_api::metric::PrepareReference>(self, &'a M2) -> zenav1_svt::psy_rdo::PsyRdoRequest<'a, M2, V, C, P>
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_pulse(self, &'a dyn how_far::pulse::Pulse) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_stop(self, &'a dyn enough::Stop) -> Self
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>::with_veto<V2: zenpsy_api::metric::PrepareReference>(self, &'a V2) -> zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V2, C, P>
+impl<'a> zenav1_svt::psy_rdo::PsyRdoRequest<'a, zenav1_svt::psy_rdo::NoMetric, zenav1_svt::psy_rdo::NoMetric, zenav1_svt::psy_rdo::NoCues, zenav1_svt::psy_rdo::NoPatch>
+pub fn zenav1_svt::psy_rdo::PsyRdoRequest<'a, zenav1_svt::psy_rdo::NoMetric, zenav1_svt::psy_rdo::NoMetric, zenav1_svt::psy_rdo::NoCues, zenav1_svt::psy_rdo::NoPatch>::new(&'a zenav1_svt::psy_rdo::PsyRdoConfig) -> Self
+impl<'a, M, V, C, P> core::marker::Freeze for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P> where core::option::Option<&'a M>: core::marker::Freeze, core::option::Option<&'a V>: core::marker::Freeze, core::option::Option<&'a C>: core::marker::Freeze, core::option::Option<&'a P>: core::marker::Freeze
+impl<'a, M, V, C, P> core::marker::Send for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P> where core::option::Option<&'a M>: core::marker::Send, core::option::Option<&'a V>: core::marker::Send, core::option::Option<&'a C>: core::marker::Send, core::option::Option<&'a P>: core::marker::Send
+impl<'a, M, V, C, P> core::marker::Sync for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P> where core::option::Option<&'a M>: core::marker::Sync, core::option::Option<&'a V>: core::marker::Sync, core::option::Option<&'a C>: core::marker::Sync, core::option::Option<&'a P>: core::marker::Sync
+impl<'a, M, V, C, P> core::marker::Unpin for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P> where core::option::Option<&'a M>: core::marker::Unpin, core::option::Option<&'a V>: core::marker::Unpin, core::option::Option<&'a C>: core::marker::Unpin, core::option::Option<&'a P>: core::marker::Unpin
+impl<'a, M, V, C, P> core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P> where core::option::Option<&'a M>: core::marker::UnsafeUnpin, core::option::Option<&'a V>: core::marker::UnsafeUnpin, core::option::Option<&'a C>: core::marker::UnsafeUnpin, core::option::Option<&'a P>: core::marker::UnsafeUnpin
+impl<'a, M, V, C, P> !core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>
+impl<'a, M, V, C, P> !core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::PsyRdoRequest<'a, M, V, C, P>
+#[non_exhaustive] pub struct zenav1_svt::psy_rdo::PsyRdoStats
+impl zenav1_svt::psy_rdo::PsyRdoStats
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::base_qindex(&self) -> u8
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::baseline_loss(&self) -> f64
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::cdef_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::cdef_blocks_changed(&self) -> usize
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::cdef_final_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::early_stopped(&self) -> bool
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::final_loss(&self) -> f64
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::iterations_run(&self) -> usize
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::lr_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::lr_final_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::lr_units_changed(&self) -> usize
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::sb_qindex_max(&self) -> u8
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::sb_qindex_min(&self) -> u8
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::veto_baseline_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::veto_final_loss(&self) -> core::option::Option<f64>
+pub const fn zenav1_svt::psy_rdo::PsyRdoStats::veto_rejections(&self) -> usize
+impl core::clone::Clone for zenav1_svt::psy_rdo::PsyRdoStats
+pub fn zenav1_svt::psy_rdo::PsyRdoStats::clone(&self) -> Self
+impl core::cmp::PartialEq for zenav1_svt::psy_rdo::PsyRdoStats
+pub fn zenav1_svt::psy_rdo::PsyRdoStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for zenav1_svt::psy_rdo::PsyRdoStats
+pub fn zenav1_svt::psy_rdo::PsyRdoStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::marker::Freeze for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::marker::Send for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::marker::Sync for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::marker::Unpin for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::marker::UnsafeUnpin for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::panic::unwind_safe::RefUnwindSafe for zenav1_svt::psy_rdo::PsyRdoStats
+impl core::panic::unwind_safe::UnwindSafe for zenav1_svt::psy_rdo::PsyRdoStats
 pub mod zenav1_svt::rgba
 pub struct zenav1_svt::rgba::PixelAnimationFrame<'a>
 pub zenav1_svt::rgba::PixelAnimationFrame::duration_ms: u32

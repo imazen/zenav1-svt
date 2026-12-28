@@ -37,13 +37,16 @@ pub use config::{
     EncodedAvifWithPsy, PsyRdoConfig, PsyRdoStats, PsyReconFormat, PsySteeringPolicy,
 };
 
+use core::cell::Cell;
+
 use svtav1_encoder::pipeline::{EncodePipeline, RdmultFactorsOverride, SbQindexPlan};
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{ChromaSiting, Cicp, PlanarView, PlaneRole};
 use zenpsy_api::cues::{CueEvaluation, CueView};
 use zenpsy_api::{
-    EvalOpts, EvaluationRef, FrameView, MetricResult, PatchSession, PreparePatchSession,
-    PrepareReference, PreparedReference, ScoreScale, WarmReference, prepare_reference,
+    EvalOpts, EvaluationRef, FrameView, InputFormatPreference, MetricResult, PatchSession,
+    PreparePatchSession, PrepareReference, PreparedReference, ScoreScale, WarmReference,
+    prepare_reference,
 };
 
 use patch_filter::PatchPostFilterRefiner;
@@ -86,12 +89,11 @@ pub struct NoPatch(());
 /// - Unified [`how_far::Pulse`] ([`Self::with_pulse`]) and/or
 ///   [`enough::Stop`] ([`Self::with_stop`]) cancellation
 ///
-/// When [`Self::with_patch_metric`] is set without a separate
-/// [`Self::with_primary`] and `config.iterations() > 1`, the patch metric is
-/// prepared once and drives both Tier 2 spatial RDO and Tier 3 post-filter RDO.
-/// When both [`Self::with_primary`] and [`Self::with_patch_metric`] are set,
-/// the primary metric drives Tier 2 and the patch metric drives Tier 3 in one
-/// call.
+/// Tier 2 outer iterations run **only** when [`Self::with_primary`] is
+/// attached; attaching only [`Self::with_patch_metric`] always runs Tier 3
+/// post-filter refinement on a single encode pass without requiring a spatial
+/// error map. To combine Tier 2 and Tier 3 (with the same or different
+/// metrics), attach both [`Self::with_primary`] and [`Self::with_patch_metric`].
 pub struct PsyRdoRequest<'a, M = NoMetric, V = NoMetric, C = NoCues, P = NoPatch> {
     config: &'a PsyRdoConfig,
     primary: Option<&'a M>,
@@ -136,8 +138,9 @@ impl<'a, M, V, C, P> PsyRdoRequest<'a, M, V, C, P> {
         }
     }
 
-    /// Attach a Tier 2 heterogeneous veto metric that rejects proposals
-    /// regressing past `veto_baseline * (1.0 + config.veto_tolerance())`.
+    /// Attach a heterogeneous veto metric that rejects Tier 2 proposals and
+    /// Tier 3 post-filter refinements regressing past
+    /// `veto_baseline * (1.0 + config.veto_tolerance())`.
     #[must_use]
     pub fn with_veto<V2: PrepareReference>(self, veto: &'a V2) -> PsyRdoRequest<'a, M, V2, C, P> {
         PsyRdoRequest {
@@ -224,14 +227,21 @@ impl AvifEncoder {
                 "PsyRdoRequest requires at least one of cues, primary metric, or patch metric",
             )));
         }
-        let runs_tier2 = request.primary.is_some()
-            || (request.patch.is_some() && request.config.iterations() > 1);
+        let runs_tier2 = request.primary.is_some();
         if request.veto.is_some() && !runs_tier2 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
-                "PsyRdoRequest::with_veto requires Tier 2 iterative RDO (attach with_primary or set iterations > 1 with_patch_metric)",
+                "PsyRdoRequest::with_veto requires Tier 2 iterative RDO (attach with_primary)",
             )));
         }
         let config = request.config;
+        if request.patch.is_some()
+            && !config.enable_patch_cdef_rdo()
+            && !config.enable_patch_lr_rdo()
+        {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "PsyRdoRequest::with_patch_metric requires at least one of enable_patch_cdef_rdo or enable_patch_lr_rdo",
+            )));
+        }
         let input = self.validate_psy_input(view, config)?;
         let base_stop = self.packed_stop(request.stop);
         let combined_stop = DualStop {
@@ -240,8 +250,14 @@ impl AvifEncoder {
         };
         check_stop(&combined_stop)?;
 
+        let combined_pulse_holder = request
+            .pulse
+            .map(|p| how_far::WithStop::borrowed(p, &base_stop));
         let fallback_pulse = how_far::StopOnly::borrowed(&combined_stop);
-        let pulse: &dyn how_far::Pulse = request.pulse.unwrap_or(&fallback_pulse);
+        let pulse: &dyn how_far::Pulse = match combined_pulse_holder.as_ref() {
+            Some(cp) => cp,
+            None => &fallback_pulse,
+        };
 
         // Tier 1 only (zero extra encode pass, zero frame conversion).
         if request.primary.is_none() && request.patch.is_none() {
@@ -255,27 +271,89 @@ impl AvifEncoder {
         }
 
         let base_opts = build_base_eval_opts(pulse, config);
-        let mut ref_buf = make_recon_buf(config.recon_format(), &input, self.bit_depth());
-        ref_buf.fill_from_planar_view(view)?;
-        let mut cand_buf = make_recon_buf(config.recon_format(), &input, self.bit_depth());
+        let patch_configured_fmt = config.patch_recon_format().unwrap_or(if runs_tier2 {
+            PsyReconFormat::Auto
+        } else {
+            config.recon_format()
+        });
+        let patch_fmt = request.patch.map(|p| {
+            resolve_recon_format(
+                patch_configured_fmt,
+                p.preferred_input_format(),
+                self.bit_depth(),
+                input.cicp,
+                input.chroma_format,
+            )
+        });
+        let primary_fmt = request.primary.map(|m| {
+            resolve_recon_format(
+                config.recon_format(),
+                m.preferred_input_format(),
+                self.bit_depth(),
+                input.cicp,
+                input.chroma_format,
+            )
+        });
+        let veto_fmt = request.veto.map(|v| {
+            resolve_recon_format(
+                config.veto_recon_format().unwrap_or(PsyReconFormat::Auto),
+                v.preferred_input_format(),
+                self.bit_depth(),
+                input.cicp,
+                input.chroma_format,
+            )
+        });
+        let patch_score_key = config
+            .patch_score_key()
+            .or_else(|| if runs_tier2 { None } else { config.score_key() });
+        let veto_score_key = config.veto_score_key();
 
+        let mut ref_cache: Option<(PsyReconFormat, ReconFrameBuf)> = None;
+        let bit_depth = self.bit_depth();
+
+        // Prepare Tier 3 patch reference first and fail fast if the metric's
+        // active configuration does not support PatchSession (before spending
+        // time on Tier 2 reference preparation or outer iterations).
+        let mut prepared_patch = if let Some(p) = request.patch {
+            let fmt = patch_fmt.expect("patch_fmt present");
+            let ref_frame = get_or_fill_ref_buf(&mut ref_cache, fmt, &input, bit_depth, view)?
+                .as_frame_view()?;
+            let prep = prepare_reference(p, &ref_frame, base_opts).map_err(metric_error)?;
+            if !prep.supports_patch_session() {
+                return Err(metric_error(whereat::at(
+                    zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::UnsupportedRequest)
+                        .with_message(
+                            "patch metric does not support PatchSession for its active configuration",
+                        ),
+                )));
+            }
+            Some(prep)
+        } else {
+            None
+        };
         let mut prepared_primary = if let Some(m) = request.primary {
-            let ref_frame = ref_buf.as_frame_view()?;
+            let fmt = primary_fmt.expect("primary_fmt present");
+            let ref_frame = get_or_fill_ref_buf(&mut ref_cache, fmt, &input, bit_depth, view)?
+                .as_frame_view()?;
             Some(prepare_reference(m, &ref_frame, base_opts).map_err(metric_error)?)
         } else {
             None
         };
         let mut prepared_veto = if let Some(v) = request.veto {
-            let ref_frame = ref_buf.as_frame_view()?;
+            let fmt = veto_fmt.expect("veto_fmt present");
+            let ref_frame = get_or_fill_ref_buf(&mut ref_cache, fmt, &input, bit_depth, view)?
+                .as_frame_view()?;
             Some(prepare_reference(v, &ref_frame, base_opts).map_err(metric_error)?)
         } else {
             None
         };
-        let mut prepared_patch = if let Some(p) = request.patch {
-            let ref_frame = ref_buf.as_frame_view()?;
-            Some(prepare_reference(p, &ref_frame, base_opts).map_err(metric_error)?)
-        } else {
-            None
+        drop(ref_cache);
+
+        let mut primary_cand_buf =
+            primary_fmt.map(|fmt| make_recon_buf(fmt, &input, self.bit_depth()));
+        let mut veto_cand_buf = match (primary_fmt, veto_fmt) {
+            (Some(pf), Some(vf)) if pf != vf => Some(make_recon_buf(vf, &input, self.bit_depth())),
+            _ => None,
         };
 
         let has_patch = prepared_patch.is_some();
@@ -289,23 +367,10 @@ impl AvifEncoder {
                 config,
                 &combined_stop,
                 pulse,
-                &mut cand_buf,
+                primary_cand_buf.as_mut().expect("primary cand_buf"),
+                veto_cand_buf.as_mut(),
+                veto_score_key,
                 !has_patch,
-            )?
-        } else if config.iterations() > 1 {
-            // Single-metric Tier 2 + Tier 3: reuse `prepared_patch` without preparing twice.
-            let patch_ref = prepared_patch.as_mut().expect("checked non-empty above");
-            self.execute_outer_iterations(
-                view,
-                &input,
-                patch_ref,
-                prepared_veto.as_mut(),
-                request.cues,
-                config,
-                &combined_stop,
-                pulse,
-                &mut cand_buf,
-                false,
             )?
         } else {
             self.init_tier1_only_outcome(&input, request.cues, config)?
@@ -315,36 +380,156 @@ impl AvifEncoder {
         let bitstream = if let Some(cached) = outcome.best_bitstream.take() {
             cached
         } else {
-            let final_pass = self.encode_final_pass(
+            let mut fallback_patch_cand_buf: Option<ReconFrameBuf> = None;
+            let mut final_pass = self.encode_final_pass(
                 view,
                 &input,
                 &outcome,
                 prepared_patch.as_ref(),
+                patch_fmt,
+                patch_score_key,
                 config,
                 &combined_stop,
                 pulse,
-                &mut cand_buf,
+                primary_cand_buf.as_mut(),
+                veto_cand_buf.as_mut(),
+                &mut fallback_patch_cand_buf,
             )?;
             outcome.stats.cdef_blocks_changed = final_pass.cdef_blocks_changed;
             outcome.stats.lr_units_changed = final_pass.lr_units_changed;
+            outcome.stats.cdef_baseline_loss = final_pass.cdef_baseline_loss;
+            outcome.stats.cdef_final_loss = final_pass.cdef_final_loss;
+            outcome.stats.lr_baseline_loss = final_pass.lr_baseline_loss;
+            outcome.stats.lr_final_loss = final_pass.lr_final_loss;
 
-            if outcome.needs_final_rescore || has_patch {
-                let cand_frame = cand_buf.as_frame_view()?;
-                let score_opts = build_base_eval_opts(pulse, config);
-                let final_loss = if let Some(primary_ref) = prepared_primary.as_mut() {
-                    eval_scalar_loss(primary_ref, &cand_frame, score_opts, config.score_key())?
+            if let Some(primary_ref) = prepared_primary.as_mut() {
+                let tier3_changed =
+                    final_pass.cdef_blocks_changed > 0 || final_pass.lr_units_changed > 0;
+                if outcome.needs_final_rescore || tier3_changed {
+                    let score_opts = build_base_eval_opts(pulse, config);
+                    let mut tier3_veto_rejected = false;
+                    if let Some(pv) = prepared_veto.as_mut() {
+                        let veto_frame = match veto_cand_buf.as_ref() {
+                            Some(vb) => vb.as_frame_view()?,
+                            None => primary_cand_buf
+                                .as_ref()
+                                .expect("primary cand_buf")
+                                .as_frame_view()?,
+                        };
+                        let v_loss = eval_scalar_loss(pv, &veto_frame, score_opts, veto_score_key)?;
+                        let veto_ok = match outcome.stats.veto_baseline_loss {
+                            Some(vbase) if tier3_changed => {
+                                v_loss <= vbase * (1.0 + config.veto_tolerance()) + 1e-12
+                            }
+                            _ => true,
+                        };
+                        if !veto_ok {
+                            outcome.stats.veto_rejections += 1;
+                            tier3_veto_rejected = true;
+                        } else {
+                            outcome.stats.veto_final_loss = Some(v_loss);
+                        }
+                    }
+
+                    if tier3_veto_rejected {
+                        // Re-encode the final pass without Tier 3 post-filter changes so Tier 3
+                        // does not worsen the veto metric beyond the allowed tolerance.
+                        let mut rescore_outcome = OuterLoopOutcome {
+                            best_plan: outcome.best_plan.clone(),
+                            apply_best_override: outcome.apply_best_override,
+                            best_bitstream: None,
+                            stats: outcome.stats.clone(),
+                            needs_final_rescore: true,
+                        };
+                        let mut unused_fb = None;
+                        final_pass = self.encode_final_pass::<P::Prepared>(
+                            view,
+                            &input,
+                            &rescore_outcome,
+                            None,
+                            None,
+                            None,
+                            config,
+                            &combined_stop,
+                            pulse,
+                            primary_cand_buf.as_mut(),
+                            veto_cand_buf.as_mut(),
+                            &mut unused_fb,
+                        )?;
+                        rescore_outcome.best_bitstream = None;
+                        outcome.stats.cdef_blocks_changed = 0;
+                        outcome.stats.lr_units_changed = 0;
+                        outcome.stats.cdef_baseline_loss = None;
+                        outcome.stats.cdef_final_loss = None;
+                        outcome.stats.lr_baseline_loss = None;
+                        outcome.stats.lr_final_loss = None;
+                        let cb = primary_cand_buf.as_ref().expect("primary cand_buf");
+                        let cand_frame = cb.as_frame_view()?;
+                        outcome.stats.final_loss = eval_scalar_loss(
+                            primary_ref,
+                            &cand_frame,
+                            score_opts,
+                            config.score_key(),
+                        )?;
+                        if let Some(pv) = prepared_veto.as_mut() {
+                            let veto_frame = match veto_cand_buf.as_ref() {
+                                Some(vb) => vb.as_frame_view()?,
+                                None => cand_frame,
+                            };
+                            outcome.stats.veto_final_loss = Some(eval_scalar_loss(
+                                pv,
+                                &veto_frame,
+                                score_opts,
+                                veto_score_key,
+                            )?);
+                        }
+                    } else {
+                        let cb = primary_cand_buf.as_ref().expect("primary cand_buf");
+                        let cand_frame = cb.as_frame_view()?;
+                        outcome.stats.final_loss = eval_scalar_loss(
+                            primary_ref,
+                            &cand_frame,
+                            score_opts,
+                            config.score_key(),
+                        )?;
+                    }
+                }
+            } else {
+                let final_loss = if let Some(fl) = final_pass.refiner_final_loss {
+                    fl
+                } else if let (Some(patch_ref), Some(fb)) =
+                    (prepared_patch.as_mut(), fallback_patch_cand_buf.as_ref())
+                {
+                    let cand_frame = fb.as_frame_view()?;
+                    let score_opts = build_base_eval_opts(pulse, config);
+                    eval_scalar_loss(patch_ref, &cand_frame, score_opts, patch_score_key)?
                 } else {
-                    let patch_ref = prepared_patch.as_mut().expect("patch active");
-                    eval_scalar_loss(patch_ref, &cand_frame, score_opts, config.score_key())?
+                    f64::NAN
                 };
                 outcome.stats.final_loss = final_loss;
-                if outcome.stats.baseline_loss.is_nan() {
-                    outcome.stats.baseline_loss = final_pass.refiner_baseline.unwrap_or(final_loss);
-                }
-                if let Some(pv) = prepared_veto.as_mut() {
-                    outcome.stats.veto_final_loss =
-                        Some(eval_scalar_loss(pv, &cand_frame, score_opts, None)?);
-                }
+                outcome.stats.baseline_loss =
+                    if final_pass.cdef_blocks_changed == 0 && final_pass.lr_units_changed == 0 {
+                        // Output bitstream is bit-identical to the plain encode.
+                        final_loss
+                    } else if let (Some(cb), Some(cf), Some(lb), Some(lf)) = (
+                        final_pass.cdef_baseline_loss,
+                        final_pass.cdef_final_loss,
+                        final_pass.lr_baseline_loss,
+                        final_pass.lr_final_loss,
+                    ) {
+                        // Estimated pre-Tier-3 baseline combining both stages' deltas.
+                        final_loss + (cb - cf) + (lb - lf)
+                    } else if let Some(lb) = final_pass.lr_baseline_loss {
+                        lb
+                    } else if let (Some(cb), Some(cf)) =
+                        (final_pass.cdef_baseline_loss, final_pass.cdef_final_loss)
+                    {
+                        // Exact when the frame has no LR (`final_loss == cf`); estimated
+                        // baseline when patch LR is disabled on a frame that still runs LR.
+                        final_loss + (cb - cf)
+                    } else {
+                        final_loss
+                    };
             }
             final_pass.bitstream
         };
@@ -376,7 +561,11 @@ impl AvifEncoder {
     /// **Tier 2 (iterative perceptual RDO)** convenience helper against any
     /// [`zenpsy_api::PrepareReference`] metric.
     ///
-    /// For veto metrics, cues, Tier 3 patch RDO, or cancellation/progress use
+    /// When `config.iterations() > 1` (the default is 3), the primary metric
+    /// must emit a spatial error map; map-less metrics fail with
+    /// [`zenpsy_api::ErrorKind::NoMap`]. For map-less Tier 3 post-filter RDO
+    /// use [`Self::encode_planar_with_patch_rdo`]. For veto metrics, cues,
+    /// Tier 3 composition, or cancellation/progress use
     /// [`Self::encode_planar_with_psy_request`].
     pub fn encode_planar_with_psy<M: PrepareReference>(
         &self,
@@ -389,12 +578,12 @@ impl AvifEncoder {
     }
 
     /// **Tier 3 (post-filter incremental patch RDO)** convenience helper:
-    /// optionally runs Tier 2 when `config.iterations() > 1`, then refines
-    /// per-64x64 CDEF strengths and per-RU loop restoration decisions on the
-    /// final encode pass.
+    /// runs a single encode pass refining per-64x64 CDEF strengths and per-RU
+    /// loop restoration decisions via [`PreparePatchSession`] without running
+    /// Tier 2 outer iterations or requiring a spatial error map.
     ///
-    /// For heterogeneous Tier 2 + Tier 3 (separate outer-loop and patch
-    /// metrics), cues, veto, or cancellation/progress use
+    /// To compose Tier 2 iterative RDO and Tier 3 patch RDO (with the same or
+    /// different metrics), cues, veto, or cancellation/progress, use
     /// [`Self::encode_planar_with_psy_request`].
     pub fn encode_planar_with_patch_rdo<M>(
         &self,
@@ -453,7 +642,11 @@ struct FinalPassOutput {
     bitstream: Vec<u8>,
     cdef_blocks_changed: usize,
     lr_units_changed: usize,
-    refiner_baseline: Option<f64>,
+    cdef_baseline_loss: Option<f64>,
+    cdef_final_loss: Option<f64>,
+    lr_baseline_loss: Option<f64>,
+    lr_final_loss: Option<f64>,
+    refiner_final_loss: Option<f64>,
 }
 
 struct DualStop<'a> {
@@ -480,6 +673,50 @@ fn check_stop(stop: &dyn enough::Stop) -> Result<(), At<EncodeError>> {
         .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))
 }
 
+fn resolve_recon_format(
+    configured: PsyReconFormat,
+    pref: InputFormatPreference,
+    bit_depth: u8,
+    cicp: Cicp,
+    chroma_format: ChromaFormat,
+) -> PsyReconFormat {
+    if configured != PsyReconFormat::Auto {
+        return configured;
+    }
+    let is_sdr_bt709_8bit_color = bit_depth <= 8
+        && chroma_format != ChromaFormat::Yuv400
+        && cicp.color_primaries == 1
+        && !matches!(cicp.transfer_characteristics, 16 | 18);
+    if !is_sdr_bt709_8bit_color {
+        return match pref {
+            InputFormatPreference::LinearRgbF32Packed => PsyReconFormat::LinearRgbF32Packed,
+            // Ignore SrgbU8Packed for >8-bit, HDR, wide-gamut, unknown primaries, and monochrome.
+            _ => PsyReconFormat::LinearRgbF32Planar,
+        };
+    }
+    match pref {
+        InputFormatPreference::SrgbU8Packed => PsyReconFormat::SrgbU8Packed,
+        InputFormatPreference::LinearRgbF32Packed => PsyReconFormat::LinearRgbF32Packed,
+        // LinearRgbF32Planar, Unspecified, or future variants.
+        _ => PsyReconFormat::LinearRgbF32Planar,
+    }
+}
+
+fn get_or_fill_ref_buf<'b>(
+    cache: &'b mut Option<(PsyReconFormat, ReconFrameBuf)>,
+    fmt: PsyReconFormat,
+    input: &ValidatedPsyInput,
+    bit_depth: u8,
+    view: &PlanarView<'_>,
+) -> Result<&'b ReconFrameBuf, At<EncodeError>> {
+    if cache.as_ref().is_none_or(|(f, _)| *f != fmt) {
+        let mut buf = make_recon_buf(fmt, input, bit_depth);
+        buf.fill_from_planar_view(view)?;
+        *cache = Some((fmt, buf));
+    }
+    Ok(&cache.as_ref().expect("initialized above").1)
+}
+
 fn make_recon_buf(
     recon_format: PsyReconFormat,
     input: &ValidatedPsyInput,
@@ -498,7 +735,7 @@ fn make_recon_buf(
 }
 
 #[doc(hidden)]
-pub struct NoEval;
+pub struct NoEval(());
 impl zenpsy_api::Evaluation for NoEval {
     fn scores(&self) -> impl Iterator<Item = zenpsy_api::Score<'_>> {
         core::iter::empty()
@@ -845,20 +1082,32 @@ impl AvifEncoder {
         input: &ValidatedPsyInput,
         outcome: &OuterLoopOutcome,
         prepared_patch: Option<&PreparedReference<P>>,
+        patch_fmt: Option<PsyReconFormat>,
+        patch_score_key: Option<&str>,
         config: &PsyRdoConfig,
         combined_stop: &dyn enough::Stop,
         pulse: &dyn how_far::Pulse,
-        cand_buf: &mut ReconFrameBuf,
+        primary_cand_buf: Option<&mut ReconFrameBuf>,
+        veto_cand_buf: Option<&mut ReconFrameBuf>,
+        fallback_patch_cand_buf: &mut Option<ReconFrameBuf>,
     ) -> Result<FinalPassOutput, At<EncodeError>> {
-        let want_recon = outcome.needs_final_rescore || prepared_patch.is_some();
         if let Some(patch_ref) = prepared_patch {
+            let pfmt = patch_fmt.expect("patch_fmt present");
+            let has_final_loss = Cell::new(false);
+            let odd_420 = input.chroma_format == ChromaFormat::Yuv420
+                && (input.width | input.height) & 1 == 1;
+            let changed_any = Cell::new(false);
             let mut refiner = PatchPostFilterRefiner::new(
                 patch_ref,
                 view,
                 input,
                 self.bit_depth(),
                 config,
+                pfmt,
+                patch_score_key,
                 pulse,
+                &has_final_loss,
+                &changed_any,
             );
             let encode_res = {
                 let mut pipeline = self.build_psy_pipeline(input, combined_stop, None);
@@ -869,20 +1118,54 @@ impl AvifEncoder {
                 pipeline = pipeline.with_filter_rdo_refiner(&mut refiner);
                 match pipeline.try_encode_planar(view) {
                     Ok(d) => {
-                        fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), cand_buf)?;
+                        if let Some(cb) = primary_cand_buf {
+                            if outcome.needs_final_rescore || changed_any.get() {
+                                fill_buf_from_pipeline_recon(
+                                    &pipeline,
+                                    input,
+                                    self.bit_depth(),
+                                    cb,
+                                )?;
+                                if let Some(vb) = veto_cand_buf {
+                                    fill_buf_from_pipeline_recon(
+                                        &pipeline,
+                                        input,
+                                        self.bit_depth(),
+                                        vb,
+                                    )?;
+                                }
+                            }
+                        } else if !has_final_loss.get() || odd_420 {
+                            let mut fb = make_recon_buf(pfmt, input, self.bit_depth());
+                            fill_buf_from_pipeline_recon(
+                                &pipeline,
+                                input,
+                                self.bit_depth(),
+                                &mut fb,
+                            )?;
+                            *fallback_patch_cand_buf = Some(fb);
+                        }
                         Ok(d)
                     }
                     Err(e) => Err(e),
                 }
             };
             let stashed_err = refiner.metric_err.take();
+            let stashed_encode_err = refiner.encode_err.take();
             let cdef_blocks_changed = refiner.cdef_blocks_changed;
             let lr_units_changed = refiner.lr_units_changed;
-            let refiner_baseline = refiner.first_baseline_loss;
+            let cdef_baseline_loss = refiner.cdef_baseline_loss;
+            let cdef_final_loss = refiner.cdef_final_loss;
+            let lr_baseline_loss = refiner.lr_baseline_loss;
+            let lr_final_loss = refiner.lr_final_loss;
+            let refiner_final_loss = if odd_420 { None } else { refiner.final_loss };
             let bitstream = match encode_res {
                 Ok(d) => d,
                 Err(_) if stashed_err.is_some() => {
                     return Err(metric_error(stashed_err.unwrap()));
+                }
+                Err(_) if stashed_encode_err.is_some() => {
+                    return Err(stashed_encode_err.unwrap());
                 }
                 Err(e) => return Err(Self::from_pipeline_error(e)),
             };
@@ -890,9 +1173,14 @@ impl AvifEncoder {
                 bitstream,
                 cdef_blocks_changed,
                 lr_units_changed,
-                refiner_baseline,
+                cdef_baseline_loss,
+                cdef_final_loss,
+                lr_baseline_loss,
+                lr_final_loss,
+                refiner_final_loss,
             })
         } else {
+            let want_recon = outcome.needs_final_rescore && primary_cand_buf.is_some();
             let mut pipeline = self.build_psy_pipeline(input, combined_stop, None);
             if outcome.apply_best_override {
                 apply_spatial_plan_mut(&mut pipeline, &outcome.best_plan, input, config);
@@ -904,13 +1192,22 @@ impl AvifEncoder {
                 .try_encode_planar(view)
                 .map_err(Self::from_pipeline_error)?;
             if want_recon {
-                fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), cand_buf)?;
+                if let Some(cb) = primary_cand_buf {
+                    fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), cb)?;
+                }
+                if let Some(vb) = veto_cand_buf {
+                    fill_buf_from_pipeline_recon(&pipeline, input, self.bit_depth(), vb)?;
+                }
             }
             Ok(FinalPassOutput {
                 bitstream,
                 cdef_blocks_changed: 0,
                 lr_units_changed: 0,
-                refiner_baseline: None,
+                cdef_baseline_loss: None,
+                cdef_final_loss: None,
+                lr_baseline_loss: None,
+                lr_final_loss: None,
+                refiner_final_loss: None,
             })
         }
     }
@@ -931,6 +1228,8 @@ impl AvifEncoder {
         combined_stop: &dyn enough::Stop,
         pulse: &dyn how_far::Pulse,
         cand_buf: &mut ReconFrameBuf,
+        mut veto_cand_buf: Option<&mut ReconFrameBuf>,
+        veto_score_key: Option<&str>,
         allow_reuse_probe_obu: bool,
     ) -> Result<OuterLoopOutcome, At<EncodeError>>
     where
@@ -1071,7 +1370,23 @@ impl AvifEncoder {
             )?;
 
             let iter_veto_loss = if let Some(pv) = prepared_veto.as_deref_mut() {
-                Some(eval_scalar_loss(pv, &cand_frame, score_opts, None)?)
+                if let Some(vb) = veto_cand_buf.as_deref_mut() {
+                    fill_buf_from_pipeline_recon(&probe_pipeline, input, self.bit_depth(), vb)?;
+                    let veto_frame = vb.as_frame_view()?;
+                    Some(eval_scalar_loss(
+                        pv,
+                        &veto_frame,
+                        score_opts,
+                        veto_score_key,
+                    )?)
+                } else {
+                    Some(eval_scalar_loss(
+                        pv,
+                        &cand_frame,
+                        score_opts,
+                        veto_score_key,
+                    )?)
+                }
             } else {
                 None
             };
@@ -1157,6 +1472,13 @@ impl AvifEncoder {
                 }
             }
 
+            if !eval_res.has_map && config.iterations() > 1 {
+                return Err(metric_error(whereat::at(
+                    zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::NoMap).with_message(
+                        "Tier 2 iterative RDO requires a spatial error map from the primary metric",
+                    ),
+                )));
+            }
             if iter + 1 >= config.iterations() || !eval_res.has_map || step_scale < 1e-3 {
                 break;
             }
@@ -1265,6 +1587,10 @@ impl AvifEncoder {
                 sb_qindex_max,
                 cdef_blocks_changed: 0,
                 lr_units_changed: 0,
+                cdef_baseline_loss: None,
+                cdef_final_loss: None,
+                lr_baseline_loss: None,
+                lr_final_loss: None,
             },
             needs_final_rescore: config.probe_preset().is_some(),
         })
@@ -1447,16 +1773,22 @@ fn select_score<'a>(
     eval: EvaluationRef<'a>,
     key: Option<&str>,
 ) -> MetricResult<zenpsy_api::Score<'a>> {
-    let found = match key {
-        Some(k) => eval.score(k),
-        None => eval.linear_energy_score().or_else(|| eval.primary_score()),
-    };
-    found.ok_or_else(|| {
-        whereat::at(
-            zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::Internal)
-                .with_message("metric returned no usable scalar score"),
-        )
-    })
+    match key {
+        Some(k) => eval.score(k).ok_or_else(|| {
+            whereat::at(
+                zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::UnsupportedRequest)
+                    .with_message(format!(
+                        "metric evaluation does not contain score key '{k}'"
+                    )),
+            )
+        }),
+        None => eval.rdo_score().ok_or_else(|| {
+            whereat::at(
+                zenpsy_api::MetricError::new(zenpsy_api::ErrorKind::Internal)
+                    .with_message("metric returned no usable scalar score"),
+            )
+        }),
+    }
 }
 
 fn eval_scalar_loss<P: WarmReference>(

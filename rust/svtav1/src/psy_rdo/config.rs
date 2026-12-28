@@ -49,10 +49,16 @@ pub enum PsySteeringPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PsyReconFormat {
+    /// Automatically select the lowest-overhead format from each metric's
+    /// [`zenpsy_api::Metric::preferred_input_format`] on 8-bit SDR BT.709 color
+    /// inputs, falling back to [`Self::LinearRgbF32Planar`] for unspecified
+    /// metrics, 10-/12-bit inputs, HDR transfers (PQ/HLG), wide-gamut or
+    /// unknown primaries, and monochrome inputs.
+    #[default]
+    Auto,
     /// Packed `f32` linear RGB (`formats::RGBF32_LINEAR` or wide-gamut linear
     /// RGB matching source primaries). Accepted by `butteraugli`, `zensim`,
     /// `fast-ssim2`, and high-bit-depth metrics.
-    #[default]
     LinearRgbF32Packed,
     /// Three separate `f32` linear `[R, G, B]` planes (`FrameView::Planar`),
     /// avoiding packed-to-planar shuffles for planar-native perceptual metrics.
@@ -79,7 +85,11 @@ pub struct PsyRdoConfig {
     max_sb_delta_q: u8,
     policy: PsySteeringPolicy,
     recon_format: PsyReconFormat,
+    patch_recon_format: Option<PsyReconFormat>,
+    veto_recon_format: Option<PsyReconFormat>,
     score_key: Option<String>,
+    patch_score_key: Option<String>,
+    veto_score_key: Option<String>,
     map_key: Option<String>,
     target_loss: Option<f64>,
     veto_tolerance: f64,
@@ -101,8 +111,9 @@ impl PsyRdoConfig {
     /// Default perceptual RDO configuration: 3 outer iterations, per-16x16
     /// Lagrangian lambda modulation (`0.90`, multiplying active tune factors),
     /// per-64x64 SB `delta_q` opt-in (`0.0`, `res = 2`, max `±12`), auto
-    /// policy, linear `f32` packed RGB recon, iso-bitrate rate weight `1.0`,
-    /// and patch CDEF+LR refinement enabled.
+    /// policy, [`PsyReconFormat::Auto`] driven by each metric's
+    /// [`zenpsy_api::Metric::preferred_input_format`], iso-bitrate rate weight
+    /// `1.0`, and patch CDEF+LR refinement enabled.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -114,8 +125,12 @@ impl PsyRdoConfig {
             delta_q_res: 2,
             max_sb_delta_q: 12,
             policy: PsySteeringPolicy::Auto,
-            recon_format: PsyReconFormat::LinearRgbF32Packed,
+            recon_format: PsyReconFormat::Auto,
+            patch_recon_format: None,
+            veto_recon_format: None,
             score_key: None,
+            patch_score_key: None,
+            veto_score_key: None,
             map_key: None,
             target_loss: None,
             veto_tolerance: 0.02,
@@ -189,18 +204,63 @@ impl PsyRdoConfig {
         self
     }
 
-    /// Frame format delivered to the injected [`zenpsy_api`] metric.
+    /// Frame format delivered to the primary (Tier 2) metric, or to the
+    /// Tier 3 patch metric when no primary metric is attached and
+    /// [`Self::with_patch_recon_format`] is unset.
+    ///
+    /// Defaults to [`PsyReconFormat::Auto`], which resolves independently per
+    /// attached metric slot via [`zenpsy_api::Metric::preferred_input_format`].
+    /// Use [`Self::with_patch_recon_format`] and [`Self::with_veto_recon_format`]
+    /// to override those slots independently on heterogeneous requests.
     #[must_use]
     pub fn with_recon_format(mut self, format: PsyReconFormat) -> Self {
         self.recon_format = format;
         self
     }
 
-    /// Select an explicit scalar score key instead of auto-selecting
-    /// `linear_energy_score()` / `primary_score()`.
+    /// Override the frame format delivered to the Tier 3 patch metric
+    /// independently of [`Self::with_recon_format`].
+    #[must_use]
+    pub fn with_patch_recon_format(mut self, format: PsyReconFormat) -> Self {
+        self.patch_recon_format = Some(format);
+        self
+    }
+
+    /// Override the frame format delivered to the Tier 2 veto metric
+    /// independently of [`Self::with_recon_format`].
+    #[must_use]
+    pub fn with_veto_recon_format(mut self, format: PsyReconFormat) -> Self {
+        self.veto_recon_format = Some(format);
+        self
+    }
+
+    /// Select an explicit scalar score key for the primary (Tier 2) metric
+    /// instead of [`zenpsy_api::EvaluationRef::rdo_score`].
+    ///
+    /// Also applies to Tier 3 when no separate primary metric or
+    /// [`Self::with_patch_score_key`] is set.
     #[must_use]
     pub fn with_score_key(mut self, key: impl Into<String>) -> Self {
         self.score_key = Some(key.into());
+        self
+    }
+
+    /// Select an explicit scalar score key for the Tier 3 patch metric
+    /// independently of [`Self::with_score_key`].
+    ///
+    /// When unset on a heterogeneous Tier 2 + Tier 3 request, Tier 3 selects
+    /// its scalar via [`zenpsy_api::EvaluationRef::rdo_score`].
+    #[must_use]
+    pub fn with_patch_score_key(mut self, key: impl Into<String>) -> Self {
+        self.patch_score_key = Some(key.into());
+        self
+    }
+
+    /// Select an explicit scalar score key for the Tier 2 veto metric
+    /// instead of [`zenpsy_api::EvaluationRef::rdo_score`].
+    #[must_use]
+    pub fn with_veto_score_key(mut self, key: impl Into<String>) -> Self {
+        self.veto_score_key = Some(key.into());
         self
     }
 
@@ -310,9 +370,19 @@ impl PsyRdoConfig {
         self.policy
     }
 
-    /// Configured reconstruction format for the injected metric.
+    /// Configured reconstruction format for the injected metric(s).
     pub const fn recon_format(&self) -> PsyReconFormat {
         self.recon_format
+    }
+
+    /// Explicit reconstruction format override for the Tier 3 patch metric, if set.
+    pub const fn patch_recon_format(&self) -> Option<PsyReconFormat> {
+        self.patch_recon_format
+    }
+
+    /// Explicit reconstruction format override for the Tier 2 veto metric, if set.
+    pub const fn veto_recon_format(&self) -> Option<PsyReconFormat> {
+        self.veto_recon_format
     }
 
     /// Configured veto relative tolerance.
@@ -330,9 +400,19 @@ impl PsyRdoConfig {
         self.multiply_tune_rdmult
     }
 
-    /// Explicit scalar score key override, if configured.
+    /// Explicit scalar score key override for the primary metric, if configured.
     pub fn score_key(&self) -> Option<&str> {
         self.score_key.as_deref()
+    }
+
+    /// Explicit scalar score key override for the Tier 3 patch metric, if configured.
+    pub fn patch_score_key(&self) -> Option<&str> {
+        self.patch_score_key.as_deref()
+    }
+
+    /// Explicit scalar score key override for the Tier 2 veto metric, if configured.
+    pub fn veto_score_key(&self) -> Option<&str> {
+        self.veto_score_key.as_deref()
     }
 
     /// Explicit diagnostic map key override, if configured.
@@ -472,6 +552,10 @@ pub struct PsyRdoStats {
     pub(super) sb_qindex_max: u8,
     pub(super) cdef_blocks_changed: usize,
     pub(super) lr_units_changed: usize,
+    pub(super) cdef_baseline_loss: Option<f64>,
+    pub(super) cdef_final_loss: Option<f64>,
+    pub(super) lr_baseline_loss: Option<f64>,
+    pub(super) lr_final_loss: Option<f64>,
 }
 
 impl PsyRdoStats {
@@ -489,6 +573,10 @@ impl PsyRdoStats {
             sb_qindex_max,
             cdef_blocks_changed: 0,
             lr_units_changed: 0,
+            cdef_baseline_loss: None,
+            cdef_final_loss: None,
+            lr_baseline_loss: None,
+            lr_final_loss: None,
         }
     }
 
@@ -502,12 +590,24 @@ impl PsyRdoStats {
         self.early_stopped
     }
 
-    /// Primary metric loss on the baseline (iteration 0) reconstruction.
+    /// Metric loss on the baseline reconstruction (`NaN` for cues-only encodes
+    /// with no metric).
+    ///
+    /// For Tier 2 requests this is the primary metric's iteration-0 loss. For
+    /// standalone Tier 3 requests where CDEF refinement ran on a frame that
+    /// also runs loop restoration, this is an estimate (`final_loss` plus the
+    /// refined stage delta(s)); inspect [`Self::cdef_baseline_loss`]/
+    /// [`Self::cdef_final_loss`] and [`Self::lr_baseline_loss`]/
+    /// [`Self::lr_final_loss`] for exact per-stage measurements.
     pub const fn baseline_loss(&self) -> f64 {
         self.baseline_loss
     }
 
-    /// Primary metric loss on the winning final reconstruction.
+    /// Metric loss on the winning final decoded reconstruction (`NaN` for
+    /// cues-only encodes with no metric).
+    ///
+    /// For Tier 2 requests this is evaluated by the primary metric; for
+    /// standalone Tier 3 requests it is evaluated by the patch metric.
     pub const fn final_loss(&self) -> f64 {
         self.final_loss
     }
@@ -522,7 +622,8 @@ impl PsyRdoStats {
         self.veto_final_loss
     }
 
-    /// Number of outer-loop proposals rejected by the veto metric.
+    /// Number of Tier 2 outer-loop proposals and Tier 3 refinements rejected
+    /// by the veto metric.
     pub const fn veto_rejections(&self) -> usize {
         self.veto_rejections
     }
@@ -550,6 +651,30 @@ impl PsyRdoStats {
     /// Number of loop-restoration units changed by Tier 3 patch RDO.
     pub const fn lr_units_changed(&self) -> usize {
         self.lr_units_changed
+    }
+
+    /// Exact patch-metric loss immediately before Tier 3 CDEF refinement, when
+    /// the CDEF patch stage ran.
+    pub const fn cdef_baseline_loss(&self) -> Option<f64> {
+        self.cdef_baseline_loss
+    }
+
+    /// Exact patch-metric loss immediately after Tier 3 CDEF refinement, when
+    /// the CDEF patch stage ran.
+    pub const fn cdef_final_loss(&self) -> Option<f64> {
+        self.cdef_final_loss
+    }
+
+    /// Exact patch-metric loss immediately before Tier 3 loop-restoration
+    /// refinement, when the LR patch stage ran.
+    pub const fn lr_baseline_loss(&self) -> Option<f64> {
+        self.lr_baseline_loss
+    }
+
+    /// Exact patch-metric loss immediately after Tier 3 loop-restoration
+    /// refinement, when the LR patch stage ran.
+    pub const fn lr_final_loss(&self) -> Option<f64> {
+        self.lr_final_loss
     }
 }
 
