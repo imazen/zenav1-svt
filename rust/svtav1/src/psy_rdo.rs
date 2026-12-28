@@ -1155,8 +1155,7 @@ impl AvifEncoder {
                     apply_spatial_plan_mut(&mut pipeline, &outcome.best_plan, input, config);
                 }
                 pipeline.set_recon_output(true);
-                pipeline = pipeline.with_filter_rdo_refiner(&mut refiner);
-                match pipeline.try_encode_planar(view) {
+                match pipeline.try_encode_planar_with_filter_rdo(view, &mut refiner) {
                     Ok(d) => {
                         if let Some(cb) = primary_cand_buf {
                             if outcome.needs_final_rescore || changed_any.get() {
@@ -1851,4 +1850,61 @@ fn eval_scalar_loss<P: WarmReference>(
         })
         .map_err(metric_error)?;
     Ok(loss)
+}
+
+#[cfg(test)]
+mod tests {
+    use svtav1_encoder::pipeline::{EncodePipeline, PostFilterRdoRefiner};
+    use svtav1_encoder::rate_control::RcConfig;
+    use svtav1_types::error::EncodeError;
+    use svtav1_types::frame::PredStructure;
+    use zenpixels::{PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType};
+
+    struct NoopRefiner;
+    impl PostFilterRdoRefiner for NoopRefiner {}
+
+    #[test]
+    fn encode_pipeline_remains_send_with_zenpsy_enabled() {
+        fn assert_send<T: Send>() {}
+        fn assert_pipeline_send<'stop>(_: core::marker::PhantomData<EncodePipeline<'stop>>) {
+            assert_send::<EncodePipeline<'stop>>();
+        }
+        assert_send::<EncodePipeline<'static>>();
+        assert_pipeline_send(core::marker::PhantomData);
+    }
+
+    #[test]
+    fn try_encode_planar_with_filter_rdo_refuses_random_access() {
+        let mut pipeline = EncodePipeline::new(64, 64, 8, RcConfig::default(), 0, 8)
+            .with_chroma_420(true)
+            .with_pred_structure(PredStructure::RandomAccess);
+        let y = vec![128u8; 64 * 64];
+        let uv = vec![128u8; 32 * 32];
+        let y_pv =
+            PlaneView::from_samples(&y, 64, 64, PlaneFormat::new(PlaneRole::Y, SampleType::U8))
+                .unwrap();
+        let cb_pv = PlaneView::from_samples(
+            &uv,
+            32,
+            32,
+            PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+        )
+        .unwrap();
+        let cr_pv = PlaneView::from_samples(
+            &uv,
+            32,
+            32,
+            PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+        )
+        .unwrap();
+        let view = PlanarView::new(64, 64, &[y_pv, cb_pv, cr_pv]).unwrap();
+        let mut refiner = NoopRefiner;
+        let err = pipeline
+            .try_encode_planar_with_filter_rdo(&view, &mut refiner)
+            .unwrap_err();
+        assert!(
+            matches!(err.error(), EncodeError::UnsupportedConfig(_)),
+            "expected UnsupportedConfig, got {err:?}"
+        );
+    }
 }

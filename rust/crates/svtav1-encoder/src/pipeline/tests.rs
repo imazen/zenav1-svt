@@ -337,7 +337,7 @@ fn untileable_frames_are_rejected_before_frame_work() {
         for width in [262_208, 262_272, 524_288] {
             let mut p = EncodePipeline::new(width, 64, 8, RcConfig::default(), 0, 1)
                 .with_sb_size(Some(sb as usize));
-            let e = p.encode_frame_impl(&[], 0, None, None).unwrap_err();
+            let e = p.encode_frame_impl(&[], 0, None, None, None).unwrap_err();
             assert!(matches!(e.error(), EncodeError::InvalidDimensions { .. }));
             assert!(e.to_string().contains("262144"), "{e}");
         }
@@ -346,7 +346,7 @@ fn untileable_frames_are_rejected_before_frame_work() {
         assert!(limits.untileable_reason(1).is_none());
     }
     let mut p = EncodePipeline::new(65537, 16, 8, RcConfig::default(), 0, 1);
-    let error = p.encode_frame_impl(&[], 0, None, None).unwrap_err();
+    let error = p.encode_frame_impl(&[], 0, None, None, None).unwrap_err();
     assert!(matches!(
         error.error(),
         EncodeError::InvalidDimensions { .. }
@@ -2930,4 +2930,14 @@ fn config_check_knob_and_sb_validation_boundaries() {
     assert!(inter_10.lossless_config_error(false).is_some());
     let sr_qp0 = mk_base().with_superres(12);
     assert!(sr_qp0.lossless_config_error(true).is_some());
+}
+
+#[test]
+fn encode_pipeline_is_send() {
+    fn assert_send<T: Send>() {}
+    fn assert_pipeline_send<'stop>(_: core::marker::PhantomData<EncodePipeline<'stop>>) {
+        assert_send::<EncodePipeline<'stop>>();
+    }
+    assert_send::<EncodePipeline<'static>>();
+    assert_pipeline_send(core::marker::PhantomData);
 }

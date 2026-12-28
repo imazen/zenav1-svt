@@ -617,8 +617,6 @@ pub struct EncodePipeline<'stop> {
     /// Recon-only probe mode: skips final bit-producing entropy walk and OBU
     /// packetization while still publishing exact post-DLF/CDEF/LR recon.
     pub(super) recon_only_probe: bool,
-    /// Optional post-filter perceptual RDO refiner (CDEF / Wiener LR).
-    pub(super) filter_refiner: Option<&'stop mut dyn crate::pipeline::PostFilterRdoRefiner>,
     /// Test-only trigger for injecting deterministic `AllocFailed` in `fallible-alloc` tests.
     #[cfg(all(test, feature = "fallible-alloc"))]
     pub(super) test_fail_multi_uv_alloc:

@@ -2,7 +2,7 @@
 
 # Configs this encoder refuses
 
-**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **227
+**11 CAPABILITY refusals** (unimplemented — this is DEBT) and **229
 CONTRACT refusals** (caller misuse — permanent and correct). Of the CAPABILITY
 refusals, **9** name a configuration C v4.3.1 actually encodes — the
 only ones a byte-parity gate could ever close — and **0** carry no
@@ -142,6 +142,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | monochrome luma plane must cover the true dims at y_stride |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | native 10-bit input needs a bd10 consumer: either preset >= 9 or a full-RD-capable preset <= 8 (non-screen content) — see docs/hbd-input-port-map.md chunk 2 |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | native 10-bit monochrome input requires a native level producer (defensive check; all current presets are supported) |
+| `crates/svtav1-encoder/src/pipeline/entry.rs` | post-filter RDO refiner is not supported with PredStructure::RandomAccess |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_420_hbd requires the pipeline to be built with with_chroma_420(true) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_420_hbd requires with_bit_depth(10) or with_bit_depth(12) (8-bit sources use encode_frame_420) |
 | `crates/svtav1-encoder/src/pipeline/entry.rs` | try_encode_frame_422 requires the pipeline to be built with with_chroma_format(Some(ChromaFormat::Yuv422)) |
@@ -180,6 +181,7 @@ itself and verified by `tools/c_envelope_probe.sh`:
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | monochrome PlanarView requires a monochrome pipeline (no 4:2:0/4:4:4 chroma configured) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires CICP matrix_coefficients == 0 (Identity/RGB) |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | planar RGB input requires ChromaFormat::Yuv444 on the pipeline |
+| `crates/svtav1-encoder/src/pipeline/planar.rs` | post-filter RDO refiner is not supported with PredStructure::RandomAccess |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | single-plane PlanarView must have PlaneRole::Y |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported bit depth / chroma format combination |
 | `crates/svtav1-encoder/src/pipeline/planar.rs` | unsupported chroma subsampling (AV1 accepts 4:2:0, 4:2:2, or 4:4:4) |
