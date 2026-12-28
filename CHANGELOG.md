@@ -13,6 +13,7 @@ The pre-v0.1 development diary is archived verbatim at
   - Added `zenav1_svt::psy_rdo` (`PsyRdoConfig`, `PsyRdoRequest`, `PsyRdoStats`, `PsyReconFormat`, `PsySteeringPolicy`, `EncodedAvifWithPsy`) and `AvifEncoder::{encode_planar_with_psy_request, encode_planar_with_cues, encode_planar_with_psy, encode_planar_with_patch_rdo}` against `zenpsy-api 0.1.3`.
   - Supports Tier 1 visual-importance cues (`CueEvaluation`), Tier 2 iterative spatial `delta_q` and 16x16 `SsimRdmult` lambda modulation with optional heterogeneous veto enforcement, and Tier 3 post-filter CDEF and loop-restoration refinement via `PreparePatchSession`, `try_patch`, and `StagedPatchSession`.
   - Defaults to `PsyReconFormat::Auto` driven by `Metric::preferred_input_format()` on 8-bit SDR BT.709 color inputs, preserves exact CICP primaries (mapping unmapped/unspecified codes to `Primaries::Unknown` instead of silently relabeling them BT.709) and 10-/12-bit/HDR precision, selects scalar losses via `EvaluationRef::rdo_score()`, and reports per-stage CDEF and LR loss telemetry.
+  - Scales PQ (CICP transfer 16) linear RGB conversions to BT.2408 diffuse-white-relative light (`10000/203`, `DiffuseWhite::BT2408`), refuses PQ to `SrgbU8Packed`, and refuses HLG (CICP transfer 18) and unlisted CICP transfer/matrix codes on RGB recon formats (use `PsyReconFormat::NativePlanar` instead).
   - Added `PostFilterRdoRefiner` and `RdmultFactorsOverride` hooks on `zenav1-svt-encoder::pipeline::EncodePipeline`.
 
 ## [0.2.0] - 2026-12-14

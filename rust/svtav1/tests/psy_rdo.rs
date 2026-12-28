@@ -1665,12 +1665,13 @@ fn composable_request_heterogeneous_tier2_plus_tier3_pulse_and_non_srgb_transfer
         EncodeError::Cancelled(_)
     ));
 
-    // 3. SrgbU8Packed with non-sRGB transfer (BT.709 and Linear) exercises the
-    //    SIMD linear-srgb EOTF + linear_to_srgb_u8_slice path cleanly.
+    // 3. SrgbU8Packed with non-sRGB SDR transfer (BT.709, Linear, Gamma 2.2)
+    //    exercises the SIMD linear-srgb EOTF + linear_to_srgb_u8_slice path cleanly,
+    //    while PQ/BT.2020 decodes cleanly via LinearRgbF32Planar and refuses SrgbU8Packed.
     for cicp in [
         zenav1_svt::zenpixels::Cicp::new(1, 1, 1, false), // BT.709
         zenav1_svt::zenpixels::Cicp::new(1, 8, 1, true),  // Linear
-        zenav1_svt::zenpixels::Cicp::new(9, 16, 9, false), // PQ / BT.2020
+        zenav1_svt::zenpixels::Cicp::new(1, 4, 1, false), // Gamma 2.2
     ] {
         let enc_tf = AvifEncoder::new()
             .with_quality(50.0)
@@ -1687,6 +1688,36 @@ fn composable_request_heterogeneous_tier2_plus_tier3_pulse_and_non_srgb_transfer
             (w as usize, h as usize, 8)
         );
     }
+    let enc_pq = AvifEncoder::new()
+        .with_quality(50.0)
+        .with_speed(NativePreset::new(8).unwrap())
+        .with_cicp(zenav1_svt::zenpixels::Cicp::new(9, 16, 9, false));
+    assert!(matches!(
+        enc_pq
+            .encode_planar_with_psy(
+                &view,
+                &primary,
+                &PsyRdoConfig::new()
+                    .with_iterations(2)
+                    .with_recon_format(PsyReconFormat::SrgbU8Packed),
+            )
+            .unwrap_err()
+            .error(),
+        EncodeError::UnsupportedConfig(msg) if msg.contains("PQ")
+    ));
+    let out_pq = enc_pq
+        .encode_planar_with_psy(
+            &view,
+            &primary,
+            &PsyRdoConfig::new()
+                .with_iterations(2)
+                .with_recon_format(PsyReconFormat::LinearRgbF32Planar),
+        )
+        .unwrap();
+    assert_eq!(
+        decode_av1_with_rav1d(out_pq.data()),
+        (w as usize, h as usize, 8)
+    );
 
     // 4. High-order L_p pooling (p = 8 and p = 16) on small ~1e-5 linear-energy
     //    densities must NOT underflow to 0.0 and must steer per-SB qindexes

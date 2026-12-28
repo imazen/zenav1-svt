@@ -303,6 +303,9 @@ impl AvifEncoder {
                 input.chroma_format,
             )
         });
+        for fmt in [patch_fmt, primary_fmt, veto_fmt].into_iter().flatten() {
+            validate_recon_format_for_cicp(fmt, input.cicp, input.chroma_format)?;
+        }
         let patch_score_key = config
             .patch_score_key()
             .or_else(|| if runs_tier2 { None } else { config.score_key() });
@@ -671,6 +674,43 @@ impl enough::Stop for DualStop<'_> {
 fn check_stop(stop: &dyn enough::Stop) -> Result<(), At<EncodeError>> {
     stop.check()
         .map_err(|reason| whereat::at!(EncodeError::Cancelled(reason)))
+}
+
+fn validate_recon_format_for_cicp(
+    fmt: PsyReconFormat,
+    cicp: Cicp,
+    chroma_format: ChromaFormat,
+) -> Result<(), At<EncodeError>> {
+    if fmt == PsyReconFormat::NativePlanar {
+        return Ok(());
+    }
+    match cicp.transfer_characteristics {
+        1 | 2 | 4 | 5 | 6 | 8 | 13 | 14 | 15 => {}
+        16 if fmt == PsyReconFormat::SrgbU8Packed => {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "PQ (CICP transfer 16) cannot be converted to SrgbU8Packed without tone mapping; use LinearRgbF32Planar, LinearRgbF32Packed, NativePlanar, or Auto",
+            )));
+        }
+        16 => {}
+        18 => {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "HLG (CICP transfer 18) requires display OOTF rendering and cannot be converted to linear/sRGB RGB; use PsyReconFormat::NativePlanar",
+            )));
+        }
+        _ => {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "unsupported CICP transfer_characteristics for RGB recon conversion; use PsyReconFormat::NativePlanar",
+            )));
+        }
+    }
+    if chroma_format != ChromaFormat::Yuv400
+        && !matches!(cicp.matrix_coefficients, 0 | 1 | 2 | 5 | 6 | 7 | 9)
+    {
+        return Err(whereat::at!(EncodeError::UnsupportedConfig(
+            "unsupported CICP matrix_coefficients for RGB recon conversion; use PsyReconFormat::NativePlanar",
+        )));
+    }
+    Ok(())
 }
 
 fn resolve_recon_format(

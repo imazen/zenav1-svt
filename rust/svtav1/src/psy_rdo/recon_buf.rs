@@ -1,8 +1,8 @@
 use svtav1_types::chroma::ChromaFormat;
 use zenpixels::{
-    AlphaMode, BitPacking, ChromaSiting, Cicp, ColorSpace, PixelFormat, PixelRect, PixelView,
-    PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries, SampleLayout, SampleStride,
-    SampleType, SignalRange, Transfer, formats,
+    AlphaMode, BitPacking, ChromaSiting, Cicp, ColorSpace, DiffuseWhite, PixelFormat, PixelRect,
+    PixelView, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries, SampleLayout,
+    SampleStride, SampleType, SignalRange, Transfer, formats,
 };
 use zenpsy_api::FrameView;
 
@@ -100,6 +100,11 @@ impl YuvToRgbCoeffs {
     }
 }
 
+/// Scale factor mapping `pq_to_linear` (`1.0 == 10,000 cd/m²` display light)
+/// to diffuse-white-relative display linear light (`1.0 == 203 cd/m²`, matching
+/// [`zenpixels::DiffuseWhite::BT2408`]).
+const PQ_DIFFUSE_WHITE_SCALE: f32 = 10_000.0 / 203.0;
+
 /// Apply SIMD-accelerated EOTF in place over a contiguous slice of nonlinear
 /// `[0.0, 1.0]` samples using `linear-srgb` (`archmage`/`magemath` backend).
 fn apply_eotf_slice(values: &mut [f32], transfer: u8) {
@@ -108,7 +113,12 @@ fn apply_eotf_slice(values: &mut [f32], transfer: u8) {
         1 | 6 | 14 | 15 => linear_srgb::default::bt709_to_linear_slice(values),
         4 => linear_srgb::default::gamma_to_linear_slice(values, 2.2),
         5 => linear_srgb::default::gamma_to_linear_slice(values, 2.8),
-        16 => linear_srgb::default::pq_to_linear_slice(values),
+        16 => {
+            linear_srgb::default::pq_to_linear_slice(values);
+            for v in values.iter_mut() {
+                *v *= PQ_DIFFUSE_WHITE_SCALE;
+            }
+        }
         18 => linear_srgb::default::hlg_to_linear_slice(values),
         _ => linear_srgb::default::srgb_to_linear_slice(values),
     }
@@ -146,10 +156,16 @@ impl ReconFrameBuf {
         let ch = chroma_format.chroma_height(height as usize);
         let cpx = cw.saturating_mul(ch);
         let primaries = primaries_from_cicp(cicp.color_primaries);
-        let linear_color = ColorSpace::rgb_full(primaries, Transfer::Linear);
+        let is_pq = cicp.transfer_characteristics == 16;
+        let linear_color = if is_pq {
+            ColorSpace::rgb_full(primaries, Transfer::Linear)
+                .with_diffuse_white(DiffuseWhite::BT2408)
+        } else {
+            ColorSpace::rgb_full(primaries, Transfer::Linear)
+        };
         let packed_format = match recon_format {
             PsyReconFormat::LinearRgbF32Packed => {
-                if primaries == Primaries::Bt709 {
+                if primaries == Primaries::Bt709 && !is_pq {
                     formats::RGBF32_LINEAR.clone()
                 } else {
                     PixelFormat::new(SampleLayout::RGBF32, linear_color.clone())

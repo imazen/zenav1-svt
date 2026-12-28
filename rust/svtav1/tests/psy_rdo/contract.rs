@@ -756,7 +756,7 @@ fn zenpsy_013_contract_tier3_only_auto_format_rdo_score_fail_fast_try_and_staged
 
 #[test]
 fn zenpsy_013_decoded_loss_parity_primaries_stop_pulse_and_tier3_veto() {
-    use zenpixels::{Cicp, ColorSpace, Primaries, Transfer};
+    use zenpixels::{AlphaMode, Cicp, ColorSpace, Primaries, Transfer};
     use zenpsy_api::{
         ErrorKind, EvalOpts, Evaluation, EvaluationRef, FrameView, InputFormatPreference, Metric,
         MetricId, MetricResult, PatchSession, PreparePatchSession, PrepareReference, Score,
@@ -1376,4 +1376,247 @@ fn zenpsy_013_decoded_loss_parity_primaries_stop_pulse_and_tier3_veto() {
         (out_p8_rb.stats().final_loss() - p8_truth).abs() < 1e-9,
         "rolled-back cdef_bits 0->1 final_loss must match decoded output"
     );
+
+    // 7. PQ (CICP 16) tags DiffuseWhite::BT2408 & scales linear samples to 1.0 == 203 nits,
+    //    refuses SrgbU8Packed; HLG (CICP 18) refuses RGB recon formats and succeeds on NativePlanar.
+    type HdrLog = Arc<std::sync::Mutex<Vec<(Option<zenpixels::DiffuseWhite>, f32)>>>;
+    #[derive(Clone)]
+    struct HdrInspector {
+        seen: HdrLog,
+    }
+    struct HdrPrep {
+        seen: HdrLog,
+    }
+    impl Metric for HdrInspector {
+        type Output = ExactOut;
+        fn id(&self) -> MetricId {
+            MetricId::new("mock.hdr_inspector", implementation!(1))
+        }
+        fn evaluate(
+            &mut self,
+            r: &FrameView<'_>,
+            c: &FrameView<'_>,
+            o: EvalOpts<'_>,
+        ) -> MetricResult<ExactOut> {
+            self.warm_reference(r, o)?.evaluate(c, o)
+        }
+    }
+    impl PrepareReference for HdrInspector {
+        type Prepared = HdrPrep;
+        fn warm_reference(&self, r: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<HdrPrep> {
+            let (dw, max_val) = match r {
+                FrameView::Planar(pv) => {
+                    let dw = pv.color().and_then(|c| c.diffuse_white());
+                    let p0 = &pv.planes()[0];
+                    let mx = if p0.format().sample() == SampleType::F32 {
+                        (0..pv.height())
+                            .flat_map(|row| {
+                                p0.row(row)
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .map(|&b| f32::from_ne_bytes(b))
+                            })
+                            .fold(0.0f32, f32::max)
+                    } else {
+                        0.0
+                    };
+                    (dw, mx)
+                }
+                FrameView::Packed(pv) => {
+                    let dw = pv.format().color().diffuse_white();
+                    let mx = (0..pv.height())
+                        .flat_map(|row| {
+                            pv.row(row)
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|&b| f32::from_ne_bytes(b))
+                        })
+                        .fold(0.0f32, f32::max);
+                    (dw, mx)
+                }
+                _ => (None, 0.0),
+            };
+            self.seen.lock().unwrap().push((dw, max_val));
+            Ok(HdrPrep {
+                seen: Arc::clone(&self.seen),
+            })
+        }
+    }
+    impl WarmReference for HdrPrep {
+        type Output = ExactOut;
+        fn evaluate(&mut self, _: &FrameView<'_>, _: EvalOpts<'_>) -> MetricResult<ExactOut> {
+            let _ = &self.seen;
+            Ok(ExactOut(1.0))
+        }
+    }
+
+    let (pq_w, pq_h) = (64usize, 64usize);
+    let pq_y10: Vec<u16> = vec![940u16; pq_w * pq_h]; // Peak narrow-range 10-bit PQ (~10,000 nits)
+    let pq_uv10: Vec<u16> = vec![512u16; (pq_w / 2) * (pq_h / 2)];
+    let view_hdr10 = |cicp: Cicp| {
+        let py = PlaneView::from_samples_strided(
+            &pq_y10,
+            pq_w as u32,
+            pq_h as u32,
+            SampleStride(pq_w),
+            PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap(),
+        )
+        .unwrap();
+        let pu = PlaneView::from_samples_strided(
+            &pq_uv10,
+            (pq_w / 2) as u32,
+            (pq_h / 2) as u32,
+            SampleStride(pq_w / 2),
+            PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap()
+                .with_subsampling(2, 2),
+        )
+        .unwrap();
+        let pv = PlaneView::from_samples_strided(
+            &pq_uv10,
+            (pq_w / 2) as u32,
+            (pq_h / 2) as u32,
+            SampleStride(pq_w / 2),
+            PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .unwrap()
+                .with_subsampling(2, 2),
+        )
+        .unwrap();
+        let mut plan = PlanarView::new(pq_w as u32, pq_h as u32, &[py, pu, pv]).unwrap();
+        let id = Cicp::new(
+            cicp.color_primaries,
+            cicp.transfer_characteristics,
+            0,
+            false,
+        );
+        if let Ok(cs) = id.to_color_space(AlphaMode::None) {
+            plan = plan.with_color(cs);
+        }
+        plan.with_matrix_coefficients(cicp.matrix())
+            .with_range_override(SignalRange::Narrow)
+    };
+    let enc_hdr10 = AvifEncoder::new()
+        .with_bit_depth(10)
+        .with_speed(NativePreset::new(8).unwrap())
+        .with_quality(45.0)
+        .with_num_threads(Some(1));
+    let pq_cicp = Cicp::new(9, 16, 9, false);
+    let hlg_cicp = Cicp::new(9, 18, 9, false);
+
+    // PQ planar & packed both carry DiffuseWhite::BT2408 and peak ~49.26 (10000/203).
+    for fmt in [
+        PsyReconFormat::LinearRgbF32Planar,
+        PsyReconFormat::LinearRgbF32Packed,
+    ] {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let insp = HdrInspector {
+            seen: Arc::clone(&seen),
+        };
+        enc_hdr10
+            .encode_planar_with_psy(
+                &view_hdr10(pq_cicp),
+                &insp,
+                &PsyRdoConfig::new()
+                    .with_iterations(1)
+                    .with_recon_format(fmt),
+            )
+            .unwrap();
+        let got = seen.lock().unwrap();
+        assert_eq!(got[0].0, Some(zenpixels::DiffuseWhite::BT2408));
+        assert!(
+            (got[0].1 - (10_000.0 / 203.0)).abs() < 0.5,
+            "PQ peak linear value must scale by 10000/203 (~49.26), got {}",
+            got[0].1
+        );
+    }
+
+    // PQ + SrgbU8Packed refused.
+    let pq_srgb_err = enc_hdr10
+        .encode_planar_with_psy(
+            &view_hdr10(pq_cicp),
+            &HdrInspector {
+                seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+            },
+            &PsyRdoConfig::new()
+                .with_iterations(1)
+                .with_recon_format(PsyReconFormat::SrgbU8Packed),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        pq_srgb_err.error(),
+        EncodeError::UnsupportedConfig(msg) if msg.contains("PQ")
+    ));
+
+    // HLG + Auto/Linear/SrgbU8 refused; HLG + NativePlanar succeeds.
+    for fmt in [
+        PsyReconFormat::Auto,
+        PsyReconFormat::LinearRgbF32Planar,
+        PsyReconFormat::LinearRgbF32Packed,
+        PsyReconFormat::SrgbU8Packed,
+    ] {
+        let hlg_err = enc_hdr10
+            .encode_planar_with_psy(
+                &view_hdr10(hlg_cicp),
+                &HdrInspector {
+                    seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+                },
+                &PsyRdoConfig::new()
+                    .with_iterations(1)
+                    .with_recon_format(fmt),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            hlg_err.error(),
+            EncodeError::UnsupportedConfig(msg) if msg.contains("HLG")
+        ));
+    }
+    enc_hdr10
+        .encode_planar_with_psy(
+            &view_hdr10(hlg_cicp),
+            &HdrInspector {
+                seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+            },
+            &PsyRdoConfig::new()
+                .with_iterations(1)
+                .with_recon_format(PsyReconFormat::NativePlanar),
+        )
+        .unwrap();
+
+    // Unlisted CICP transfer (e.g. 9 = Log100) and matrix (e.g. 8 = YCgCo, 10 = BT.2020 CL)
+    // refuse on RGB recon formats and succeed on NativePlanar.
+    for bad_cicp in [
+        Cicp::new(9, 9, 9, false),
+        Cicp::new(9, 13, 8, false),
+        Cicp::new(9, 13, 10, false),
+    ] {
+        let err = enc_hdr10
+            .encode_planar_with_psy(
+                &view_hdr10(bad_cicp),
+                &HdrInspector {
+                    seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+                },
+                &PsyRdoConfig::new()
+                    .with_iterations(1)
+                    .with_recon_format(PsyReconFormat::LinearRgbF32Planar),
+            )
+            .unwrap_err();
+        assert!(matches!(err.error(), EncodeError::UnsupportedConfig(_)));
+        enc_hdr10
+            .encode_planar_with_psy(
+                &view_hdr10(bad_cicp),
+                &HdrInspector {
+                    seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+                },
+                &PsyRdoConfig::new()
+                    .with_iterations(1)
+                    .with_recon_format(PsyReconFormat::NativePlanar),
+            )
+            .unwrap();
+    }
 }
