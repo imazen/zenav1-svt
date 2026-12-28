@@ -1257,12 +1257,16 @@ fn tier3_non_vacuity_changes_filter_blocks_and_odd_dims_decode_cleanly() {
     let c_metric = ContrastSeekingMetric {
         commits: Arc::new(AtomicUsize::new(0)),
     };
+    // ContrastSeekingMetric is a reference-free anti-MSE contrast maximizer, so
+    // run in pure distortion mode (`rate_weight = 0.0`) to exercise unconstrained
+    // PatchSession commit non-vacuity.
     let t3 = enc
         .encode_planar_with_patch_rdo(
             &view,
             &c_metric,
             &PsyRdoConfig::new()
                 .with_iterations(1)
+                .with_rate_weight(0.0)
                 .with_patch_cdef_rdo(true)
                 .with_patch_lr_rdo(true),
         )
@@ -1686,13 +1690,16 @@ fn composable_request_heterogeneous_tier2_plus_tier3_pulse_and_non_srgb_transfer
     }
 
     // 4. High-order L_p pooling (p = 8 and p = 16) on small ~1e-5 linear-energy
-    //    densities must NOT underflow to 0.0 and must steer per-SB qindexes.
+    //    densities must NOT underflow to 0.0 and must steer per-SB qindexes
+    //    (distortion-only `rate_weight = 0.0` because flat QP is convex-optimal
+    //    for pure MSE at matched bitrate).
     let enc_lp = AvifEncoder::new()
         .with_quality(58.0)
         .with_speed(NativePreset::new(8).unwrap());
     for p_norm in [8.0f64, 16.0f64] {
         let cfg_lp = PsyRdoConfig::new()
             .with_iterations(2)
+            .with_rate_weight(0.0)
             .with_sb_q_strength(1.0)
             .with_policy(PsySteeringPolicy::PowerLaw {
                 scale: 1.0,
@@ -1712,4 +1719,104 @@ fn composable_request_heterogeneous_tier2_plus_tier3_pulse_and_non_srgb_transfer
             (w as usize, h as usize, 8)
         );
     }
+}
+
+#[test]
+fn tier2_iso_bitrate_recentering_and_tier3_non_16_aligned_wiener_hbd_decode_cleanly() {
+    // 1. Sparse screen-like 256x256 frame (75% flat background, 25% sharp UI
+    //    edges) steered by a spatially asymmetric perceptual mock metric must
+    //    stay closely byte-anchored without bitrate blowup.
+    let (sw, sh) = (256u32, 256u32);
+    let (scw, sch) = ((sw / 2) as usize, (sh / 2) as usize);
+    let mut sy = vec![235u8; (sw * sh) as usize];
+    let su = vec![128u8; scw * sch];
+    let sv = vec![128u8; scw * sch];
+    for r in 32..160usize {
+        for c in 32..160usize {
+            let v = if ((c % 7) == 0) || ((r % 9) == 0) {
+                24
+            } else if ((c / 5) ^ (r / 5)) & 1 == 0 {
+                210
+            } else {
+                60
+            };
+            sy[r * (sw as usize) + c] = v;
+        }
+    }
+    let sview = view_yuv420_u8(&sy, &su, &sv, sw, sh);
+    let enc_p6 = AvifEncoder::new()
+        .with_quality(48.0)
+        .with_speed(NativePreset::new(6).unwrap());
+    let stock = enc_p6.encode_planar(&sview).unwrap();
+    let psy_metric = MockMetric::new(MockMode::LeftHalfBiasedVeto);
+    let steered = enc_p6
+        .encode_planar_with_psy(&sview, &psy_metric, &PsyRdoConfig::new().with_iterations(3))
+        .unwrap();
+    let ratio = (steered.data().len() as f64) / (stock.data().len().max(1) as f64);
+    assert!(
+        (0.80..=1.15).contains(&ratio),
+        "sparse screen frame must stay near iso-bitrate (got ratio {ratio:.3}, stock={}, steered={})",
+        stock.data().len(),
+        steered.data().len()
+    );
+    assert_eq!(
+        decode_av1_with_rav1d(steered.data()),
+        (sw as usize, sh as usize, 8)
+    );
+
+    // 2. Non-16-aligned width (140x100 -> 4:2:0 chroma width 70, NOT multiple
+    //    of 16) at preset 6 with Tier 3 CDEF+LR (including damped Wiener trial)
+    //    must stay strictly in bounds and decode cleanly in BOTH 8-bit and 10-bit.
+    let (nw, nh) = (140u32, 100u32);
+    let (ny8, nu8, nv8) = make_asymmetric_yuv420_u8(nw, nh);
+    let nview8 = view_yuv420_u8(&ny8, &nu8, &nv8, nw, nh);
+    let t3_cfg = PsyRdoConfig::new()
+        .with_iterations(1)
+        .with_patch_cdef_rdo(true)
+        .with_patch_lr_rdo(true);
+    let m8 = MockMetric::new(MockMode::DensityLinearMean);
+    let out8 = enc_p6
+        .encode_planar_with_patch_rdo(&nview8, &m8, &t3_cfg)
+        .unwrap();
+    assert_eq!(
+        decode_av1_with_rav1d(out8.data()),
+        (nw as usize, nh as usize, 8)
+    );
+
+    let (ny10, nu10, nv10) = make_asymmetric_yuv420_hbd(nw, nh, 10);
+    let nview10 = view_yuv420_hbd(&ny10, &nu10, &nv10, nw, nh, 10);
+    let enc_p6_10 = AvifEncoder::new()
+        .with_quality(48.0)
+        .with_speed(NativePreset::new(6).unwrap())
+        .with_bit_depth(10);
+    let m10 = MockMetric::new(MockMode::DensityLinearMean);
+    let out10 = enc_p6_10
+        .encode_planar_with_patch_rdo(&nview10, &m10, &t3_cfg)
+        .unwrap();
+    assert_eq!(
+        decode_av1_with_rav1d(out10.data()),
+        (nw as usize, nh as usize, 10)
+    );
+
+    // 3. Single-strength CDEF (preset 8, cdef_bits == 0) bit-cost guard:
+    //    under MSE-matching MockMetric with default rate_weight = 1.0, Tier 3
+    //    must not gratuitously bloat bitstream bytes for negligible gain.
+    let enc_p8 = AvifEncoder::new()
+        .with_quality(48.0)
+        .with_speed(NativePreset::new(8).unwrap());
+    let stock_p8 = enc_p8.encode_planar(&nview8).unwrap();
+    let m_p8 = MockMetric::new(MockMode::DensityLinearMean);
+    let t3_p8 = enc_p8
+        .encode_planar_with_patch_rdo(&nview8, &m_p8, &t3_cfg)
+        .unwrap();
+    assert!(
+        t3_p8.data().len() <= stock_p8.data().len() + 8,
+        "cdef_bits 0 -> 1 bit-cost guard must prevent gratuitous bloat (stock={}, t3={})",
+        stock_p8.data().len(),
+        t3_p8.data().len()
+    );
+    assert_eq!(
+        decode_av1_with_rav1d(t3_p8.data()),
+        (nw as usize, nh as usize, 8)
+    );
 }

@@ -49,8 +49,8 @@ use zenpsy_api::{
 use patch_filter::PatchPostFilterRefiner;
 use recon_buf::{ReconFrameBuf, fill_buf_from_pipeline_recon};
 use steering::{
-    build_cue_overrides, compute_next_spatial_plan, mean_log_qstep, pool_b16_and_sb_densities,
-    resolve_steering_params,
+    build_cue_overrides, compute_b16_and_sb_mse, compute_next_spatial_plan,
+    compute_tune_rdmult_if_active, pool_b16_and_sb_densities, resolve_steering_params,
 };
 
 use crate::At;
@@ -852,8 +852,14 @@ impl AvifEncoder {
     ) -> Result<FinalPassOutput, At<EncodeError>> {
         let want_recon = outcome.needs_final_rescore || prepared_patch.is_some();
         if let Some(patch_ref) = prepared_patch {
-            let mut refiner =
-                PatchPostFilterRefiner::new(patch_ref, input, self.bit_depth(), config, pulse);
+            let mut refiner = PatchPostFilterRefiner::new(
+                patch_ref,
+                view,
+                input,
+                self.bit_depth(),
+                config,
+                pulse,
+            );
             let encode_res = {
                 let mut pipeline = self.build_psy_pipeline(input, combined_stop, None);
                 if outcome.apply_best_override {
@@ -943,7 +949,8 @@ impl AvifEncoder {
         let measure_probe_bytes = config.rate_weight() > 0.0 && config.target_loss().is_none();
         let can_reuse_probe_obu =
             allow_reuse_probe_obu && measure_probe_bytes && config.probe_preset().is_none();
-        let mut anchor_mean_ln_qstep = mean_log_qstep(&cur_plan.sb_qindex, self.bit_depth());
+        let mut init_sb_qindex = cur_plan.sb_qindex.clone();
+        let mut init_base_qindex = cur_plan.base_qindex;
 
         // Reuse ONE probe EncodePipeline across iterations via `reset_still_probe`,
         // preserving its PA/ME scratch allocations instead of rebuilding every pass.
@@ -976,11 +983,27 @@ impl AvifEncoder {
 
         let mut sb_densities = vec![0.0f64; sb_cols * sb_rows];
         let mut b16_densities = vec![0.0f64; b16_cols * b16_rows];
+        let mut sb_mse = vec![0.0f64; sb_cols * sb_rows];
+        let mut b16_mse = vec![0.0f64; b16_cols * b16_rows];
         let mut best_sb_densities = vec![0.0f64; sb_cols * sb_rows];
         let mut best_b16_densities = vec![0.0f64; b16_cols * b16_rows];
+        let mut best_sb_mse = vec![0.0f64; sb_cols * sb_rows];
+        let mut best_b16_mse = vec![0.0f64; b16_cols * b16_rows];
         let mut best_exponent = 0.5f64;
         let mut best_iter_loss = 0.0f64;
-        let mut best_rate_ratio = 1.0f64;
+        let mut rate_qstep_bias = 0.0f64;
+        let mut rate_lambda_bias = 0.0f64;
+        let mut prev_rate_point: Option<(f64, f64)> = None;
+        let mut prev_rd_point: Option<(f64, f64)> = None;
+        let mut observed_beta: Option<f64> = None;
+
+        let tune_rdmult = compute_tune_rdmult_if_active(
+            view,
+            input,
+            self.bit_depth(),
+            self.tune(),
+            config.multiply_tune_rdmult(),
+        );
 
         for iter in 0..config.iterations() {
             check_stop(combined_stop)?;
@@ -1011,8 +1034,22 @@ impl AvifEncoder {
                 cur_plan.base_qindex = actual.base_qindex;
                 cur_plan.delta_q_res = actual.delta_q_res;
                 cur_plan.sb_qindex = actual.sb_qindex.clone();
-                anchor_mean_ln_qstep = mean_log_qstep(&cur_plan.sb_qindex, self.bit_depth());
+                init_base_qindex = actual.base_qindex;
+                init_sb_qindex = actual.sb_qindex.clone();
             }
+
+            compute_b16_and_sb_mse(
+                view,
+                &probe_pipeline,
+                input,
+                self.bit_depth(),
+                b16_cols,
+                b16_rows,
+                sb_cols,
+                sb_rows,
+                &mut b16_mse,
+                &mut sb_mse,
+            );
 
             fill_buf_from_pipeline_recon(&probe_pipeline, input, self.bit_depth(), cand_buf)?;
             let cand_frame = cand_buf.as_frame_view()?;
@@ -1045,12 +1082,30 @@ impl AvifEncoder {
             } else {
                 1.0
             };
+
+            // Update local observed RD slope beta = -d(ln loss) / d(ln bytes)
+            // from any two probe points with meaningful rate separation.
+            if measure_probe_bytes && iter > 0 && eval_res.loss > 0.0 && baseline_loss > 0.0 {
+                let ln_r = rate_ratio.ln();
+                let ln_l = (eval_res.loss / baseline_loss).ln();
+                if let Some((pr, pl)) = prev_rd_point {
+                    let dr = ln_r - pr;
+                    let dl = ln_l - pl;
+                    if dr.abs() >= 0.03 && dr * dl < 0.0 {
+                        let b = (-dl / dr).clamp(0.5, 8.0);
+                        observed_beta = Some(observed_beta.map_or(b, |old| old.max(b)));
+                    }
+                }
+                prev_rd_point = Some((ln_r, ln_l));
+            }
+
             let iter_objective = compute_rd_objective(
                 eval_res.loss,
                 rate_ratio,
                 eval_res.score_scale,
                 measure_probe_bytes,
                 config.rate_weight(),
+                observed_beta,
             );
 
             let mut veto_rejected_this_iter = false;
@@ -1067,9 +1122,11 @@ impl AvifEncoder {
                 }
                 best_sb_densities.copy_from_slice(&sb_densities);
                 best_b16_densities.copy_from_slice(&b16_densities);
+                best_sb_mse.copy_from_slice(&sb_mse);
+                best_b16_mse.copy_from_slice(&b16_mse);
                 best_exponent = eval_res.resolved_exponent;
                 best_iter_loss = eval_res.loss;
-                best_rate_ratio = 1.0;
+                prev_rd_point = Some((0.0, 0.0));
             } else {
                 let veto_ok = match (iter_veto_loss, veto_baseline_loss) {
                     (Some(vl), Some(vbase)) => {
@@ -1093,9 +1150,10 @@ impl AvifEncoder {
                     }
                     best_sb_densities.copy_from_slice(&sb_densities);
                     best_b16_densities.copy_from_slice(&b16_densities);
+                    best_sb_mse.copy_from_slice(&sb_mse);
+                    best_b16_mse.copy_from_slice(&b16_mse);
                     best_exponent = eval_res.resolved_exponent;
                     best_iter_loss = eval_res.loss;
-                    best_rate_ratio = rate_ratio;
                 }
             }
 
@@ -1103,30 +1161,64 @@ impl AvifEncoder {
                 break;
             }
 
-            let (step_sb, step_b16, step_exp, step_loss, step_rr) = if veto_rejected_this_iter {
-                (
-                    best_sb_densities.as_slice(),
-                    best_b16_densities.as_slice(),
-                    best_exponent,
-                    best_iter_loss,
-                    best_rate_ratio,
-                )
-            } else {
-                (
-                    sb_densities.as_slice(),
-                    b16_densities.as_slice(),
-                    eval_res.resolved_exponent,
-                    eval_res.loss,
-                    rate_ratio,
-                )
-            };
+            // Update iso-bitrate qstep/lambda bias using secant / proportional
+            // feedback from observed probe bytes so spatial redistribution
+            // stays matched to baseline_bytes instead of drifting bitrate.
+            if measure_probe_bytes && iter > 0 && rate_ratio.is_finite() && rate_ratio > 0.0 {
+                let ln_rr = rate_ratio.clamp(0.5, 2.0).ln();
+                if config.sb_q_strength() > 0.0 {
+                    let slope = if let Some((pb, pln)) = prev_rate_point {
+                        let db = rate_qstep_bias - pb;
+                        let dr = ln_rr - pln;
+                        if db.abs() >= 0.015 && dr.abs() >= 0.015 && db * dr < 0.0 {
+                            (-db / dr).clamp(0.35, 1.50)
+                        } else {
+                            0.72
+                        }
+                    } else {
+                        0.72
+                    };
+                    prev_rate_point = Some((rate_qstep_bias, ln_rr));
+                    rate_qstep_bias = (rate_qstep_bias + slope * ln_rr).clamp(-0.35, 0.35);
+                } else if config.lambda_strength() > 0.0 {
+                    rate_lambda_bias = (rate_lambda_bias + 1.35 * ln_rr).clamp(-0.75, 0.75);
+                }
+            }
+
+            let (step_sb, step_b16, step_sb_mse, step_b16_mse, step_exp, step_loss) =
+                if veto_rejected_this_iter {
+                    (
+                        best_sb_densities.as_slice(),
+                        best_b16_densities.as_slice(),
+                        best_sb_mse.as_slice(),
+                        best_b16_mse.as_slice(),
+                        best_exponent,
+                        best_iter_loss,
+                    )
+                } else {
+                    (
+                        sb_densities.as_slice(),
+                        b16_densities.as_slice(),
+                        sb_mse.as_slice(),
+                        b16_mse.as_slice(),
+                        eval_res.resolved_exponent,
+                        eval_res.loss,
+                    )
+                };
 
             let next_plan = compute_next_spatial_plan(
                 &cur_plan,
+                &init_sb_qindex,
                 step_sb,
                 step_b16,
-                anchor_mean_ln_qstep,
-                step_rr,
+                step_sb_mse,
+                step_b16_mse,
+                tune_rdmult.as_deref(),
+                b16_cols,
+                sb_cols,
+                init_base_qindex,
+                rate_qstep_bias,
+                rate_lambda_bias,
                 self.bit_depth(),
                 config,
                 step_exp,
@@ -1256,24 +1348,30 @@ fn eval_probe_map<P: WarmReference>(
 fn compute_rd_objective(
     loss: f64,
     rate_ratio: f64,
-    score_scale: ScoreScale,
+    _score_scale: ScoreScale,
     measure_probe_bytes: bool,
     rate_weight: f64,
+    observed_beta: Option<f64>,
 ) -> f64 {
-    if !measure_probe_bytes {
+    if !measure_probe_bytes || !(rate_ratio > 0.0 && rate_ratio.is_finite()) || rate_weight <= 0.0 {
         return loss;
     }
-    let scale_factor = match score_scale {
-        ScoreScale::LinearEnergy => 1.0,
-        ScoreScale::PerceptualDistance => 0.55,
-        _ => 0.75,
-    };
-    let eff_beta = rate_weight * scale_factor;
-    if eff_beta > 0.0 && rate_ratio > 0.0 && rate_ratio.is_finite() {
-        loss * rate_ratio.powf(eff_beta)
+    // Minimax-robust iso-BD-rate objective:
+    // - Upward byte drift (rate_ratio > 1) faces a conservative slope floor
+    //   `max(observed_beta, rate_weight, 1.0)` (raised to >= 1.25 above +3%
+    //   drift) so bitrate inflation cannot masquerade as perceptual gain.
+    // - Downward byte savings (rate_ratio < 1) receive conservative credit
+    //   `min(observed_beta, rate_weight).clamp(0.5, 1.25)` so aggressive
+    //   bit-starvation cannot trade away visible quality cheaply.
+    let eff_beta = if rate_ratio > 1.0 {
+        let floor = if rate_ratio > 1.03 { 1.25 } else { 1.0 };
+        rate_weight.max(floor).max(observed_beta.unwrap_or(floor))
     } else {
-        loss
-    }
+        observed_beta
+            .map_or(rate_weight, |b| b.min(rate_weight))
+            .clamp(0.5, 1.25)
+    };
+    loss * rate_ratio.powf(eff_beta)
 }
 
 fn plans_converged(cur: &SpatialPlan, next: &SpatialPlan, eps: f64) -> bool {

@@ -55,8 +55,7 @@ pub enum PsyReconFormat {
     #[default]
     LinearRgbF32Packed,
     /// Three separate `f32` linear `[R, G, B]` planes (`FrameView::Planar`),
-    /// avoiding packed-to-planar shuffles for planar-native metrics such as
-    /// `YbrOklab300`.
+    /// avoiding packed-to-planar shuffles for planar-native perceptual metrics.
     LinearRgbF32Planar,
     /// Packed 8-bit sRGB (`formats::RGB8_SRGB`), compatible with every 8-bit
     /// RGB `zenpsy-api` metric.
@@ -99,20 +98,21 @@ impl Default for PsyRdoConfig {
 }
 
 impl PsyRdoConfig {
-    /// Default perceptual RDO configuration: 3 outer iterations, per-64x64 SB
-    /// `delta_q` (`res = 2`, strength `0.75`, max `±24`), per-16x16 lambda
-    /// modulation (`0.50`, multiplying active tune factors), auto policy,
-    /// linear `f32` packed RGB recon, and patch CDEF+LR refinement enabled.
+    /// Default perceptual RDO configuration: 3 outer iterations, per-16x16
+    /// Lagrangian lambda modulation (`0.90`, multiplying active tune factors),
+    /// per-64x64 SB `delta_q` opt-in (`0.0`, `res = 2`, max `±12`), auto
+    /// policy, linear `f32` packed RGB recon, iso-bitrate rate weight `1.0`,
+    /// and patch CDEF+LR refinement enabled.
     #[must_use]
     pub fn new() -> Self {
         Self {
             iterations: 3,
             probe_preset: None,
-            sb_q_strength: 0.75,
-            lambda_strength: 0.50,
+            sb_q_strength: 0.0,
+            lambda_strength: 0.90,
             multiply_tune_rdmult: true,
             delta_q_res: 2,
-            max_sb_delta_q: 24,
+            max_sb_delta_q: 12,
             policy: PsySteeringPolicy::Auto,
             recon_format: PsyReconFormat::LinearRgbF32Packed,
             score_key: None,
@@ -124,7 +124,7 @@ impl PsyRdoConfig {
             enable_patch_lr_rdo: true,
             max_threads: None,
             fixed_point_eps: 1e-3,
-            rate_weight: 0.75,
+            rate_weight: 1.0,
         }
     }
 
@@ -268,7 +268,7 @@ impl PsyRdoConfig {
 
     /// Iso-BD-rate trade-off exponent weighting probe bitstream bytes against
     /// perceptual distortion (`0.0` = pure distortion with recon-only probes;
-    /// default `0.75` measures probe bytes and minimizes `loss * (bytes/base)^beta`).
+    /// default `1.0` measures probe bytes and guards bitrate drift).
     #[must_use]
     pub fn with_rate_weight(mut self, weight: f64) -> Self {
         self.rate_weight = weight;

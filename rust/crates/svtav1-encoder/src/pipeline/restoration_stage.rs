@@ -339,7 +339,7 @@ impl EncodePipeline<'_> {
                         filter_chroma,
                         w,
                         h: self.height as usize,
-                        cw,
+                        cw: if recon10.is_some() { acw } else { cw },
                         lr_true_w,
                         lr_true_h,
                         bit_depth: self.bit_depth,
