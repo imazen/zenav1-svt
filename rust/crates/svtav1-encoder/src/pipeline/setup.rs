@@ -171,7 +171,6 @@ impl<'stop> EncodePipeline<'stop> {
             last_sb_qindex_plan: None,
             rdmult_factors_override: None,
             recon_only_probe: false,
-            filter_refiner: None,
         }
     }
 
@@ -422,15 +421,6 @@ impl<'stop> EncodePipeline<'stop> {
         self.superres_stats_luma = None;
         self.hbd_source = None;
         self.hbd_superres_src = None;
-    }
-
-    /// Attach a call-scoped post-filter perceptual RDO refiner (CDEF / LR).
-    pub fn with_filter_rdo_refiner(
-        mut self,
-        refiner: &'stop mut dyn crate::pipeline::PostFilterRdoRefiner,
-    ) -> Self {
-        self.filter_refiner = Some(refiner);
-        self
     }
 
     /// Enable super-resolution at `denom` (9..=16) — superres chunk B.3.

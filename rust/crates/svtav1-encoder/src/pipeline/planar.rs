@@ -255,6 +255,40 @@ impl EncodePipeline<'_> {
     /// sample formats, bit packing, CICP matrix, or pipeline configuration
     /// disagree or fall outside the supported envelope.
     pub fn try_encode_planar(&mut self, view: &PlanarView<'_>) -> EncodeResult<Vec<u8>> {
+        self.try_encode_planar_inner(view, None)
+    }
+
+    /// Encode one frame from a [`zenpixels::PlanarView`] with a call-scoped
+    /// post-filter perceptual RDO refiner (CDEF / loop restoration).
+    ///
+    /// Keeping the refiner call-scoped rather than storing it on
+    /// [`EncodePipeline`] preserves `EncodePipeline: Send` even when the
+    /// refiner holds non-`Send` state (such as a `zenpsy_api::PatchSession`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncodeError::UnsupportedConfig`] when the pipeline is
+    /// configured with [`crate::port_picstruct::PredStructure::RandomAccess`],
+    /// and otherwise fails under the same conditions as
+    /// [`Self::try_encode_planar`].
+    pub fn try_encode_planar_with_filter_rdo(
+        &mut self,
+        view: &PlanarView<'_>,
+        refiner: &mut dyn crate::pipeline::PostFilterRdoRefiner,
+    ) -> EncodeResult<Vec<u8>> {
+        if self.pred_structure == crate::port_picstruct::PredStructure::RandomAccess {
+            return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                "post-filter RDO refiner is not supported with PredStructure::RandomAccess",
+            )));
+        }
+        self.try_encode_planar_inner(view, Some(refiner))
+    }
+
+    fn try_encode_planar_inner(
+        &mut self,
+        view: &PlanarView<'_>,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
+    ) -> EncodeResult<Vec<u8>> {
         let expected_w = if self.superres_denom.is_some() {
             self.upscaled_width
         } else {
@@ -276,11 +310,11 @@ impl EncodePipeline<'_> {
                 match self.bit_depth {
                     8 => {
                         let (yd, y_st) = plane_bytes_stride(y)?;
-                        self.try_encode_frame(&yd, y_st)
+                        self.try_encode_frame_with_refiner(&yd, y_st, filter_refiner)
                     }
                     10 | 12 => {
                         let (ys, y_st) = plane_sample_stride_u16(y)?;
-                        self.try_encode_frame_hbd(&ys, y_st)
+                        self.try_encode_frame_hbd_with_refiner(&ys, y_st, filter_refiner)
                     }
                     _ => Err(whereat::at!(EncodeError::UnsupportedConfig(
                         "bit depth must be 8, 10, or 12",
@@ -308,7 +342,7 @@ impl EncodePipeline<'_> {
                 if let Some(why) = self.color_config_error(false) {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
                 }
-                self.dispatch_3plane(y, u, v, format)
+                self.dispatch_3plane(y, u, v, format, filter_refiner)
             }
             PlaneKind::Rgb { g, b, r } => {
                 if self.chroma_format != Some(ChromaFormat::Yuv444) {
@@ -325,7 +359,7 @@ impl EncodePipeline<'_> {
                     return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
                 }
                 // AV1 Identity/RGB codes G in plane 0 (Y), B in plane 1 (Cb), R in plane 2 (Cr).
-                self.dispatch_3plane(g, b, r, ChromaFormat::Yuv444)
+                self.dispatch_3plane(g, b, r, ChromaFormat::Yuv444, filter_refiner)
             }
         }
     }
@@ -336,37 +370,78 @@ impl EncodePipeline<'_> {
         p1: PlaneView<'_>,
         p2: PlaneView<'_>,
         format: ChromaFormat,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         match (self.bit_depth, format) {
             (8, ChromaFormat::Yuv420) => {
                 let (d0, st0) = plane_bytes_stride(p0)?;
                 let (d1, st1) = plane_bytes_stride(p1)?;
                 let (d2, st2) = plane_bytes_stride(p2)?;
-                self.try_encode_frame_420_strided(&d0, st0, &d1, st1, &d2, st2)
+                self.try_encode_frame_420_strided_with_refiner(
+                    &d0,
+                    st0,
+                    &d1,
+                    st1,
+                    &d2,
+                    st2,
+                    filter_refiner,
+                )
             }
             (10 | 12, ChromaFormat::Yuv420) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_420_hbd_strided(&y, ys, &u, us, &v, vs)
+                self.try_encode_frame_420_hbd_strided_with_refiner(
+                    &y,
+                    ys,
+                    &u,
+                    us,
+                    &v,
+                    vs,
+                    filter_refiner,
+                )
             }
             (8, ChromaFormat::Yuv444) => {
                 let (d0, st0) = plane_bytes_stride(p0)?;
                 let (d1, st1) = plane_bytes_stride(p1)?;
                 let (d2, st2) = plane_bytes_stride(p2)?;
-                self.try_encode_frame_444_strided(&d0, st0, &d1, st1, &d2, st2)
+                self.try_encode_frame_444_strided_with_refiner(
+                    &d0,
+                    st0,
+                    &d1,
+                    st1,
+                    &d2,
+                    st2,
+                    filter_refiner,
+                )
             }
             (10 | 12, ChromaFormat::Yuv444) => {
                 let (y, ys) = plane_sample_stride_u16(p0)?;
                 let (u, us) = plane_sample_stride_u16(p1)?;
                 let (v, vs) = plane_sample_stride_u16(p2)?;
-                self.try_encode_frame_444_hbd_strided(&y, ys, &u, us, &v, vs)
+                self.try_encode_frame_444_hbd_strided_with_refiner(
+                    &y,
+                    ys,
+                    &u,
+                    us,
+                    &v,
+                    vs,
+                    filter_refiner,
+                )
             }
             (8, ChromaFormat::Yuv422) => {
                 let (d0, st0) = plane_bytes_stride(p0)?;
                 let (d1, st1) = plane_bytes_stride(p1)?;
                 let (d2, st2) = plane_bytes_stride(p2)?;
-                self.try_encode_frame_422_strided(&d0, st0, &d1, st1, &d2, st2)
+                self.try_encode_frame_422_strided_with_refiner(
+                    &d0,
+                    st0,
+                    &d1,
+                    st1,
+                    &d2,
+                    st2,
+                    filter_refiner,
+                )
             }
             (10 | 12, ChromaFormat::Yuv422) => Err(whereat::at!(EncodeError::UnsupportedConfig(
                 "ChromaFormat::Yuv422 is unsupported for 10/12-bit planar encoding (only Yuv400, Yuv420, and Yuv444 are supported) [C: rejects]",

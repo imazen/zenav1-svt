@@ -227,6 +227,7 @@ pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444_hbd_st
 pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_444_strided(&mut self, &[u8], usize, &[u8], usize, &[u8], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
 pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_frame_hbd(&mut self, &[u16], usize) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
 pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_planar(&mut self, &zenpixels::planar::PlanarView<'_>) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
+pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_encode_planar_with_filter_rdo(&mut self, &zenpixels::planar::PlanarView<'_>, &mut dyn svtav1_encoder::pipeline::PostFilterRdoRefiner) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
 pub fn svtav1_encoder::pipeline::EncodePipeline<'_>::try_flush(&mut self) -> svtav1_types::error::EncodeResult<alloc::vec::Vec<u8>>
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::cicp(&self) -> zenpixels::cicp::Cicp
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::new(u32, u32, u8, svtav1_encoder::rate_control::RcConfig, u8, u32) -> Self
@@ -244,7 +245,6 @@ pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_chroma_sample_posit
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_color_description(self, crate::entropy::obu::ColorDescription) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_fast_decode(self, svtav1_encoder::pipeline::FastDecode) -> Self
-pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_filter_rdo_refiner(self, &'stop mut dyn svtav1_encoder::pipeline::PostFilterRdoRefiner) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_image_sequence(self) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_pred_structure(self, svtav1_types::frame::PredStructure) -> Self
 pub fn svtav1_encoder::pipeline::EncodePipeline<'stop>::with_rdmult_factors_override(self, core::option::Option<svtav1_encoder::pipeline::RdmultFactorsOverride>) -> Self
@@ -479,7 +479,7 @@ svtav1_encoder::tune::SvtTune: Clone, Copy, Debug, Default, Eq, Forget, Move, Pa
 
 22 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 svtav1_encoder::pipeline::CdefRefineCtx<'a>: !RefUnwindSafe !UnwindSafe
-svtav1_encoder::pipeline::EncodePipeline<'stop>: !RefUnwindSafe !Send !Sync !UnwindSafe
+svtav1_encoder::pipeline::EncodePipeline<'stop>: !RefUnwindSafe !UnwindSafe
 svtav1_encoder::pipeline::LrRefineCtx<'a>: !RefUnwindSafe !UnwindSafe
 
 ## arch surface: aarch64 (12 lines)

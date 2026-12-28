@@ -71,6 +71,7 @@ impl<'stop> EncodePipeline<'stop> {
         y_stride: usize,
         chroma: Option<StridedChroma<'_>>,
         mut decided: Option<FrameDecision>,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> crate::EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         // An AUTO `hierarchical_levels` that survived to encode time (no
@@ -2224,6 +2225,7 @@ impl<'stop> EncodePipeline<'stop> {
             frame_coded_area,
             walk_end_cdfs,
             frame_metadata.as_deref(),
+            filter_refiner,
         )?;
         if let Some(mut state) = pending_picture_state {
             state.swap(self);

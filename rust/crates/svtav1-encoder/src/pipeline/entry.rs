@@ -74,7 +74,7 @@ impl EncodePipeline<'_> {
         // stream the port never meant to emit. That is the intended trade —
         // a panic is loud, a mislabeled bitstream is not — but the message
         // must say so rather than claim infallibility.
-        self.encode_frame_mono_core(y_plane, y_stride).expect(
+        self.encode_frame_mono_core(y_plane, y_stride, None).expect(
             "encode_frame is infallible on the default/trusted path; an \
                  UnsupportedConfig here means the pipeline was built with a \
                  configuration this port refuses (e.g. RcMode::Vbr or \
@@ -115,6 +115,7 @@ impl EncodePipeline<'_> {
         &mut self,
         y: &[u8],
         y_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> crate::EncodeResult<Vec<u8>> {
         if let Some(why) = self.color_config_error(true) {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
@@ -127,10 +128,10 @@ impl EncodePipeline<'_> {
         if aw == tw && ah == th {
             // Natively 8-aligned: pass through unchanged (byte-identical to
             // every mono stream this encoder has ever emitted).
-            return self.encode_frame_impl(y, y_stride, None, None);
+            return self.encode_frame_impl(y, y_stride, None, None, filter_refiner);
         }
         let y_pad = pad_plane_replicate(y, y_stride, tw, th, aw, ah)?;
-        self.encode_frame_impl(&y_pad, aw, None, None)
+        self.encode_frame_impl(&y_pad, aw, None, None, filter_refiner)
     }
 
     /// Encode a single 4:2:0 still/key frame (NumPlanes=3).
@@ -181,8 +182,9 @@ impl EncodePipeline<'_> {
         y: &[u8],
         y_stride: usize,
         chroma: StridedChroma<'_>,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
-        let result = self.encode_frame_420_prepared(y, y_stride, chroma);
+        let result = self.encode_frame_420_prepared(y, y_stride, chroma, filter_refiner);
         // Also clear on errors before encode_frame_impl takes these fields.
         self.prepared_grain = None;
         self.hbd_source = None;
@@ -195,6 +197,7 @@ impl EncodePipeline<'_> {
         y: &[u8],
         y_stride: usize,
         chroma: StridedChroma<'_>,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> crate::EncodeResult<Vec<u8>> {
         if let Some(why) = self.chroma_format_support_error() {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(why)));
@@ -243,6 +246,7 @@ impl EncodePipeline<'_> {
                     stride.div_ceil(2),
                 )),
                 None,
+                filter_refiner,
             );
         }
         let prepared_chroma;
@@ -279,7 +283,7 @@ impl EncodePipeline<'_> {
         if aw == tw && ah == th {
             // Natively 8-aligned: pass through unchanged (byte-identical to
             // the pre-#95 path on tight inputs).
-            return self.encode_frame_impl(y, y_stride, Some(chroma), None);
+            return self.encode_frame_impl(y, y_stride, Some(chroma), None, filter_refiner);
         }
         // Pad TRUE -> ALIGNED. C replicates the last valid column, then the
         // last valid row (incl. the new right pad); the per-pixel min-clamp
@@ -293,6 +297,7 @@ impl EncodePipeline<'_> {
             aw,
             Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
             None,
+            filter_refiner,
         )
     }
 
@@ -305,6 +310,15 @@ impl EncodePipeline<'_> {
     /// untouched. Internally this calls the same fallible `encode_frame_impl`;
     /// its configuration, allocation and cancellation errors propagate.
     pub fn try_encode_frame(&mut self, y_plane: &[u8], y_stride: usize) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_with_refiner(y_plane, y_stride, None)
+    }
+
+    pub(super) fn try_encode_frame_with_refiner(
+        &mut self,
+        y_plane: &[u8],
+        y_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
+    ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if let Some(e) = self.ra_entry_error("try_encode_frame") {
             return Err(e);
@@ -327,7 +341,7 @@ impl EncodePipeline<'_> {
         // (c) The fallible core (asserts above pre-satisfied). Its own in-loop
         // stop-checks + fallible allocations propagate here as `Err` instead of
         // panicking/aborting; on success the bytes match `encode_frame`.
-        self.encode_frame_mono_core(y_plane, y_stride)
+        self.encode_frame_mono_core(y_plane, y_stride, filter_refiner)
     }
 
     /// Fallible twin of [`Self::encode_frame_420`] (Feature 1 + 2), with tightly
@@ -371,6 +385,20 @@ impl EncodePipeline<'_> {
         v: &[u8],
         v_stride: usize,
     ) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_420_strided_with_refiner(y, y_stride, u, u_stride, v, v_stride, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_encode_frame_420_strided_with_refiner(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
+    ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if !self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -384,6 +412,11 @@ impl EncodePipeline<'_> {
             v_stride,
         };
         if self.pred_structure == crate::port_picstruct::PredStructure::RandomAccess {
+            if filter_refiner.is_some() {
+                return Err(whereat::at!(EncodeError::UnsupportedConfig(
+                    "post-filter RDO refiner is not supported with PredStructure::RandomAccess",
+                )));
+            }
             return self.try_encode_frame_420_ra(y, y_stride, chroma);
         }
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
@@ -413,7 +446,7 @@ impl EncodePipeline<'_> {
             .check()
             .map_err(EncodeError::from)
             .map_err(whereat::at)?;
-        self.encode_frame_420_core(y, y_stride, chroma)
+        self.encode_frame_420_core(y, y_stride, chroma, filter_refiner)
     }
 
     /// Native 10-bit (u16) 4:2:0 entry point with tightly packed chroma.
@@ -445,6 +478,22 @@ impl EncodePipeline<'_> {
         u_stride: usize,
         v: &[u16],
         v_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_420_hbd_strided_with_refiner(
+            y, y_stride, u, u_stride, v, v_stride, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_encode_frame_420_hbd_strided_with_refiner(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        u: &[u16],
+        u_stride: usize,
+        v: &[u16],
+        v_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if !self.chroma_420 {
@@ -519,7 +568,12 @@ impl EncodePipeline<'_> {
                 u: su,
                 v: sv,
             });
-            return self.encode_frame_420_core(&[], 0, StridedChroma::tight(&[], &[], 0));
+            return self.encode_frame_420_core(
+                &[],
+                0,
+                StridedChroma::tight(&[], &[], 0),
+                filter_refiner,
+            );
         }
         let (aw, ah) = (self.width as usize, self.height as usize);
         self.stage_hbd_and_encode_core(
@@ -533,9 +587,11 @@ impl EncodePipeline<'_> {
             ich,
             aw / 2,
             ah / 2,
+            filter_refiner,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stage_hbd_and_encode_core(
         &mut self,
         y: &[u16],
@@ -548,6 +604,7 @@ impl EncodePipeline<'_> {
         tch: usize,
         acw: usize,
         ach: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         let shift = u32::from(self.bit_depth - 8);
         let (tw, th) = (self.true_width as usize, self.true_height as usize);
@@ -587,7 +644,12 @@ impl EncodePipeline<'_> {
             }
         }
         self.hbd_source = Some(hbd);
-        let out = self.encode_frame_420_core(&y8, tw, StridedChroma::tight(&u8p, &v8p, tcw));
+        let out = self.encode_frame_420_core(
+            &y8,
+            tw,
+            StridedChroma::tight(&u8p, &v8p, tcw),
+            filter_refiner,
+        );
         // Never leave a stale source behind for the next frame (the happy
         // path already took it; this covers the early-error paths).
         self.hbd_source = None;
@@ -618,6 +680,20 @@ impl EncodePipeline<'_> {
         u_stride: usize,
         v: &[u8],
         v_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_444_strided_with_refiner(y, y_stride, u, u_stride, v, v_stride, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_encode_frame_444_strided_with_refiner(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
@@ -653,6 +729,7 @@ impl EncodePipeline<'_> {
                 v,
                 v_stride,
             },
+            filter_refiner,
         )
     }
 
@@ -680,6 +757,22 @@ impl EncodePipeline<'_> {
         u_stride: usize,
         v: &[u16],
         v_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_444_hbd_strided_with_refiner(
+            y, y_stride, u, u_stride, v, v_stride, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_encode_frame_444_hbd_strided_with_refiner(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        u: &[u16],
+        u_stride: usize,
+        v: &[u16],
+        v_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv444) {
@@ -730,7 +823,19 @@ impl EncodePipeline<'_> {
         validate_hbd_strided_samples(v, tw, th, v_stride, max, &self.stop_ref())?;
         crate::stop_check(&self.stop_ref())?;
         let (aw, ah) = (self.width as usize, self.height as usize);
-        self.stage_hbd_and_encode_core(y, y_stride, u, u_stride, v, v_stride, tw, th, aw, ah)
+        self.stage_hbd_and_encode_core(
+            y,
+            y_stride,
+            u,
+            u_stride,
+            v,
+            v_stride,
+            tw,
+            th,
+            aw,
+            ah,
+            filter_refiner,
+        )
     }
 
     /// 4:2:2 chroma entry point with tightly packed chroma planes.
@@ -757,6 +862,20 @@ impl EncodePipeline<'_> {
         u_stride: usize,
         v: &[u8],
         v_stride: usize,
+    ) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_422_strided_with_refiner(y, y_stride, u, u_stride, v, v_stride, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_encode_frame_422_strided_with_refiner(
+        &mut self,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        v: &[u8],
+        v_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if self.chroma_format != Some(svtav1_types::chroma::ChromaFormat::Yuv422) {
@@ -793,6 +912,7 @@ impl EncodePipeline<'_> {
                 v,
                 v_stride,
             },
+            filter_refiner,
         )
     }
 
@@ -810,6 +930,15 @@ impl EncodePipeline<'_> {
     /// As [`Self::try_encode_frame_420_hbd`], plus the monochrome dimension
     /// rules of [`Self::try_encode_frame`].
     pub fn try_encode_frame_hbd(&mut self, y: &[u16], y_stride: usize) -> EncodeResult<Vec<u8>> {
+        self.try_encode_frame_hbd_with_refiner(y, y_stride, None)
+    }
+
+    pub(super) fn try_encode_frame_hbd_with_refiner(
+        &mut self,
+        y: &[u16],
+        y_stride: usize,
+        filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
+    ) -> EncodeResult<Vec<u8>> {
         self.check_not_ra_poisoned()?;
         if self.chroma_420 {
             return Err(whereat::at!(EncodeError::UnsupportedConfig(
@@ -868,7 +997,7 @@ impl EncodePipeline<'_> {
             u: alloc::vec::Vec::new(),
             v: alloc::vec::Vec::new(),
         });
-        let out = self.encode_frame_mono_core(&y8, tw);
+        let out = self.encode_frame_mono_core(&y8, tw, filter_refiner);
         self.hbd_source = None;
         out
     }

@@ -47,6 +47,7 @@ impl EncodePipeline<'_> {
         frame_coded_area: core::cell::RefCell<Option<CodedAreaAcc>>,
         walk_end_cdfs: core::cell::RefCell<Option<crate::port_frame_cdf::FrameCdfs>>,
         frame_metadata: Option<&[crate::pipeline::OwnedMetadata]>,
+        mut filter_refiner: Option<&mut (dyn crate::pipeline::PostFilterRdoRefiner + '_)>,
     ) -> Result<Vec<u8>, whereat::prelude::At<EncodeError>> {
         let FrameShape {
             chroma,
@@ -79,7 +80,6 @@ impl EncodePipeline<'_> {
             qm_levels,
             seq_tools,
         } = *fs;
-        let mut filter_refiner = self.filter_refiner.take();
         // Frame-boundary marker in the PACKTREE file: the dump appends one
         // record per coded leaf with no frame tag, which made a multi-frame
         // ptree unusable — a frame-1 divergence could not be split from
@@ -1015,7 +1015,7 @@ impl EncodePipeline<'_> {
             &mut output_restoration,
             &mut lr_unit_size,
             &mut lr_stats,
-            filter_refiner.as_deref_mut(),
+            filter_refiner,
         )?;
 
         // The ONE bit-producing walk — C order (rest_process before the EC
@@ -1458,7 +1458,6 @@ impl EncodePipeline<'_> {
         // Step 8: Update rate control state
         update_rc_state(&mut self.rc_state, bitstream.len() as u64 * 8, pcs.qp);
 
-        self.filter_refiner = filter_refiner;
         self.frame_count += 1;
         Ok(bitstream)
     }

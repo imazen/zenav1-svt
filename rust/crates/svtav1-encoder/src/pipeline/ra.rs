@@ -920,6 +920,7 @@ impl EncodePipeline<'_> {
                     aw,
                     Some(StridedChroma::tight(&u_f, &v_f, acw)),
                     Some(decided),
+                    None,
                 )
             } else if aw == tw && ah == th {
                 let cw = tw.div_ceil(2);
@@ -928,6 +929,7 @@ impl EncodePipeline<'_> {
                     tw,
                     Some(StridedChroma::tight(&frame.u, &frame.v, cw)),
                     Some(decided),
+                    None,
                 )
             } else {
                 let (cw, ch) = (tw.div_ceil(2), th.div_ceil(2));
@@ -944,6 +946,7 @@ impl EncodePipeline<'_> {
                         aw,
                         Some(StridedChroma::tight(&u_pad, &v_pad, acw)),
                         Some(decided),
+                        None,
                     ),
                     Err(e) => Err(e),
                 }
@@ -1769,6 +1772,7 @@ impl EncodePipeline<'_> {
                 metadata: self.delayed_intra_metadata.clone(),
                 vmaf_sharpening_amount: vmaf_amount,
             }),
+            None,
         )?;
         self.delayed_intra_out = None;
         self.delayed_intra_tpl = None;
