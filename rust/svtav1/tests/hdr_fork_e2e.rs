@@ -292,3 +292,149 @@ fn tune_policies_are_live_in_fork_mode() {
         }
     }
 }
+
+fn decode_rav1d_8(obu: &[u8]) -> (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>) {
+    use rav1d_safe::{Decoder, Planes, Settings};
+    let mut settings = Settings::default();
+    settings.threads = 1;
+    let mut dec = Decoder::with_settings(settings).expect("rav1d-safe init");
+    let frame = match dec.decode(obu).expect("rav1d-safe decode") {
+        Some(f) => f,
+        None => dec
+            .flush()
+            .expect("rav1d-safe flush")
+            .into_iter()
+            .next()
+            .expect("decoded frame"),
+    };
+    match frame.planes() {
+        Planes::Depth8(p) => {
+            let y = p.y().rows().flatten().copied().collect();
+            let u = p.u().map(|pl| pl.rows().flatten().copied().collect());
+            let v = p.v().map(|pl| pl.rows().flatten().copied().collect());
+            (y, u, v)
+        }
+        Planes::Depth16(_) => panic!("expected 8-bit decoded planes"),
+    }
+}
+
+fn plane_psnr_u8(orig: &[u8], recon: &[u8]) -> f64 {
+    assert_eq!(orig.len(), recon.len());
+    let mse: f64 = orig
+        .iter()
+        .zip(recon.iter())
+        .map(|(&a, &b)| {
+            let d = f64::from(a) - f64::from(b);
+            d * d
+        })
+        .sum::<f64>()
+        / orig.len() as f64;
+    if mse < 1e-6 {
+        99.0
+    } else {
+        10.0 * (255.0 * 255.0 / mse).log10()
+    }
+}
+
+/// Regression: Mainline `SvtTune::Iq` enables quantization matrices
+/// (`enable_qm = true`) and signals `using_qmatrix = 1` in the frame header.
+/// Non-funnel 8-bit paths (Mainline 8-bit 4:4:4 and 8-bit monochrome) read
+/// `c_quant.qm_levels[0]` for luma quantization; when `c_quant.qm_levels` was
+/// stamped only inside `if self.hdr.is_fork()`, luma coefficients were
+/// quantized with identity QM (15) while decoders dequantized with `qm_y`,
+/// severely corrupting luma reconstruction (~20 dB PSNR instead of >35 dB).
+#[test]
+fn mainline_iq_qm_matches_decoder_on_444_and_mono() {
+    use zenav1_svt::avif::{AvifEncoder, ChromaSubsampling, ForkConfig, NativePreset, SvtTune};
+    use zenpixels::{PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType, SignalRange};
+
+    let (w, h) = (128u32, 128u32);
+    let mut y = vec![0u8; (w * h) as usize];
+    let mut u = vec![0u8; (w * h) as usize];
+    let mut v = vec![0u8; (w * h) as usize];
+    for r in 0..h as usize {
+        for c in 0..w as usize {
+            let idx = r * w as usize + c;
+            // High-contrast crisp synthetic blocks + edges (sensitive to QM mismatch)
+            let tile = ((r / 8) ^ (c / 8)) & 1;
+            let stripe = usize::from((r % 4 == 0) || (c % 6 == 0));
+            y[idx] = if tile == 1 {
+                if stripe == 1 { 235 } else { 190 }
+            } else if stripe == 1 {
+                32
+            } else {
+                72
+            };
+            u[idx] = if (c / 16) % 2 == 0 { 64 } else { 192 };
+            v[idx] = if (r / 16) % 2 == 0 { 188 } else { 76 };
+        }
+    }
+
+    let py = PlaneView::from_bytes(&y, w, h, PlaneFormat::new(PlaneRole::Y, SampleType::U8))
+        .expect("Y plane");
+    let pu = PlaneView::from_bytes(&u, w, h, PlaneFormat::new(PlaneRole::Cb, SampleType::U8))
+        .expect("U plane");
+    let pv = PlaneView::from_bytes(&v, w, h, PlaneFormat::new(PlaneRole::Cr, SampleType::U8))
+        .expect("V plane");
+    let view444 = PlanarView::new(w, h, &[py, pu, pv])
+        .expect("4:4:4 PlanarView")
+        .with_range_override(SignalRange::Narrow);
+
+    let cases: &[(&str, i8, SvtTune, Option<ForkConfig>)] = &[
+        ("iq-p6", 6, SvtTune::Iq, None),
+        ("iq-p4", 4, SvtTune::Iq, None),
+        ("msssim-p6", 6, SvtTune::MsSsim, None),
+        ("psnr-explicit-qm-p6", 6, SvtTune::Psnr, {
+            let mut fk = ForkConfig::default();
+            fk.enable_qm = Some(true);
+            fk.min_qm_level = Some(4);
+            fk.max_qm_level = Some(10);
+            Some(fk)
+        }),
+    ];
+
+    for &(label, preset, tune, ref fork) in cases {
+        let mut enc444 = AvifEncoder::new()
+            .with_speed(NativePreset::new(preset).unwrap())
+            .with_quality(50.0)
+            .with_tune(tune)
+            .with_chroma_subsampling(ChromaSubsampling::Yuv444)
+            .with_num_threads(Some(1));
+        if let Some(f) = fork {
+            enc444 = enc444.with_fork(*f);
+        }
+        let out444 = enc444
+            .encode_planar(&view444)
+            .unwrap_or_else(|e| panic!("4:4:4 {label} encode failed: {e}"));
+        let (dy, du, dv) = decode_rav1d_8(out444.data());
+        let psnr_y444 = plane_psnr_u8(&y, &dy);
+        let psnr_u444 = plane_psnr_u8(&u, du.as_deref().expect("decoded U"));
+        let psnr_v444 = plane_psnr_u8(&v, dv.as_deref().expect("decoded V"));
+        assert!(
+            psnr_y444 >= 30.0,
+            "Mainline 8-bit 4:4:4 {label} luma corrupted (PSNR={psnr_y444:.2} dB)"
+        );
+        assert!(
+            psnr_u444 >= 28.0 && psnr_v444 >= 28.0,
+            "Mainline 8-bit 4:4:4 {label} chroma corrupted (U={psnr_u444:.2}, V={psnr_v444:.2} dB)"
+        );
+
+        let mut enc_mono = AvifEncoder::new()
+            .with_speed(NativePreset::new(preset).unwrap())
+            .with_quality(50.0)
+            .with_tune(tune)
+            .with_num_threads(Some(1));
+        if let Some(f) = fork {
+            enc_mono = enc_mono.with_fork(*f);
+        }
+        let out_mono = enc_mono
+            .encode_y8(&y, w, h, w)
+            .unwrap_or_else(|e| panic!("mono {label} encode failed: {e}"));
+        let (dy_mono, _, _) = decode_rav1d_8(out_mono.data());
+        let psnr_mono = plane_psnr_u8(&y, &dy_mono);
+        assert!(
+            psnr_mono >= 30.0,
+            "Mainline 8-bit mono {label} luma corrupted (PSNR={psnr_mono:.2} dB)"
+        );
+    }
+}

@@ -1621,16 +1621,22 @@ impl<'stop> EncodePipeline<'stop> {
         // reads them off static_config inside svt_av1_optimize_txb; the
         // sharp-tx gate `(use_sharpness||sharp_tx) && delta_q_present &&
         // plane==0` is unconditional for sharp_tx=1, full_loop.c:1070-1078).
-        if self.hdr.is_fork()
-            && let Some(cq) = c_quant.as_mut()
-        {
+        // Always stamp resolved `qm_levels` onto `c_quant`: Mainline tunes such
+        // as `SvtTune::Iq` and `SvtTune::MsSsim` enable QM (`enable_qm = true`)
+        // and write `using_qmatrix = 1` in the frame header, while non-funnel
+        // 8-bit paths (Mainline 4:4:4 and monochrome stills) read
+        // `c_quant.qm_levels[0]` for luma quantization. Leaving it at `[15; 3]`
+        // quantized luma with identity matrices while decoders applied `qm_y`.
+        if let Some(cq) = c_quant.as_mut() {
             let cfg = alloc::sync::Arc::get_mut(cq)
                 .expect("c_quant is unshared before tile encoding starts");
-            cfg.hdr_fork = true;
-            cfg.sharpness = self.hdr.sharpness;
-            cfg.noise_norm_strength = self.hdr.noise_norm_strength;
-            cfg.sharp_tx_active = sharp_tx_active;
             cfg.qm_levels = qm_levels;
+            if self.hdr.is_fork() {
+                cfg.hdr_fork = true;
+                cfg.sharpness = self.hdr.sharpness;
+                cfg.noise_norm_strength = self.hdr.noise_norm_strength;
+                cfg.sharp_tx_active = sharp_tx_active;
+            }
         }
         // MOVED UP (inter campaign, docs/INTER-ENCODE-PLAN.md §1s item 1b):
         // these three derivations used to sit beside the header assembly.
