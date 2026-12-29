@@ -8,6 +8,10 @@ The pre-v0.1 development diary is archived verbatim at
 
 ## [Unreleased]
 
+### Fixed
+- **Mainline 8-bit 4:4:4 and monochrome quantization-matrix mismatch (`zenav1-svt-encoder`):**
+  - Always stamp resolved `qm_levels` onto `CodingQuantCfg` regardless of `HdrFork` mode. Previously `cfg.qm_levels` was only stamped inside `if self.hdr.is_fork()`, so Mainline paths enabling QM (`SvtTune::Iq`, `SvtTune::MsSsim`, or explicit `enable_qm = true`) wrote `using_qmatrix = 1` in the frame header while non-funnel 8-bit luma paths (4:4:4 and monochrome stills) quantized with identity QM (`15`), corrupting luma reconstruction. Output bytes change on those previously corrupted paths; Mainline default PSNR (`qm_levels == [15; 3]`), 4:2:0 funnel stills, and Ratchet fork encodes are unchanged.
+
 ### Added
 - **Dependency-injected perceptual RDO (`zenpsy` feature on `zenav1-svt`):**
   - Added `zenav1_svt::psy_rdo` (`PsyRdoConfig`, `PsyRdoRequest`, `PsyRdoStats`, `PsyReconFormat`, `PsySteeringPolicy`, `EncodedAvifWithPsy`) and `AvifEncoder::{encode_planar_with_psy_request, encode_planar_with_cues, encode_planar_with_psy, encode_planar_with_patch_rdo}` against `zenpsy-api 0.1.3`.
