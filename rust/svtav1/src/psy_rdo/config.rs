@@ -108,8 +108,8 @@ impl Default for PsyRdoConfig {
 }
 
 impl PsyRdoConfig {
-    /// Default perceptual RDO configuration: 3 outer iterations, per-16x16
-    /// Lagrangian lambda modulation (`0.90`, multiplying active tune factors),
+    /// Default perceptual RDO configuration: 2 outer iterations, per-16x16
+    /// Lagrangian lambda modulation (`1.80`, multiplying active tune factors),
     /// per-64x64 SB `delta_q` opt-in (`0.0`, `res = 2`, max `±12`), auto
     /// policy, [`PsyReconFormat::Auto`] driven by each metric's
     /// [`zenpsy_api::Metric::preferred_input_format`], iso-bitrate rate weight
@@ -117,10 +117,10 @@ impl PsyRdoConfig {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            iterations: 3,
+            iterations: 2,
             probe_preset: None,
             sb_q_strength: 0.0,
-            lambda_strength: 0.90,
+            lambda_strength: 1.80,
             multiply_tune_rdmult: true,
             delta_q_res: 2,
             max_sb_delta_q: 12,

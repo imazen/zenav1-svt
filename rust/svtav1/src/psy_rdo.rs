@@ -564,7 +564,7 @@ impl AvifEncoder {
     /// **Tier 2 (iterative perceptual RDO)** convenience helper against any
     /// [`zenpsy_api::PrepareReference`] metric.
     ///
-    /// When `config.iterations() > 1` (the default is 3), the primary metric
+    /// When `config.iterations() > 1` (the default is 2), the primary metric
     /// must emit a spatial error map; map-less metrics fail with
     /// [`zenpsy_api::ErrorKind::NoMap`]. For map-less Tier 3 post-filter RDO
     /// use [`Self::encode_planar_with_patch_rdo`]. For veto metrics, cues,

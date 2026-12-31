@@ -169,7 +169,7 @@ fn zenpsy_013_contract_tier3_only_auto_format_rdo_score_fail_fast_try_and_staged
 
     // 2. Map-less StagedPatchSession metric declaring SrgbU8Packed preference and
     //    emitting SpatialPooling::Max first + Mean ("p1") + Lp2 ("p2"):
-    //    - `encode_planar_with_patch_rdo(&m, &PsyRdoConfig::new())` (default iterations == 3!)
+    //    - `encode_planar_with_patch_rdo(&m, &PsyRdoConfig::new())` (default iterations == 2!)
     //      MUST run Tier-3 ONLY (no NoMap crash!),
     //    - `Auto` MUST deliver RGB8_SRGB on 8-bit SDR and Planar F32 on 10-bit HBD,
     //    - `rdo_score()` MUST pick "p1" (Mean), NOT flat-gradient "max",
@@ -475,7 +475,7 @@ fn zenpsy_013_contract_tier3_only_auto_format_rdo_score_fail_fast_try_and_staged
     }
 
     // 2a. Preset 6 on a 256x256 4-quadrant multi-texture image (>=2-alt CDEF & 2-alt Wiener LR)
-    //     with DEFAULT PsyRdoConfig::new() (iterations=3!):
+    //     with DEFAULT PsyRdoConfig::new() (iterations=2!):
     //     Must NOT crash with NoMap, must pick SrgbU8Packed via Auto, must use rdo_score ("p1"),
     //     must use stage_patch + commit_staged with ZERO apply_patch and ZERO post-T3 evaluate!
     let (w2, h2) = (256u32, 256u32);
@@ -701,7 +701,7 @@ fn zenpsy_013_contract_tier3_only_auto_format_rdo_score_fail_fast_try_and_staged
         .with_patch_score_key("multi.p2");
     let out_hetero = enc_p6
         .encode_planar_with_psy_request(
-            &view,
+            &view2,
             PsyRdoRequest::new(&hetero_cfg)
                 .with_primary(&primary_t2)
                 .with_patch_metric(&patch_t3),
@@ -712,11 +712,16 @@ fn zenpsy_013_contract_tier3_only_auto_format_rdo_score_fail_fast_try_and_staged
         primary_t2_planar.load(Ordering::Relaxed) >= 1,
         "primary slot must receive LinearRgbF32Planar"
     );
+    assert_eq!(
+        patch_t3.counters.saw_linear_planar.load(Ordering::Relaxed),
+        0,
+        "with_patch_recon_format(SrgbU8Packed) must override patch slot preference"
+    );
     assert!(
         patch_t3.counters.saw_srgb_u8.load(Ordering::Relaxed) >= 2,
         "with_patch_recon_format(SrgbU8Packed) must apply only to patch slot"
     );
-    assert_eq!(decode_av1_with_rav1d(out_hetero.data()), (128, 128, 8));
+    assert_eq!(decode_av1_with_rav1d(out_hetero.data()), (256, 256, 8));
 
     // 4. Mistyped score key must return ErrorKind::UnsupportedRequest naming the key.
     let bad_key_err = enc_p8
