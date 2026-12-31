@@ -1678,7 +1678,7 @@ fn eval_probe_map<P: WarmReference>(
             };
             if let Some(map) = map_opt {
                 has_map = true;
-                let (p_norm, exp, tile_scale) =
+                let (p_norm, exp, tile_scale, square_to_energy) =
                     resolve_steering_params(config.policy(), score.spec, map.spec);
                 resolved_exponent = exp;
                 pool_b16_and_sb_densities(
@@ -1694,6 +1694,7 @@ fn eval_probe_map<P: WarmReference>(
                     sb_rows,
                     p_norm,
                     tile_scale,
+                    square_to_energy,
                     b16_densities,
                     sb_densities,
                 )?;
