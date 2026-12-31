@@ -459,18 +459,26 @@ pub(super) fn resolve_steering_params(
     policy: PsySteeringPolicy,
     score_spec: &zenpsy_api::ScoreSpec,
     map_spec: &zenpsy_api::ScoreSpec,
-) -> (f64, f64, f64) {
+) -> (f64, f64, f64, bool) {
     match policy {
         PsySteeringPolicy::Auto => {
+            let eff_scale = match map_spec.scale() {
+                ScoreScale::Unspecified => score_spec.scale(),
+                other => other,
+            };
+            // Amplitude-scaled density maps (`PerceptualDistance` + `Mean`, d ∝ amp^1)
+            // must be pooled as squared energy density `mean(d^2)` before forming the
+            // Lagrangian marginal sensitivity ratio `dD_energy / dMSE` (MSE ∝ amp^2).
+            if matches!(map_spec.spatial_pooling(), SpatialPooling::Mean)
+                && eff_scale == ScoreScale::PerceptualDistance
+            {
+                return (2.0, 0.50, 1.0, true);
+            }
             let p_norm = match map_spec.spatial_pooling() {
                 SpatialPooling::Max => f64::INFINITY,
                 SpatialPooling::Lp(p) if p >= 1 => f64::from(p),
                 SpatialPooling::Mean => 1.0,
                 SpatialPooling::Unspecified | _ => 2.0,
-            };
-            let eff_scale = match map_spec.scale() {
-                ScoreScale::Unspecified => score_spec.scale(),
-                other => other,
             };
             let exponent = match (map_spec.spatial_pooling(), eff_scale) {
                 (SpatialPooling::Max, _) => 0.65,
@@ -478,16 +486,16 @@ pub(super) fn resolve_steering_params(
                 (_, ScoreScale::PerceptualDistance) => 0.65,
                 _ => 0.55,
             };
-            (p_norm, exponent, 1.0)
+            (p_norm, exponent, 1.0, false)
         }
-        PsySteeringPolicy::Butteraugli => (f64::INFINITY, 0.70, 1.0),
-        PsySteeringPolicy::ZensimA => (4.0, 0.50, 1.0),
+        PsySteeringPolicy::Butteraugli => (f64::INFINITY, 0.70, 1.0, false),
+        PsySteeringPolicy::ZensimA => (4.0, 0.50, 1.0, false),
         PsySteeringPolicy::PowerLaw {
             scale,
             exponent,
             block_p_norm,
-        } => (block_p_norm, exponent, scale),
-        PsySteeringPolicy::RelativeToScore { tile_scale } => (1.0, 0.55, tile_scale),
+        } => (block_p_norm, exponent, scale, false),
+        PsySteeringPolicy::RelativeToScore { tile_scale } => (1.0, 0.55, tile_scale, false),
     }
 }
 
@@ -507,6 +515,7 @@ pub(super) fn pool_b16_and_sb_densities(
     sb_rows: usize,
     p_norm: f64,
     tile_scale: f64,
+    square_to_energy: bool,
     b16_out: &mut [f64],
     sb_out: &mut [f64],
 ) -> MetricResult<()> {
@@ -516,7 +525,7 @@ pub(super) fn pool_b16_and_sb_densities(
     let s = cue_weight.clamp(0.0, 1.0);
     let is_max = p_norm.is_infinite();
     let is_mean = !is_max && (p_norm - 1.0).abs() < 1e-6;
-    let use_fused_cue_mean = cue.is_some() && s > 0.0 && is_mean;
+    let use_fused_cue_mean = cue.is_some() && s > 0.0 && is_mean && !square_to_energy;
 
     // Accumulators per 64x64 SB for exact 4x4 reduction from 16x16 cells.
     let sb_len = sb_cols * sb_rows;
@@ -572,6 +581,10 @@ pub(super) fn pool_b16_and_sb_densities(
                     }
                     sb_area[sb_idx] += covered;
                     cell_stat
+                } else if square_to_energy {
+                    sb_acc[sb_idx] += cell_stat;
+                    sb_area[sb_idx] += covered;
+                    cell_stat / (covered as f64)
                 } else {
                     sb_acc[sb_idx] += cell_stat;
                     sb_area[sb_idx] += covered;
@@ -615,7 +628,7 @@ pub(super) fn pool_b16_and_sb_densities(
 
             let mut val = if covered == 0 {
                 0.0
-            } else if use_fused_cue_mean {
+            } else if use_fused_cue_mean || square_to_energy {
                 sb_acc[sb_idx] / (covered as f64)
             } else if is_max {
                 sb_acc[sb_idx]
@@ -1134,4 +1147,79 @@ fn qstep_to_qindex_for_bd(bit_depth: u8, target_qstep: f64) -> u8 {
     let err_lo = (f64::from(ac_qstep_for_bd(bit_depth, cand_lo)) - target_qstep).abs();
     let err_hi = (f64::from(ac_qstep_for_bd(bit_depth, cand_hi)) - target_qstep).abs();
     if err_hi < err_lo { cand_hi } else { cand_lo }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pool_b16_and_sb_densities, resolve_steering_params};
+    use crate::psy_rdo::config::PsySteeringPolicy;
+    use zenpsy_api::{Direction, MapView, ScoreScale, ScoreSpec, SpatialPooling};
+
+    #[test]
+    fn perceptual_distance_mean_map_squares_to_energy_density() {
+        let score_spec = ScoreSpec::new("s", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(ScoreScale::PerceptualDistance);
+        let pd_map_spec = ScoreSpec::new("m", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(ScoreScale::PerceptualDistance)
+            .with_spatial_pooling(SpatialPooling::Mean);
+        let en_map_spec = ScoreSpec::new("m", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(ScoreScale::LinearEnergy)
+            .with_spatial_pooling(SpatialPooling::Mean);
+        let max_map_spec = ScoreSpec::new("m", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(ScoreScale::PerceptualDistance)
+            .with_spatial_pooling(SpatialPooling::Max);
+
+        let (p_pd, e_pd, _, sq_pd) =
+            resolve_steering_params(PsySteeringPolicy::Auto, &score_spec, &pd_map_spec);
+        assert_eq!((p_pd, e_pd, sq_pd), (2.0, 0.50, true));
+
+        let (p_en, e_en, _, sq_en) =
+            resolve_steering_params(PsySteeringPolicy::Auto, &score_spec, &en_map_spec);
+        assert_eq!((p_en, e_en, sq_en), (1.0, 0.50, false));
+
+        let (p_mx, e_mx, _, sq_mx) =
+            resolve_steering_params(PsySteeringPolicy::Auto, &score_spec, &max_map_spec);
+        assert!(p_mx.is_infinite() && (e_mx - 0.65).abs() < 1e-12 && !sq_mx);
+
+        // Verify exact mean(d^2) pooling on a 16x16 block with half 1.0 and half 3.0 -> mean(d^2) = 5.0
+        let mut buf = vec![1.0f32; 16 * 16];
+        for v in &mut buf[128..] {
+            *v = 3.0;
+        }
+        let mv = MapView::from_f32(&pd_map_spec, &buf, 16, 16).unwrap();
+        let mut b16 = [0.0f64; 1];
+        let mut sb = [0.0f64; 1];
+        pool_b16_and_sb_densities(
+            &mv,
+            None,
+            &[],
+            0.0,
+            16,
+            16,
+            1,
+            1,
+            1,
+            1,
+            p_pd,
+            1.0,
+            sq_pd,
+            &mut b16,
+            &mut sb,
+        )
+        .unwrap();
+        assert!(
+            (b16[0] - 5.0).abs() < 1e-6,
+            "expected mean(d^2)=5.0, got {}",
+            b16[0]
+        );
+        assert!(
+            (sb[0] - 5.0).abs() < 1e-6,
+            "expected sb mean(d^2)=5.0, got {}",
+            sb[0]
+        );
+    }
 }
