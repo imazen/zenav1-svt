@@ -587,12 +587,24 @@ pub fn count_units_in_tile(unit_size: i32, tile_size: i32) -> i32 {
 /// Iterate restoration units exactly like C `foreach_rest_unit_in_tile`
 /// (restoration.c:1227): unit extents with the 150% edge extension and the
 /// RESTORATION_UNIT_OFFSET upward shift. Calls `f(limits, unit_idx)`.
+#[inline(always)]
 pub fn foreach_rest_unit_in_tile(
     tile_rect: &PixelRect,
     hunits_per_tile: i32,
     unit_size: i32,
     ss_y: i32,
     mut f: impl FnMut(&TileLimits, i32),
+) {
+    foreach_rest_unit_in_tile_dyn(tile_rect, hunits_per_tile, unit_size, ss_y, &mut f);
+}
+
+#[inline(never)]
+fn foreach_rest_unit_in_tile_dyn(
+    tile_rect: &PixelRect,
+    hunits_per_tile: i32,
+    unit_size: i32,
+    ss_y: i32,
+    f: &mut dyn FnMut(&TileLimits, i32),
 ) {
     let tile_w = tile_rect.right - tile_rect.left;
     let tile_h = tile_rect.bottom - tile_rect.top;

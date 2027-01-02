@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn resolve_frame_me(
         &mut self,
         display_order: u64,
@@ -128,7 +128,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn plan_sb_qindex(
         &self,
         w: usize,
@@ -268,7 +268,7 @@ impl EncodePipeline<'_> {
         Ok(sb_plan)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn resolve_gm_models(
         &self,
         display_order: u64,
@@ -463,7 +463,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_coding_quant(
         &self,
         stale_vars: &Option<Vec<crate::pd0::SbVariance>>,
@@ -671,7 +671,7 @@ impl EncodePipeline<'_> {
         Ok(c_quant)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_seq_tools(&self, is_single_frame: bool) -> crate::entropy::obu::SeqTools {
         {
             let mut t = crate::speed_config::seq_tools_for_preset(
@@ -766,7 +766,7 @@ impl EncodePipeline<'_> {
 }
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_screen_content(
         &self,
         sc_arm: crate::sc_detect::ScArm,
@@ -814,7 +814,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_base_qindex(
         &mut self,
         display_order: u64,
@@ -849,7 +849,7 @@ impl EncodePipeline<'_> {
         Ok(base_qindex)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_qm_levels(
         &self,
         base_qindex: u8,

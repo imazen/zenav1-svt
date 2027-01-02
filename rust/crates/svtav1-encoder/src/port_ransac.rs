@@ -513,8 +513,15 @@ pub fn ransac(
 
     // Sort the motions, best first. See the module doc on the tie hazard: C
     // uses qsort (unstable, implementation-defined on ties); this is a STABLE
-    // sort.
-    motions.sort_by(compare_motions);
+    // insertion sort (num_desired_motions is tiny, avoiding `core::slice::sort`
+    // monomorphization bloat for `RansacMotion`).
+    for i in 1..motions.len() {
+        let mut j = i;
+        while j > 0 && compare_motions(&motions[j - 1], &motions[j]).is_gt() {
+            motions.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 
     for i in 0..num_desired_motions {
         if motions[i].num_inliers == 0 {

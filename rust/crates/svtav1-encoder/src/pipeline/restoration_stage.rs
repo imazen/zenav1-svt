@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn search_restoration(
         &self,
         chroma: Option<(&[u8], &[u8])>,

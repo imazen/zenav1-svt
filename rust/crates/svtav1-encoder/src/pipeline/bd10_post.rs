@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn bd10_post_pass(
         stop: &dyn Stop,
         bit_depth: u8,

@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn apply_tpl_qp(
         &self,
         is_key: bool,
@@ -164,7 +164,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     #[allow(
         clippy::type_complexity,
         reason = "Keep the stage outputs visible together at the signature"
@@ -221,7 +221,7 @@ impl EncodePipeline<'_> {
         Ok((primary_ref_frame_for_cdf, primary_ref_cdfs))
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn estimate_gm(
         &self,
         is_key: bool,
@@ -263,7 +263,7 @@ impl EncodePipeline<'_> {
         })
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_ssim_rdmult(
         &self,
         is_key: bool,
@@ -370,7 +370,7 @@ impl EncodePipeline<'_> {
         ssim_rdmult
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_md_inputs(
         &self,
         is_key: bool,

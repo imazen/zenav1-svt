@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_inter_syntax_state(
         &self,
         display_order: u64,
@@ -117,7 +117,7 @@ impl EncodePipeline<'_> {
         inter_syntax_state
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_inter_mvp_env(
         &self,
         display_order: u64,
@@ -345,7 +345,7 @@ impl EncodePipeline<'_> {
         inter_mvp_env
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_sb_inter_lambda(
         &self,
         stop: &dyn Stop,
@@ -518,7 +518,7 @@ impl EncodePipeline<'_> {
         Ok(sb_inter_lambda)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_pd0_min_sq(
         &self,
         display_order: u64,
@@ -716,7 +716,7 @@ impl EncodePipeline<'_> {
 }
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_ref_gm_field(
         &self,
         pic_decision: &Option<crate::port_picstruct::PicParams>,
@@ -744,7 +744,7 @@ impl EncodePipeline<'_> {
         ref_gm_field
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_lpd1_frame(
         &self,
         sc_arm: crate::sc_detect::ScArm,
@@ -791,7 +791,7 @@ impl EncodePipeline<'_> {
             })
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_ref_min_max_sq(
         &self,
         pic_decision: &Option<crate::port_picstruct::PicParams>,

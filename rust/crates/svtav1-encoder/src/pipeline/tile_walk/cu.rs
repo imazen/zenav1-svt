@@ -1,6 +1,6 @@
 use super::*;
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn encode_coding_unit(
     encode_input: &[u8],
     sb_input: &[u8],

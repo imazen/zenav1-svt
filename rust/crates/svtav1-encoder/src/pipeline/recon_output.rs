@@ -10,7 +10,7 @@ pub(super) struct PrefilterRecon10 {
 }
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn prepare_recon_output(
         &self,
         w: usize,
@@ -102,7 +102,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_padded_ref(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -207,7 +207,7 @@ pub(super) fn pad_ref_visible_edge<T: Copy>(
 }
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn take_recon10(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -247,7 +247,7 @@ impl EncodePipeline<'_> {
         recon10
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn decoder_chroma_recon_stage(
         &self,
         w: usize,
@@ -308,7 +308,7 @@ impl EncodePipeline<'_> {
         Ok(())
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_padded_ref_hbd(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -347,7 +347,7 @@ impl EncodePipeline<'_> {
         })
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn stash_pa_picture(
         &mut self,
         pcs: &PictureControlSet,

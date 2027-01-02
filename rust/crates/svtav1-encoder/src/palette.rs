@@ -630,7 +630,17 @@ pub fn k_means_dim1(
 // tests/c_parity_palette.rs for constructed-input checks against manually
 // computed expected output.
 pub fn remove_duplicates(centroids: &mut [i32], k: usize) -> usize {
-    centroids[..k].sort_unstable();
+    // Palette sizes are bounded (`k <= PALETTE_MAX_SIZE = 8`); insertion sort
+    // avoids instantiating `core::slice::sort::unstable` for `i32`.
+    for i in 1..k {
+        let key = centroids[i];
+        let mut j = i;
+        while j > 0 && centroids[j - 1] > key {
+            centroids[j] = centroids[j - 1];
+            j -= 1;
+        }
+        centroids[j] = key;
+    }
     let mut num_unique = 1usize;
     for i in 1..k {
         if centroids[i] != centroids[i - 1] {
