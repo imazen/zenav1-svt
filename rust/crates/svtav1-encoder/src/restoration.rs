@@ -57,11 +57,49 @@ fn lr_dbg_on() -> bool {
 fn lr_dbg_on() -> bool {
     false
 }
+#[cfg(feature = "std")]
+#[cold]
+#[inline(never)]
+fn lr_dbg_emit(args: core::fmt::Arguments<'_>) {
+    eprintln!("{args}");
+}
+
+#[cfg(feature = "std")]
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn lr_dbg_wnsolve(
+    plane: usize,
+    unit_idx: i32,
+    wiener_win: usize,
+    limits: &TileLimits,
+    m: &[i64],
+    hh: &[i64],
+    vd: &[i32],
+    hd: &[i32],
+    wi: &WienerInfo,
+) {
+    let msum = m.iter().fold(0u64, |a, &v| a.wrapping_add(v as u64));
+    let hsum = hh.iter().fold(0u64, |a, &v| a.wrapping_add(v as u64));
+    eprintln!(
+        "LRWNSOLVE plane={plane} unit={unit_idx} win={wiener_win} lim=[{},{},{},{}] \
+         M0={} M1={} Msum={msum} Hsum={hsum} vd={vd:?} hd={hd:?} v={:?} h={:?}",
+        limits.h_start,
+        limits.h_end,
+        limits.v_start,
+        limits.v_end,
+        m[0],
+        m[1],
+        &wi.vfilter[..7],
+        &wi.hfilter[..7]
+    );
+}
+
 macro_rules! lr_dbg {
     ($($t:tt)*) => {
         #[cfg(feature = "std")]
         if lr_dbg_on() {
-            eprintln!($($t)*);
+            lr_dbg_emit(::core::format_args!($($t)*));
         }
     };
 }
@@ -788,56 +826,194 @@ const AV1_PROB_COST_SHIFT: i32 = 9;
 /// C `RESTORE_TYPES` (definitions.h) — the four frame restoration types.
 const RESTORE_TYPES: u8 = 4;
 
-/// C `try_restoration_unit_seg` (restoration_pick.c:123) at
-/// `use_boundaries_in_rest_search = 0`: filter the unit (no stripe-boundary
-/// overwrites) from the extended dgd into the trial buffer, then SSE vs the
-/// source over the unit rect.
-#[allow(clippy::too_many_arguments)]
-fn try_restoration_unit<P: LrPixel>(
-    dgd: &mut PaddedPlaneT<P>,
-    trial: &mut PaddedPlaneT<P>,
-    src: &[P],
-    src_stride: usize,
-    limits: &TileLimits,
-    rect: &PixelRect,
-    ss: i32,
-    rui: &RestUnitParams,
-    bit_depth: u8,
-) -> i64 {
-    P::filter_unit_search(
-        limits,
-        rui,
-        rect,
-        ss,
-        &mut dgd.data,
-        dgd.origin,
-        dgd.stride,
-        &mut trial.data,
-        trial.origin,
-        trial.stride,
-        bit_depth,
+/// Type-erased bit-depth operations for the restoration search loop so
+/// `search_restoration_unit_size_dyn` and `finer_tile_search_wiener` are
+/// emitted once instead of duplicated across `u8` and `u16`.
+trait LrSearchBackend {
+    fn src_len(&self, plane: usize) -> usize;
+    fn prepare_plane(&mut self, plane: usize, pw: usize, ph: usize);
+    fn sse_norestore(&self, plane: usize, pw: usize, limits: &TileLimits) -> i64;
+    #[allow(clippy::too_many_arguments)]
+    fn compute_stats(
+        &self,
+        plane: usize,
+        wiener_win: usize,
+        pw: usize,
+        limits: &TileLimits,
+        m: &mut [i64],
+        h: &mut [i64],
+        bit_depth: u8,
     );
-    P::sse_region(
-        src,
-        (limits.v_start as usize) * src_stride + limits.h_start as usize,
-        src_stride,
-        &trial.data,
-        trial.origin + (limits.v_start as usize) * trial.stride + limits.h_start as usize,
-        trial.stride,
-        (limits.h_end - limits.h_start) as usize,
-        (limits.v_end - limits.v_start) as usize,
-    )
+    #[allow(clippy::too_many_arguments)]
+    fn try_restoration_unit(
+        &mut self,
+        plane: usize,
+        pw: usize,
+        limits: &TileLimits,
+        rect: &PixelRect,
+        ss: i32,
+        rui: &RestUnitParams,
+        bit_depth: u8,
+    ) -> i64;
+    #[allow(clippy::too_many_arguments)]
+    fn sgr_search_unit(
+        &self,
+        plane: usize,
+        pw: usize,
+        limits: &TileLimits,
+        bit_depth: u8,
+        sg_ctrls: &crate::port_lr_level::SgFilterCtrls,
+    ) -> crate::port_sgr_search::SgrprojInfo;
+}
+
+struct LrSearchPlanes<'a, P: LrPixel> {
+    src: [&'a [P]; 3],
+    recon: [&'a [P]; 3],
+    dgd: PaddedPlaneT<P>,
+    trial: PaddedPlaneT<P>,
+}
+
+impl<'a, P: LrPixel> LrSearchPlanes<'a, P> {
+    fn new(src: [&'a [P]; 3], recon: [&'a [P]; 3]) -> Self {
+        Self {
+            src,
+            recon,
+            dgd: PaddedPlaneT::<P>::empty(0, 0),
+            trial: PaddedPlaneT::<P>::empty(0, 0),
+        }
+    }
+}
+
+impl<P: LrPixel> LrSearchBackend for LrSearchPlanes<'_, P> {
+    fn src_len(&self, plane: usize) -> usize {
+        self.src[plane].len()
+    }
+
+    fn prepare_plane(&mut self, plane: usize, pw: usize, ph: usize) {
+        self.dgd = PaddedPlaneT::<P>::from_tight(self.recon[plane], pw, ph);
+        extend_frame(
+            &mut self.dgd.data,
+            self.dgd.origin,
+            pw,
+            ph,
+            self.dgd.stride,
+            4,
+            3,
+        );
+        self.trial = PaddedPlaneT::<P>::empty(pw, ph);
+    }
+
+    fn sse_norestore(&self, plane: usize, pw: usize, limits: &TileLimits) -> i64 {
+        P::sse_region(
+            self.src[plane],
+            (limits.v_start as usize) * pw + limits.h_start as usize,
+            pw,
+            self.recon[plane],
+            (limits.v_start as usize) * pw + limits.h_start as usize,
+            pw,
+            (limits.h_end - limits.h_start) as usize,
+            (limits.v_end - limits.v_start) as usize,
+        )
+    }
+
+    fn compute_stats(
+        &self,
+        plane: usize,
+        wiener_win: usize,
+        pw: usize,
+        limits: &TileLimits,
+        m: &mut [i64],
+        h: &mut [i64],
+        bit_depth: u8,
+    ) {
+        P::compute_stats(
+            wiener_win,
+            &self.dgd.data,
+            self.dgd.origin,
+            self.dgd.stride,
+            self.src[plane],
+            0,
+            pw,
+            limits.h_start,
+            limits.h_end,
+            limits.v_start,
+            limits.v_end,
+            m,
+            h,
+            bit_depth,
+        );
+    }
+
+    fn try_restoration_unit(
+        &mut self,
+        plane: usize,
+        pw: usize,
+        limits: &TileLimits,
+        rect: &PixelRect,
+        ss: i32,
+        rui: &RestUnitParams,
+        bit_depth: u8,
+    ) -> i64 {
+        P::filter_unit_search(
+            limits,
+            rui,
+            rect,
+            ss,
+            &mut self.dgd.data,
+            self.dgd.origin,
+            self.dgd.stride,
+            &mut self.trial.data,
+            self.trial.origin,
+            self.trial.stride,
+            bit_depth,
+        );
+        P::sse_region(
+            self.src[plane],
+            (limits.v_start as usize) * pw + limits.h_start as usize,
+            pw,
+            &self.trial.data,
+            self.trial.origin
+                + (limits.v_start as usize) * self.trial.stride
+                + limits.h_start as usize,
+            self.trial.stride,
+            (limits.h_end - limits.h_start) as usize,
+            (limits.v_end - limits.v_start) as usize,
+        )
+    }
+
+    fn sgr_search_unit(
+        &self,
+        plane: usize,
+        pw: usize,
+        limits: &TileLimits,
+        bit_depth: u8,
+        sg_ctrls: &crate::port_lr_level::SgFilterCtrls,
+    ) -> crate::port_sgr_search::SgrprojInfo {
+        P::sgr_search_unit(
+            &self.dgd.data,
+            self.dgd.origin + limits.v_start as usize * self.dgd.stride + limits.h_start as usize,
+            limits.h_end - limits.h_start,
+            limits.v_end - limits.v_start,
+            self.dgd.stride,
+            self.src[plane],
+            limits.v_start as usize * pw + limits.h_start as usize,
+            pw,
+            bit_depth,
+            plane,
+            sg_ctrls,
+        )
+    }
 }
 
 /// C `finer_tile_search_wiener_seg` (restoration_pick.c:1041): base SSE via
 /// try_restoration_unit, then (when `use_refinement`) the +-step tap hill
 /// climb over hfilter then vfilter, taps plane_off..WIENER_HALFWIN.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn finer_tile_search_wiener<P: LrPixel>(
+fn finer_tile_search_wiener(
     ctrls: &WnFilterCtrls,
-    dgd: &mut PaddedPlaneT<P>,
-    trial: &mut PaddedPlaneT<P>,
-    src: &[P],
+    backend: &mut dyn LrSearchBackend,
+    plane: usize,
     src_stride: usize,
     limits: &TileLimits,
     rect: &PixelRect,
@@ -847,10 +1023,8 @@ fn finer_tile_search_wiener<P: LrPixel>(
     bit_depth: u8,
 ) -> i64 {
     let plane_off = (WIENER_WIN - wiener_win) >> 1;
-    let mut err = try_restoration_unit(
-        dgd,
-        trial,
-        src,
+    let mut err = backend.try_restoration_unit(
+        plane,
         src_stride,
         limits,
         rect,
@@ -892,10 +1066,8 @@ fn finer_tile_search_wiener<P: LrPixel>(
                         f[p] -= s as i16;
                         f[WIENER_WIN - p - 1] -= s as i16;
                         f[halfwin] += 2 * s as i16;
-                        let err2 = try_restoration_unit(
-                            dgd,
-                            trial,
-                            src,
+                        let err2 = backend.try_restoration_unit(
+                            plane,
                             src_stride,
                             limits,
                             rect,
@@ -941,10 +1113,8 @@ fn finer_tile_search_wiener<P: LrPixel>(
                         f[p] += s as i16;
                         f[WIENER_WIN - p - 1] += s as i16;
                         f[halfwin] -= 2 * s as i16;
-                        let err2 = try_restoration_unit(
-                            dgd,
-                            trial,
-                            src,
+                        let err2 = backend.try_restoration_unit(
+                            plane,
                             src_stride,
                             limits,
                             rect,
@@ -1142,6 +1312,37 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
     stop: &dyn enough::Stop,
     reference: crate::reference::SvtReference,
 ) -> crate::EncodeResult<(FrameRestInfo, i64, i64)> {
+    let mut backend = LrSearchPlanes::new([src_y, src_u, src_v], [recon_y, recon_u, recon_v]);
+    search_restoration_unit_size_dyn(
+        wn_ctrls,
+        sg_ctrls,
+        &mut backend,
+        w,
+        h,
+        has_chroma,
+        rdmult,
+        bit_depth,
+        unit_size,
+        stop,
+        reference,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn search_restoration_unit_size_dyn(
+    wn_ctrls: &WnFilterCtrls,
+    sg_ctrls: &crate::port_lr_level::SgFilterCtrls,
+    backend: &mut dyn LrSearchBackend,
+    w: usize,
+    h: usize,
+    has_chroma: bool,
+    rdmult: i64,
+    bit_depth: u8,
+    unit_size: i32,
+    stop: &dyn enough::Stop,
+    reference: crate::reference::SvtReference,
+) -> crate::EncodeResult<(FrameRestInfo, i64, i64)> {
     crate::stop_check(stop)?;
     debug_assert!(wn_ctrls.enabled || sg_ctrls.enabled);
     let wn_luma = if wn_ctrls.filter_tap_lvl == 1 {
@@ -1176,12 +1377,15 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
     for plane in 0..3usize {
         crate::stop_check(stop)?;
         let is_uv = plane > 0;
-        let (src, recon) = match plane {
-            0 => (src_y, recon_y),
-            1 => (src_u, recon_u),
-            _ => (src_v, recon_v),
+        let ss = if is_uv {
+            if backend.src_len(plane) >= w * h {
+                0
+            } else {
+                1
+            }
+        } else {
+            0
         };
-        let ss = if is_uv { lr_search_ss(w * h, src) } else { 0 };
         // C whole_frame_rect (restoration.c:58-59): the plane rect is the
         // TRUE luma dims for Y and ROUND_POWER_OF_TWO (= CEILING shift) for
         // chroma. `w`/`h` here are the TRUE dims (the caller feeds tight
@@ -1217,9 +1421,7 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
         // svt_extend_frame(dgd, ..) with RESTORATION_BORDER+1(+pad16) horz /
         // RESTORATION_BORDER vert — values beyond +-3 never affect results,
         // our PLANE_BORDER=4 covers every touched byte.
-        let mut dgd = PaddedPlaneT::<P>::from_tight(recon, pw, ph);
-        extend_frame(&mut dgd.data, dgd.origin, pw, ph, dgd.stride, 4, 3);
-        let mut trial = PaddedPlaneT::<P>::empty(pw, ph);
+        backend.prepare_plane(plane, pw, ph);
 
         // ---- search phase (`restoration_seg_search`, restoration_pick.c:1474)
         // Per unit: the unfiltered SSE, then the Wiener solve and the SGR
@@ -1246,16 +1448,8 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
             }
 
             // search_norestore_seg: SSE of the unfiltered recon vs source.
-            units[unit_idx as usize].sse[RESTORE_NONE as usize] = P::sse_region(
-                src,
-                (limits.v_start as usize) * pw + limits.h_start as usize,
-                pw,
-                recon,
-                (limits.v_start as usize) * pw + limits.h_start as usize,
-                pw,
-                (limits.h_end - limits.h_start) as usize,
-                (limits.v_end - limits.v_start) as usize,
-            );
+            units[unit_idx as usize].sse[RESTORE_NONE as usize] =
+                backend.sse_norestore(plane, pw, limits);
             lr_dbg!(
                 "LRNONE plane={plane} unit={unit_idx} lim=[{},{},{},{}] sse={}",
                 limits.h_start,
@@ -1285,22 +1479,7 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
                 let win2 = wiener_win * wiener_win;
                 let mut m = [0i64; WIENER_WIN * WIENER_WIN];
                 let mut hh = alloc::vec![0i64; win2 * win2];
-                P::compute_stats(
-                    wiener_win,
-                    &dgd.data,
-                    dgd.origin,
-                    dgd.stride,
-                    src,
-                    0,
-                    pw,
-                    limits.h_start,
-                    limits.h_end,
-                    limits.v_start,
-                    limits.v_end,
-                    &mut m,
-                    &mut hh,
-                    bit_depth,
-                );
+                backend.compute_stats(plane, wiener_win, pw, limits, &mut m, &mut hh, bit_depth);
                 let mut vd = [0i32; WIENER_WIN];
                 let mut hd = [0i32; WIENER_WIN];
                 wiener_decompose_sep_sym(wiener_win, &m, &hh, &mut vd, &mut hd);
@@ -1313,22 +1492,7 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
 
                 #[cfg(feature = "std")]
                 if lr_dbg_on() {
-                    let msum = m.iter().fold(0u64, |a, &v| a.wrapping_add(v as u64));
-                    let hsum = hh.iter().fold(0u64, |a, &v| a.wrapping_add(v as u64));
-                    eprintln!(
-                        "LRWNSOLVE plane={plane} unit={unit_idx} win={wiener_win} lim=[{},{},{},{}] \
-                         M0={} M1={} Msum={msum} Hsum={hsum} vd={:?} hd={:?} v={:?} h={:?}",
-                        limits.h_start,
-                        limits.h_end,
-                        limits.v_start,
-                        limits.v_end,
-                        m[0],
-                        m[1],
-                        &vd[..],
-                        &hd[..],
-                        &wi.vfilter[..7],
-                        &wi.hfilter[..7]
-                    );
+                    lr_dbg_wnsolve(plane, unit_idx, wiener_win, limits, &m, &hh, &vd, &hd, &wi);
                 }
                 let score = compute_score(wiener_win, &m, &hh, &wi.vfilter, &wi.hfilter);
                 lr_dbg!("LRWNSCORE plane={plane} unit={unit_idx} score={score}");
@@ -1337,8 +1501,7 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
                     return;
                 }
                 let sse = finer_tile_search_wiener(
-                    wn_ctrls, &mut dgd, &mut trial, src, pw, limits, &rect, ss, &mut wi,
-                    wiener_win, bit_depth,
+                    wn_ctrls, backend, plane, pw, limits, &rect, ss, &mut wi, wiener_win, bit_depth,
                 );
                 lr_dbg!(
                     "LRWNSEG plane={plane} unit={unit_idx} sse_wn={sse} v={:?} h={:?}",
@@ -1368,23 +1531,9 @@ fn search_restoration_unit_size_with_stop<P: LrPixel>(
                     return;
                 }
 
-                let sgr = P::sgr_search_unit(
-                    &dgd.data,
-                    dgd.origin + limits.v_start as usize * dgd.stride + limits.h_start as usize,
-                    limits.h_end - limits.h_start,
-                    limits.v_end - limits.v_start,
-                    dgd.stride,
-                    src,
-                    limits.v_start as usize * pw + limits.h_start as usize,
-                    pw,
-                    bit_depth,
+                let sgr = backend.sgr_search_unit(plane, pw, limits, bit_depth, sg_ctrls);
+                let sse = backend.try_restoration_unit(
                     plane,
-                    sg_ctrls,
-                );
-                let sse = try_restoration_unit(
-                    &mut dgd,
-                    &mut trial,
-                    src,
                     pw,
                     limits,
                     &rect,

@@ -19,11 +19,8 @@
 use archmage::prelude::*;
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-use crate::entropy::coeff_c::{TX_CLASS_2D, TX_CLASS_HORIZ};
-use crate::entropy::coeff_c::{
-    TX_PAD_HOR, TX_SIZES_ALL, nz_map_ctx_offset_1d, nz_map_ctx_offset_2d, txb_bwl, txb_high,
-    txb_wide,
-};
+use crate::entropy::coeff_c::{TX_CLASS_2D, TX_CLASS_HORIZ, nz_map_ctx_offset_1d, txb_bwl};
+use crate::entropy::coeff_c::{TX_PAD_HOR, TX_SIZES_ALL, nz_map_ctx_offset_2d, txb_high, txb_wide};
 
 /// Fill the coefficient level map. `levels_buf` is the body-anchored
 /// sub-slice [`crate::entropy::coeff_c::txb_init_levels`] carves from the
@@ -260,72 +257,132 @@ fn pack8_v3(_token: Desktop64, src: &[i32; 8], dst: &mut [u8; 8]) {
 // the scan-last position. The scalar (and NEON, until a NEON kernel is ported)
 // arm runs the scan-order `_c` loop — the same per-arch split as C's RTCD.
 
-/// Maximum coefficient count for any coded transform block (32×32 after the
-/// 64→32 dimension cap for coefficient coding).
-const MAX_TXB_COEFFS: usize = 32 * 32;
+/// Packed offset table for `TX_CLASS_2D` across all 19 `TX_SIZES_ALL`.
+///
+/// Unlike `QM_OFFSET`, `nz_map_ctx_offset_2d` branches on `width < height` vs
+/// `width > height` using the *unadjusted* dimensions, so `TX_32X64` (idx 11)
+/// and `TX_64X32` (idx 12) differ from `TX_32X32` (idx 3), while `TX_64X64`
+/// (idx 4) aliases `TX_32X32`, `TX_16X64` (idx 17) aliases `TX_16X32` (idx 9),
+/// and `TX_64X16` (idx 18) aliases `TX_32X16` (idx 10). Packing only the 16
+/// distinct matrices cuts `.rodata`/`.data` from 58,368 B to 5,392 B (an 11x
+/// smaller L1d footprint for RDOQ `nz_offset_2d`).
+const NZ_2D_TOTAL: usize = 5392;
+const NZ_2D_OFFSET: [usize; TX_SIZES_ALL] = [
+    0,    // 0: 4x4 (16)
+    16,   // 1: 8x8 (64)
+    80,   // 2: 16x16 (256)
+    336,  // 3: 32x32 (1024)
+    336,  // 4: 64x64 -> aliases 32x32
+    1360, // 5: 4x8 (32)
+    1392, // 6: 8x4 (32)
+    1424, // 7: 8x16 (128)
+    1552, // 8: 16x8 (128)
+    1680, // 9: 16x32 (512)
+    2192, // 10: 32x16 (512)
+    2704, // 11: 32x64 (1024)
+    3728, // 12: 64x32 (1024)
+    4752, // 13: 4x16 (64)
+    4816, // 14: 16x4 (64)
+    4880, // 15: 8x32 (256)
+    5136, // 16: 32x8 (256)
+    1680, // 17: 16x64 -> aliases 16x32
+    2192, // 18: 64x16 -> aliases 32x16
+];
 
-/// Per-`(tx_class, tx_size)` position-base context offset — C
-/// `eb_av1_nz_map_ctx_offset` (2D) plus the `nz_map_ctx_offset_1d` bases (H/V) —
-/// in **raster** (`row*width + col`) order. Built at compile time from the same
-/// `nz_map_ctx_offset_2d` / `_1d` helpers the scalar path uses (and that
-/// `tests/c_parity.rs` pins to the exported C `ref_nz_map_ctx_offset`), so the
-/// SIMD fill needs no re-transcribed SSE2 vector constants — the classic
-/// nz-map byte-diff source. Values fit `u8` (0..=36); only `idx < width*height`
-/// is populated and read. ~57 KiB of `.rodata`.
-static NZ_OFFSET: [[[u8; MAX_TXB_COEFFS]; TX_SIZES_ALL]; 3] = build_nz_offset();
+/// Distinct `TX_CLASS_2D` sizes in `NZ_2D_OFFSET` order.
+const NZ_2D_DISTINCT: [usize; 16] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
-/// The TX_CLASS_2D plane of [`NZ_OFFSET`] — C's `eb_av1_nz_map_ctx_offset`
+static NZ_OFFSET_2D: [u8; NZ_2D_TOTAL] = build_nz_offset_2d();
+
+const fn build_nz_offset_2d() -> [u8; NZ_2D_TOTAL] {
+    let mut t = [0u8; NZ_2D_TOTAL];
+    let mut k = 0usize;
+    while k < NZ_2D_DISTINCT.len() {
+        let ts = NZ_2D_DISTINCT[k];
+        let base = NZ_2D_OFFSET[ts];
+        let n = txb_wide(ts) * txb_high(ts);
+        let mut idx = 0usize;
+        while idx < n {
+            t[base + idx] = nz_map_ctx_offset_2d(ts, idx) as u8;
+            idx += 1;
+        }
+        k += 1;
+    }
+    t
+}
+
+/// The TX_CLASS_2D plane of `NZ_OFFSET` — C's `eb_av1_nz_map_ctx_offset`
 /// (coefficients.c:1551), which `get_nz_map_ctx_from_stats` reads as ONE byte
 /// (coefficients.h:178).
-///
-/// The scalar context path re-DERIVED this value on every call
-/// (`adjusted_tx_size`, two log2 table loads, a row/col split and four
-/// branches) while this table — built from that same `const fn`, and already
-/// pinned to the exported C data by `tests/c_parity_entropy.rs` — sat beside it
-/// unused. **94.8 % of those calls are inside the RDOQ trellis**
-/// (`benchmarks/perf_videokey_attrib_2026-09-03.meta`), one or two per
-/// coefficient per trellis step. Byte-identical by construction: same
-/// generator, evaluated by the compiler instead of at run time.
-///
-/// `coeff_idx` is a raster position inside the (32-capped) txb, so it is always
-/// below `txb_wide * txb_high` — the extent `build_nz_offset` populates. The
-/// `debug_assert` pins that: outside it the table reads 0 where the generator
-/// would not, so a violation must fail loudly in tests rather than silently
-/// change a context.
 #[inline]
 pub(crate) fn nz_offset_2d(tx_size: usize, coeff_idx: usize) -> usize {
     debug_assert!(coeff_idx < txb_wide(tx_size) * txb_high(tx_size));
-    NZ_OFFSET[0][tx_size][coeff_idx] as usize
+    NZ_OFFSET_2D[NZ_2D_OFFSET[tx_size] + coeff_idx] as usize
 }
 
-const fn build_nz_offset() -> [[[u8; MAX_TXB_COEFFS]; TX_SIZES_ALL]; 3] {
-    let mut t = [[[0u8; MAX_TXB_COEFFS]; TX_SIZES_ALL]; 3];
-    let mut cls = 0usize;
-    while cls < 3 {
-        let mut ts = 0usize;
-        while ts < TX_SIZES_ALL {
+/// Packed 1D (`TX_CLASS_HORIZ`, `TX_CLASS_VERT`) context-offset tables for
+/// x86_64/aarch64 SIMD raster fills. Only the 14 self-adjusted sizes (3,344 B
+/// each) are needed; under `std` they are computed once in a `OnceLock` so
+/// they occupy 0 bytes of `.rodata`.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const NZ_1D_TOTAL: usize = crate::qm_tables::QM_TOTAL_SIZE;
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const fn build_nz_offset_1d() -> [[u8; NZ_1D_TOTAL]; 2] {
+    let mut t = [[0u8; NZ_1D_TOTAL]; 2];
+    let mut ts = 0usize;
+    while ts < TX_SIZES_ALL {
+        if crate::qm::ADJUSTED_TX_SIZE[ts] == ts {
+            let base = crate::qm::QM_OFFSET[ts];
             let w = txb_wide(ts);
             let h = txb_high(ts);
             let bwl = txb_bwl(ts);
             let n = w * h;
             let mut idx = 0usize;
             while idx < n {
-                let off = match cls {
-                    // TX_CLASS_2D
-                    0 => nz_map_ctx_offset_2d(ts, idx),
-                    // TX_CLASS_HORIZ — base by column
-                    1 => nz_map_ctx_offset_1d(idx & ((1 << bwl) - 1)),
-                    // TX_CLASS_VERT — base by row
-                    _ => nz_map_ctx_offset_1d(idx >> bwl),
-                };
-                t[cls][ts][idx] = off as u8;
+                t[0][base + idx] = nz_map_ctx_offset_1d(idx & ((1 << bwl) - 1)) as u8;
+                t[1][base + idx] = nz_map_ctx_offset_1d(idx >> bwl) as u8;
                 idx += 1;
             }
-            ts += 1;
         }
-        cls += 1;
+        ts += 1;
     }
     t
+}
+
+#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "std"))]
+#[inline]
+fn nz_offset_table(tx_class: usize, tx_size: usize) -> &'static [u8] {
+    if tx_class == TX_CLASS_2D {
+        let base = NZ_2D_OFFSET[tx_size];
+        let n = txb_wide(tx_size) * txb_high(tx_size);
+        return &NZ_OFFSET_2D[base..base + n];
+    }
+    static NZ_1D: std::sync::OnceLock<alloc::boxed::Box<[[u8; NZ_1D_TOTAL]; 2]>> =
+        std::sync::OnceLock::new();
+    let tbl = NZ_1D.get_or_init(|| alloc::boxed::Box::new(build_nz_offset_1d()));
+    let plane = usize::from(tx_class != TX_CLASS_HORIZ);
+    let base = crate::qm::QM_OFFSET[tx_size];
+    let n = crate::qm::QM_SIZE_2D[tx_size];
+    &tbl[plane][base..base + n]
+}
+
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(feature = "std")
+))]
+#[inline]
+fn nz_offset_table(tx_class: usize, tx_size: usize) -> &'static [u8] {
+    if tx_class == TX_CLASS_2D {
+        let base = NZ_2D_OFFSET[tx_size];
+        let n = txb_wide(tx_size) * txb_high(tx_size);
+        return &NZ_OFFSET_2D[base..base + n];
+    }
+    static NZ_1D: [[u8; NZ_1D_TOTAL]; 2] = build_nz_offset_1d();
+    let plane = usize::from(tx_class != TX_CLASS_HORIZ);
+    let base = crate::qm::QM_OFFSET[tx_size];
+    let n = crate::qm::QM_SIZE_2D[tx_size];
+    &NZ_1D[plane][base..base + n]
 }
 
 /// Dispatch for [`crate::entropy::coeff_c::get_nz_map_contexts`] with `eob >= 2` (the
@@ -402,7 +459,7 @@ fn nz_map_ctxs_impl_v3(
 ) {
     let w = txb_wide(tx_size);
     let h = txb_high(tx_size);
-    let table = &NZ_OFFSET[tx_class][tx_size];
+    let table = nz_offset_table(tx_class, tx_size);
 
     // Width-specialized raster fill. Inside each `w` arm the padded stride is
     // a compile-time constant and the tx_class match supplies literal tap
@@ -549,7 +606,7 @@ fn nz_map_ctxs_impl_neon(
         TX_CLASS_HORIZ => (2, 3, 4),
         _ => (2 * stride, 3 * stride, 4 * stride),
     };
-    let table = &NZ_OFFSET[tx_class][tx_size];
+    let table = nz_offset_table(tx_class, tx_size);
 
     match w {
         4 => {

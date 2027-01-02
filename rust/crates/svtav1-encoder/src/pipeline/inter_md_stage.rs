@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_inter_md_frame<'a>(
         preset: i8,
         bit_depth: u8,

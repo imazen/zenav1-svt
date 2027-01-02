@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_inter_signal(
         &self,
         display_order: u64,
@@ -200,7 +200,7 @@ impl EncodePipeline<'_> {
         crate::port_entropy_inter::metadata::write_metadata_obus(&borrowed, ty).unwrap_or_default()
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn assemble_bitstream(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -423,7 +423,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn superres_upscale_stage(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -541,7 +541,7 @@ impl EncodePipeline<'_> {
         Ok(())
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_reference_frame(
         &self,
         chroma: Option<(&[u8], &[u8])>,

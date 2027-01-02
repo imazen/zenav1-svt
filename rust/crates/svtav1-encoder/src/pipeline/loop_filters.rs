@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn collect_dlf_refs(
         &self,
         is_key: bool,
@@ -36,7 +36,7 @@ impl EncodePipeline<'_> {
         dlf_refs
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn pick_lf_levels(
         &self,
         chroma: Option<(&[u8], &[u8])>,
@@ -158,7 +158,7 @@ impl EncodePipeline<'_> {
         Ok(lf_levels)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn pick_cdef(
         &self,
         is_key: bool,
@@ -400,7 +400,7 @@ impl EncodePipeline<'_> {
 }
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn build_dlf_pick_inputs<'a>(
         &self,
         is_key: bool,
@@ -440,7 +440,7 @@ impl EncodePipeline<'_> {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn derive_cdef_level(
         &self,
         sc_derivation: crate::sc_detect::ScDerivation,

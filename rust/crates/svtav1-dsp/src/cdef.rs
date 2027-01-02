@@ -1395,20 +1395,42 @@ fn cdef_filter_block_impl_v3(
         );
         return;
     }
-    // `(dir, sub)` dispatch onto const-generic specializations: inside each
-    // instantiation every tap offset folds to a compile-time constant, so the
-    // row-group gathers index a single per-iteration window slice with
-    // statically-provable bounds instead of paying a bounds check per row
-    // load (~26 checks per 8x8 iteration pair).
+    // `(cols, sub)` dispatch onto 5 specializations instead of 40 `(cols, dir, sub)`
+    // copies: `dir` only selects the 6 tap offsets (stored in `CDEF_REL_TAPS`),
+    // all bounded by `CDEF_MAX_REACH = 2 * CDEF_BSTRIDE + 2`. Slicing a
+    // fixed-reach window per iteration lets LLVM eliminate inner gather bounds
+    // checks while sharing one hot AVX2 body across all 8 directions.
+    let inb_ok = (0..8).contains(&dir)
+        && ioff >= CDEF_MAX_REACH
+        && ioff + (rows - 1) * CDEF_BSTRIDE + cols + CDEF_MAX_REACH <= inb.len();
+    if !inb_ok {
+        cdef_filter_block_core(
+            dst,
+            doff,
+            dstride,
+            inb,
+            ioff,
+            pri_strength,
+            sec_strength,
+            dir,
+            pri_damping,
+            sec_damping,
+            bsize,
+            coeff_shift,
+            subsampling_factor,
+        );
+        return;
+    }
     macro_rules! rows_dir {
-        ($c:literal, $d:literal, $s:literal) => {
-            cdef_rows_dir_v3::<$c, $d, $s>(
+        ($c:literal, $s:literal) => {
+            cdef_rows_dir_v3::<$c, $s>(
                 token,
                 dst,
                 doff,
                 dstride,
                 inb,
                 ioff,
+                dir,
                 pri_strength,
                 sec_strength,
                 pri_damping,
@@ -1418,50 +1440,15 @@ fn cdef_filter_block_impl_v3(
             )
         };
     }
-    match (cols, dir, sub) {
-        (8, 0, 1) => rows_dir!(8, 0, 1),
-        (8, 0, 2) => rows_dir!(8, 0, 2),
-        (8, 1, 1) => rows_dir!(8, 1, 1),
-        (8, 1, 2) => rows_dir!(8, 1, 2),
-        (8, 2, 1) => rows_dir!(8, 2, 1),
-        (8, 2, 2) => rows_dir!(8, 2, 2),
-        (8, 3, 1) => rows_dir!(8, 3, 1),
-        (8, 3, 2) => rows_dir!(8, 3, 2),
-        (8, 4, 1) => rows_dir!(8, 4, 1),
-        (8, 4, 2) => rows_dir!(8, 4, 2),
-        (8, 5, 1) => rows_dir!(8, 5, 1),
-        (8, 5, 2) => rows_dir!(8, 5, 2),
-        (8, 6, 1) => rows_dir!(8, 6, 1),
-        (8, 6, 2) => rows_dir!(8, 6, 2),
-        (8, 7, 1) => rows_dir!(8, 7, 1),
-        (8, 7, 2) => rows_dir!(8, 7, 2),
+    match (cols, sub) {
+        (8, 1) => rows_dir!(8, 1),
+        (8, 2) => rows_dir!(8, 2),
         // sub = 4 is the strength-search stride (`svt_av1_cdef_search`
         // visits every 4th row): 8x8 only — the 4-col group needs
         // rows % 16 == 0 and never reaches this match.
-        (8, 0, 4) => rows_dir!(8, 0, 4),
-        (8, 1, 4) => rows_dir!(8, 1, 4),
-        (8, 2, 4) => rows_dir!(8, 2, 4),
-        (8, 3, 4) => rows_dir!(8, 3, 4),
-        (8, 4, 4) => rows_dir!(8, 4, 4),
-        (8, 5, 4) => rows_dir!(8, 5, 4),
-        (8, 6, 4) => rows_dir!(8, 6, 4),
-        (8, 7, 4) => rows_dir!(8, 7, 4),
-        (4, 0, 1) => rows_dir!(4, 0, 1),
-        (4, 0, 2) => rows_dir!(4, 0, 2),
-        (4, 1, 1) => rows_dir!(4, 1, 1),
-        (4, 1, 2) => rows_dir!(4, 1, 2),
-        (4, 2, 1) => rows_dir!(4, 2, 1),
-        (4, 2, 2) => rows_dir!(4, 2, 2),
-        (4, 3, 1) => rows_dir!(4, 3, 1),
-        (4, 3, 2) => rows_dir!(4, 3, 2),
-        (4, 4, 1) => rows_dir!(4, 4, 1),
-        (4, 4, 2) => rows_dir!(4, 4, 2),
-        (4, 5, 1) => rows_dir!(4, 5, 1),
-        (4, 5, 2) => rows_dir!(4, 5, 2),
-        (4, 6, 1) => rows_dir!(4, 6, 1),
-        (4, 6, 2) => rows_dir!(4, 6, 2),
-        (4, 7, 1) => rows_dir!(4, 7, 1),
-        (4, 7, 2) => rows_dir!(4, 7, 2),
+        (8, 4) => rows_dir!(8, 4),
+        (4, 1) => rows_dir!(4, 1),
+        (4, 2) => rows_dir!(4, 2),
         _ => {
             cdef_filter_block_core(
                 dst,
@@ -1482,11 +1469,42 @@ fn cdef_filter_block_impl_v3(
     }
 }
 
+/// Precomputed `(MAX_REACH + off, MAX_REACH - off)` tap offsets into the
+/// per-iteration `cdef_rows_dir_v3` window for each direction `0..8`.
+/// Keeping this in a 192-byte static table holds all 12 tap offsets in ONE
+/// base pointer register instead of spilling 12 GPRs across the inner loop.
+#[cfg(target_arch = "x86_64")]
+const CDEF_MAX_REACH: usize = 2 * CDEF_BSTRIDE + 2;
+
+#[cfg(target_arch = "x86_64")]
+const CDEF_REL_TAPS: [[[u16; 2]; 6]; 8] = {
+    let mut t = [[[0u16; 2]; 6]; 8];
+    let mut d = 0usize;
+    while d < 8 {
+        let dir = d as i32;
+        let offs = [
+            CDEF_DIRECTIONS_PADDED[(dir + 2) as usize][0],
+            CDEF_DIRECTIONS_PADDED[(dir + 2) as usize][1],
+            CDEF_DIRECTIONS_PADDED[(dir + 4) as usize][0],
+            CDEF_DIRECTIONS_PADDED[(dir + 4) as usize][1],
+            CDEF_DIRECTIONS_PADDED[dir as usize][0],
+            CDEF_DIRECTIONS_PADDED[dir as usize][1],
+        ];
+        let mut k = 0usize;
+        while k < 6 {
+            t[d][k][0] = (CDEF_MAX_REACH as i32 + offs[k]) as u16;
+            t[d][k][1] = (CDEF_MAX_REACH as i32 - offs[k]) as u16;
+            k += 1;
+        }
+        d += 1;
+    }
+    t
+};
+
 /// Gather `COLS` pixels from each of `16 / COLS` window rows at tap-relative
-/// index `rel` into one i16x16, in C's lane order — the
-/// [`cdef_load_group_v3`] shape, but indexing a per-iteration window slice
-/// whose length is a compile-time constant inside each
-/// [`cdef_rows_dir_v3`] instantiation, so every offset here folds.
+/// index `rel` into one i16x16, in C's lane order. Caller slices `w` to
+/// `>= (16 / COLS - 1) * SUB * CDEF_BSTRIDE + 2 * CDEF_MAX_REACH + COLS`
+/// and passes `rel <= 2 * CDEF_MAX_REACH`.
 #[cfg(target_arch = "x86_64")]
 #[rite]
 fn cdef_load_w_v3<const COLS: usize, const SUB: usize>(
@@ -1514,20 +1532,22 @@ fn cdef_load_w_v3<const COLS: usize, const SUB: usize>(
     }
 }
 
-/// [`cdef_rows_dir_v3`] with `DIR` and `SUB` as const generics: the 13 tap
-/// offsets and the row stride are literals inside each instantiation, so all
-/// gathers index ONE per-iteration window `w` — sliced once with a single
-/// bounds check — at compile-time-constant indices.
+/// AVX2 CDEF row-group filter specialized on `(COLS, SUB)` with runtime `dir`.
+/// Every direction's tap reach is `<= 2 * CDEF_BSTRIDE + 2`, so slicing a
+/// fixed-reach per-iteration window `w` and reading tap pairs from the
+/// 192-byte [`CDEF_REL_TAPS`] table shares one hot AVX2 body across all 8
+/// directions (5 instantiations instead of 40) without spilling GPRs.
 #[cfg(target_arch = "x86_64")]
 #[rite]
 #[allow(clippy::too_many_arguments)]
-fn cdef_rows_dir_v3<const COLS: usize, const DIR: i32, const SUB: usize>(
+fn cdef_rows_dir_v3<const COLS: usize, const SUB: usize>(
     token: Desktop64,
     dst: &mut [u8],
     doff: usize,
     dstride: usize,
     inb: &[u16],
     ioff: usize,
+    dir: i32,
     pri_strength: i32,
     sec_strength: i32,
     pri_damping: i32,
@@ -1536,7 +1556,9 @@ fn cdef_rows_dir_v3<const COLS: usize, const DIR: i32, const SUB: usize>(
     rows: usize,
 ) {
     const S: usize = CDEF_BSTRIDE;
+    const MAX_REACH: usize = CDEF_MAX_REACH;
     let nr = 16 / COLS;
+    let wlen = (16 / COLS - 1) * SUB * S + 2 * MAX_REACH + COLS;
     let pri_taps = CDEF_PRI_TAPS[((pri_strength >> coeff_shift) & 1) as usize];
     let sec_taps = CDEF_SEC_TAPS[((pri_strength >> coeff_shift) & 1) as usize];
 
@@ -1562,35 +1584,18 @@ fn cdef_rows_dir_v3<const COLS: usize, const DIR: i32, const SUB: usize>(
     let eight = _mm256_set1_epi16(8);
     let zero = _mm256_setzero_si256();
 
-    // Folded per instantiation: literal offsets and the window span. The
-    // window covers the widest tap reach in either direction plus the row
-    // group and the row's COLS pixels.
-    let po1 = cdef_direction(DIR, 0);
-    let po2 = cdef_direction(DIR, 1);
-    let s1o1 = cdef_direction(DIR + 2, 0);
-    let s1o2 = cdef_direction(DIR + 2, 1);
-    let s2o1 = cdef_direction(DIR - 2, 0);
-    let s2o2 = cdef_direction(DIR - 2, 1);
-    let maxabs = po1
-        .abs()
-        .max(po2.abs())
-        .max(s1o1.abs())
-        .max(s1o2.abs())
-        .max(s2o1.abs())
-        .max(s2o2.abs()) as usize;
-    let wlen = (nr - 1) * SUB * S + 2 * maxabs + COLS;
-    let rel0 = maxabs;
+    let taps = &CDEF_REL_TAPS[(dir as usize) & 7];
 
     let mut i = 0usize;
     while i < rows {
         let base = ioff + i * S;
-        let w = &inb[base - maxabs..base - maxabs + wlen];
+        let w = &inb[base - MAX_REACH..][..wlen];
         let mut db = [0usize; 4];
         for k in 0..4usize {
             db[k] = doff + (i + (k % nr) * SUB) * dstride;
         }
-        let g = |off: i32| cdef_load_w_v3::<COLS, SUB>(token, w, (rel0 as i32 + off) as usize);
-        let row = g(0);
+        let g = |r: usize| cdef_load_w_v3::<COLS, SUB>(token, w, r);
+        let row = g(MAX_REACH);
         let mut mx = row;
         let mut mn = row;
         let mut sum = zero;
@@ -1601,26 +1606,26 @@ fn cdef_rows_dir_v3<const COLS: usize, const DIR: i32, const SUB: usize>(
             *mn = _mm256_min_epi16(*mn, p);
         };
 
-        let p0 = g(po1);
-        let p1 = g(-po1);
+        let p0 = g(usize::from(taps[0][0]));
+        let p1 = g(usize::from(taps[0][1]));
         acc_max(&mut mx, &mut mn, p0);
         acc_max(&mut mx, &mut mn, p1);
         let c0 = cdef_constrain16_v3(token, p0, row, pri_thr, pri_shift_c);
         let c1 = cdef_constrain16_v3(token, p1, row, pri_thr, pri_shift_c);
         sum = _mm256_add_epi16(sum, _mm256_mullo_epi16(pri_tap0, _mm256_add_epi16(c0, c1)));
 
-        let p0 = g(po2);
-        let p1 = g(-po2);
+        let p0 = g(usize::from(taps[1][0]));
+        let p1 = g(usize::from(taps[1][1]));
         acc_max(&mut mx, &mut mn, p0);
         acc_max(&mut mx, &mut mn, p1);
         let c0 = cdef_constrain16_v3(token, p0, row, pri_thr, pri_shift_c);
         let c1 = cdef_constrain16_v3(token, p1, row, pri_thr, pri_shift_c);
         sum = _mm256_add_epi16(sum, _mm256_mullo_epi16(pri_tap1, _mm256_add_epi16(c0, c1)));
 
-        let p0 = g(s1o1);
-        let p1 = g(-s1o1);
-        let p2 = g(s2o1);
-        let p3 = g(-s2o1);
+        let p0 = g(usize::from(taps[2][0]));
+        let p1 = g(usize::from(taps[2][1]));
+        let p2 = g(usize::from(taps[4][0]));
+        let p3 = g(usize::from(taps[4][1]));
         acc_max(&mut mx, &mut mn, p0);
         acc_max(&mut mx, &mut mn, p1);
         acc_max(&mut mx, &mut mn, p2);
@@ -1637,10 +1642,10 @@ fn cdef_rows_dir_v3<const COLS: usize, const DIR: i32, const SUB: usize>(
             ),
         );
 
-        let p0 = g(s1o2);
-        let p1 = g(-s1o2);
-        let p2 = g(s2o2);
-        let p3 = g(-s2o2);
+        let p0 = g(usize::from(taps[3][0]));
+        let p1 = g(usize::from(taps[3][1]));
+        let p2 = g(usize::from(taps[5][0]));
+        let p3 = g(usize::from(taps[5][1]));
         acc_max(&mut mx, &mut mn, p0);
         acc_max(&mut mx, &mut mn, p1);
         acc_max(&mut mx, &mut mn, p2);

@@ -298,12 +298,15 @@ impl<'a> RefFrameCtx<'a> {
                 y: (mvs[0].y + mvs[1].y) / 2,
             },
             _ => {
-                // Median of 3: sort and take middle
-                let mut xs: [i16; 3] = [mvs[0].x, mvs[1].x, mvs[2].x];
-                let mut ys: [i16; 3] = [mvs[0].y, mvs[1].y, mvs[2].y];
-                xs.sort_unstable();
-                ys.sort_unstable();
-                svtav1_types::motion::Mv { x: xs[1], y: ys[1] }
+                // Median of 3 without instantiating `core::slice::sort` for `i16`.
+                #[inline]
+                fn median3(a: i16, b: i16, c: i16) -> i16 {
+                    a.max(b).min(c.max(a.min(b)))
+                }
+                svtav1_types::motion::Mv {
+                    x: median3(mvs[0].x, mvs[1].x, mvs[2].x),
+                    y: median3(mvs[0].y, mvs[1].y, mvs[2].y),
+                }
             }
         }
     }

@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn filter_and_pack_frame(
         &mut self,
         fs: &FrameShape<'_>,

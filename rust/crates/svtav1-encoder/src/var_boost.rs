@@ -103,8 +103,25 @@ pub fn deltaq_sb_variance_boost(
     debug_assert!((1..=8).contains(&octile));
 
     // qsort with the C comparator: total order on doubles via </>.
+    // Fixed 64-element array: Shell sort preserves exact NaN panic semantics
+    // without instantiating `core::slice::sort::stable` for `f64`.
     let mut ordered = *variances_8x8;
-    ordered.sort_by(|a, b| a.partial_cmp(b).expect("variance NaN"));
+    for &v in &ordered {
+        if v.is_nan() {
+            panic!("variance NaN");
+        }
+    }
+    for gap in [23usize, 10, 4, 1] {
+        for i in gap..ordered.len() {
+            let key = ordered[i];
+            let mut j = i;
+            while j >= gap && ordered[j - gap] > key {
+                ordered[j] = ordered[j - gap];
+                j -= gap;
+            }
+            ordered[j] = key;
+        }
+    }
 
     let mid_idx = octile as usize * SUBBLOCKS_IN_OCTILE - 1;
     let low_idx = (SUBBLOCKS_IN_OCTILE - 1).max(mid_idx - SUBBLOCKS_IN_OCTILE);
@@ -200,9 +217,21 @@ pub fn deltaq_sb_variance_boost_mainline(
     debug_assert!((1..=8).contains(&octile));
     debug_assert!((1..=4).contains(&strength));
     // Order the 64 8x8 variances ascending (C: memcpy + qsort).
+    // Fixed 64-element array: Shell sort avoids instantiating
+    // `core::slice::sort::unstable` for `u16`.
     let mut ordered = [0u16; SUBBLOCKS_IN_SB];
     ordered.copy_from_slice(&variances[21..21 + SUBBLOCKS_IN_SB]);
-    ordered.sort_unstable();
+    for gap in [23usize, 10, 4, 1] {
+        for i in gap..ordered.len() {
+            let key = ordered[i];
+            let mut j = i;
+            while j >= gap && ordered[j - gap] > key {
+                ordered[j] = ordered[j - gap];
+                j -= gap;
+            }
+            ordered[j] = key;
+        }
+    }
 
     // Sample the octile, the one below and the one above, using the LAST
     // subblock of each octile as its representative.

@@ -1,7 +1,7 @@
 use super::*;
 
 impl EncodePipeline<'_> {
-    #[inline(always)]
+    #[inline(never)]
     #[allow(
         clippy::type_complexity,
         reason = "Keep the stage outputs visible together at the signature"

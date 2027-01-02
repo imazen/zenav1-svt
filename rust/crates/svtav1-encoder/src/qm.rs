@@ -23,7 +23,7 @@
 //! QM applies only to 2D transforms (`IS_2D_TRANSFORM(tx_type)` =
 //! `tx_type < IDTX(9)`); IDTX/1D transforms use identity (level 15).
 
-use crate::qm_tables::{IWT_MATRIX_REF, WT_MATRIX_REF};
+use crate::qm_tables::{QM_TOTAL_SIZE, qm_flat_tables};
 
 /// `AOM_QM_BITS` — unity weight is `1 << 5 = 32`.
 pub const AOM_QM_BITS: i32 = 5;
@@ -123,12 +123,10 @@ pub fn qm_slices(
         return None;
     }
     let p = usize::from(is_chroma);
-    let off = QM_OFFSET[c_tx];
+    let base = (level * 2 + p) * QM_TOTAL_SIZE + QM_OFFSET[c_tx];
     let n = QM_SIZE_2D[c_tx];
-    Some((
-        &WT_MATRIX_REF[level][p][off..off + n],
-        &IWT_MATRIX_REF[level][p][off..off + n],
-    ))
+    let (wt, iwt) = qm_flat_tables();
+    Some((&wt[base..base + n], &iwt[base..base + n]))
 }
 
 /// C `svt_av1_init_qmpsnr_weights` for one matrix, without C's global
@@ -511,6 +509,23 @@ mod tests {
         assert_eq!(iw.len(), 16);
         // First 4x4 luma level-0 weights start 32,24,14,11 (q_matrices.h).
         assert_eq!(&w[..4], &[32, 24, 14, 11]);
+    }
+
+    #[test]
+    fn compact_seed_reproduces_exact_wt_and_iwt_checksums() {
+        fn fnv64(bytes: &[u8]) -> u64 {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            h
+        }
+        let (wt, iwt) = qm_flat_tables();
+        assert_eq!(wt.len(), 15 * 2 * QM_TOTAL_SIZE);
+        assert_eq!(iwt.len(), 15 * 2 * QM_TOTAL_SIZE);
+        assert_eq!(fnv64(iwt), 0x4934_4e39_b977_df34);
+        assert_eq!(fnv64(wt), 0xbf0a_c88f_617b_ae30);
     }
 }
 

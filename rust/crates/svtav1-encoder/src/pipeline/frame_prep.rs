@@ -1,6 +1,6 @@
 use super::*;
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn derive_stale_vars(
     stats_src: Option<(Vec<u8>, usize, usize)>,
 ) -> Option<Vec<crate::pd0::SbVariance>> {
@@ -42,7 +42,7 @@ pub(super) fn derive_stale_vars(
     stale_vars
 }
 
-#[inline(always)]
+#[inline(never)]
 #[allow(
     clippy::type_complexity,
     reason = "Keep the stage outputs visible together at the signature"
@@ -93,7 +93,7 @@ pub(super) fn build_sb_chroma(
     Ok(sb_chroma_owned)
 }
 
-#[inline(always)]
+#[inline(never)]
 #[allow(
     clippy::type_complexity,
     reason = "Keep the stage outputs visible together at the signature"
@@ -137,7 +137,7 @@ pub(super) fn build_hbd_sb(
     Ok(hbd_sb_owned)
 }
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn fill_canvas10(
     w: usize,
     h: usize,
@@ -177,7 +177,7 @@ pub(super) fn fill_canvas10(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn derive_dlf_level(
     fast_decode: FastDecode,
     is_single_frame: bool,
