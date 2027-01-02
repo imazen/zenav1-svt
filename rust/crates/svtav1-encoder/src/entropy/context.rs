@@ -446,7 +446,7 @@ static DEFAULT_PARTITION_CDF: [[AomCdfProb; 11]; PARTITION_CONTEXTS] = [
 /// `round(-log2(i/256) * (1 << AV1_PROB_COST_SHIFT))` for i = 128..255,
 /// i.e. symbol costs in 1/512-bit units (AV1_PROB_COST_SHIFT = 9).
 #[rustfmt::skip]
-pub const AV1_PROB_COST: [u16; 128] = [
+pub const AV1_PROB_COST: [u16; 129] = [
     512, 506, 501, 495, 489, 484, 478, 473, 467, 462, 456, 451, 446, 441, 435, 430,
     425, 420, 415, 410, 405, 400, 395, 390, 385, 380, 375, 371, 366, 361, 356, 352,
     347, 343, 338, 333, 329, 324, 320, 316, 311, 307, 302, 298, 294, 289, 285, 281,
@@ -455,6 +455,7 @@ pub const AV1_PROB_COST: [u16; 128] = [
     153, 150, 146, 143, 139, 136, 132, 129, 125, 122, 119, 115, 112, 109, 105, 102,
      99,  95,  92,  89,  86,  82,  79,  76,  73,  70,  66,  63,  60,  57,  54,  51,
      48,  45,  42,  38,  35,  32,  29,  26,  23,  20,  18,  15,  12,   9,   6,   3,
+      3,
 ];
 
 /// C `av1_cost_symbol(p15)` (md_rate_estimation.c:33-43): the cost in
@@ -463,33 +464,21 @@ pub const AV1_PROB_COST: [u16; 128] = [
 /// shift, 32768)` maps it to [128, 255] (get_prob rounds `num * 256 /
 /// den` and clips to [1, 255]).
 ///
-/// The body runs per CDF entry inside `syntax_rate_from_cdf`, which the
-/// chained-context presets (update_cdf_level = 2) call ~12K times PER SB
-/// rebuilding `CoeffCostTables`, plus per-partition/per-LRU callers.
-/// `p15`'s whole domain is 32768 values, so the answer is a compile-time
-/// LUT — same arithmetic, one load instead of ~10 ops.
+/// Computed directly via `leading_zeros` + the 258-byte L1-resident
+/// `AV1_PROB_COST` table (matching C's `av1_cost_symbol`), avoiding a 128 KiB
+/// static lookup table in `.rodata` / Wasm data. The trailing entry duplicates
+/// index 127 so `prob == 256` maps directly without clamping.
+#[inline(always)]
 pub fn av1_cost_symbol(p15: u32) -> u32 {
-    AV1_COST_SYMBOL_LUT[p15.clamp(1, CDF_PROB_TOP as u32 - 1) as usize]
+    cost_symbol_raw(p15.clamp(1, CDF_PROB_TOP as u32 - 1))
 }
 
+#[inline(always)]
 const fn cost_symbol_raw(p15: u32) -> u32 {
-    let shift = 14 - (31 - p15.leading_zeros());
-    let prob = ((p15 << shift) * 256 + (1 << 14)) >> 15;
-    let prob = if prob > 255 { 255 } else { prob };
-    AV1_PROB_COST[(prob - 128) as usize] as u32 + shift * 512
+    let shift = p15.leading_zeros().wrapping_sub(17);
+    let idx = ((((p15 << shift) + 64) >> 7).wrapping_sub(128)) as usize;
+    AV1_PROB_COST[idx] as u32 + (shift << 9)
 }
-
-const fn build_cost_symbol_lut() -> [u32; CDF_PROB_TOP as usize] {
-    let mut lut = [0u32; CDF_PROB_TOP as usize];
-    let mut p = 1usize;
-    while p < lut.len() {
-        lut[p] = cost_symbol_raw(p as u32);
-        p += 1;
-    }
-    lut
-}
-
-static AV1_COST_SYMBOL_LUT: [u32; CDF_PROB_TOP as usize] = build_cost_symbol_lut();
 
 /// Cost (1/512-bit units) of coding partition symbol `sym` at a square
 /// node of `width`, with neighbor sub-context `sub_ctx` (0..3), from the

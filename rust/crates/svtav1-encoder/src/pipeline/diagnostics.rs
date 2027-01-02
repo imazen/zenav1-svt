@@ -1,6 +1,7 @@
 use super::*;
 
-#[inline(always)]
+#[cold]
+#[inline(never)]
 pub(super) fn dump_gm(
     display_order: u64,
     frame_me: &Option<crate::inter_me_arm::FrameMe>,
@@ -50,7 +51,8 @@ pub(super) fn dump_gm(
     }
 }
 
-#[inline(always)]
+#[cold]
+#[inline(never)]
 pub(super) fn dump_refstats(
     display_order: u64,
     is_key: bool,

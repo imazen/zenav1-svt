@@ -19,7 +19,7 @@ fn seed_rect<T: Copy>(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn encode_one_tile_body(
     encode_input: &[u8],
     sb_input: &[u8],

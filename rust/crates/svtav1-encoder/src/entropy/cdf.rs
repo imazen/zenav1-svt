@@ -42,15 +42,23 @@ pub const fn cdf_size(nsymbs: usize) -> usize {
 /// value a rate builder reads.
 ///
 /// The two weights C ever uses are `AVG_CDF_WEIGHT_LEFT=3` / `AVG_CDF_WEIGHT_TOP=1`.
-#[inline]
+#[inline(never)]
 pub fn avg_cdf_entries(left: &mut [AomCdfProb], tr: &[AomCdfProb], wt_left: i32, wt_tr: i32) {
     debug_assert_eq!(left.len(), tr.len());
+    // Common SB-neighbor weighting (left×3 + top-right×1): power-of-two shift
+    // avoids a hardware `idiv` per CDF entry and auto-vectorizes cleanly.
+    if wt_left == 3 && wt_tr == 1 {
+        for (l, &r) in left.iter_mut().zip(tr.iter()) {
+            *l = ((i32::from(*l) * 3 + i32::from(r) + 2) >> 2) as u16;
+        }
+        return;
+    }
     let denom = wt_left + wt_tr;
     let bias = denom / 2;
-    for (l, r) in left.iter_mut().zip(tr.iter()) {
+    for (l, &r) in left.iter_mut().zip(tr.iter()) {
         // Result of averaging two values each < CDF_PROB_TOP is < CDF_PROB_TOP,
         // so it always fits AomCdfProb (matches C's `(AomCdfProb)` cast + assert).
-        *l = ((i32::from(*l) * wt_left + i32::from(*r) * wt_tr + bias) / denom) as u16;
+        *l = ((i32::from(*l) * wt_left + i32::from(r) * wt_tr + bias) / denom) as u16;
     }
 }
 

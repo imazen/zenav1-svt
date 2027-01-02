@@ -400,6 +400,7 @@ impl BitWriter {
     }
 
     /// Write `n` bits of `value` (MSB first).
+    #[inline(never)]
     pub fn write_bits(&mut self, value: u32, n: u32) {
         for i in (0..n).rev() {
             let bit = (value >> i) & 1;
@@ -417,6 +418,7 @@ impl BitWriter {
     }
 
     /// Write a single bit.
+    #[inline(never)]
     pub fn write_bit(&mut self, value: bool) {
         self.write_bits(value as u32, 1);
     }
